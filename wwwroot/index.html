@@ -39,6 +39,35 @@
 .modal-center{position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:60;display:flex;align-items:center;justify-content:center;padding:20px}.modal-center .card{width:100%;max-width:400px}
 .drawer{position:fixed;top:0;right:-420px;width:min(400px,95vw);bottom:0;background:var(--card);border-left:1px solid var(--brd2);z-index:50;padding:20px;overflow-y:auto;transition:right .2s}.drawer.on{right:0}
 #toast{position:fixed;bottom:20px;right:20px;background:var(--card2);border:1px solid var(--brd2);padding:10px 16px;border-radius:10px;display:flex;align-items:center;gap:10px;z-index:80;opacity:0;pointer-events:none}#toast.on{opacity:1;pointer-events:auto}
+@media (max-width: 900px) {
+  .app-shell { flex-direction: column; }
+  .sidebar {
+    position: fixed; top: auto; bottom: 0; left: 0; right: 0;
+    width: 100%; height: auto; flex-direction: row; align-items: center;
+    padding: 6px 8px; border-right: none; border-top: 1px solid var(--brd2);
+    z-index: 35; gap: 6px;
+  }
+  .sidebar > div:first-child { display: none; }
+  .sidebar > div:last-child { border-top: none; padding-top: 0; flex-shrink: 0; }
+  .nav-list {
+    flex-direction: row; margin-top: 0; overflow-x: auto;
+    gap: 4px; scrollbar-width: none;
+  }
+  .nav-list::-webkit-scrollbar { display: none; }
+  .nav-list button {
+    padding: 8px 10px; font-size: 12px; white-space: nowrap; flex-shrink: 0;
+  }
+  .main-area { margin-left: 0; }
+  .topbar {
+    height: auto; padding: 10px 12px; gap: 8px; flex-wrap: wrap;
+  }
+  .topbar-right, .topbar-right .btn { width: 100%; }
+  .workspace { padding: 12px 12px 92px; }
+  .term-grid, .g2 { grid-template-columns: 1fr; }
+  .g4 { grid-template-columns: repeat(2, 1fr); }
+  .card { padding: 14px 12px; }
+}
+
 </style>
 </head>
 <body><div id="authScreen" class="auth-wrap"><div class="auth-box">

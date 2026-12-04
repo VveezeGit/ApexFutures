@@ -1247,3 +1247,44 @@ renderViewsSelect();
 if (token) showTerminal();
 else await tryTelegramAuth();
 });
+
+/* === HOTFIX 0.8.1: Защита кнопок от гонки запросов при высоком пинге === */
+(function () {
+  let lastClickTs = 0;
+  let activePosts = 0;
+
+  document.addEventListener('click', function (e) {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    if (btn.closest('.seg') || btn.id === 'startStopBtn' || btn.id === 'killBtn') {
+      lastClickTs = Date.now();
+      if (btn.id === 'startStopBtn') {
+        btn.style.opacity = '0.7';
+        setTimeout(() => { btn.style.opacity = ''; }, 900);
+      }
+    }
+  }, true);
+
+  const origFetch = window.fetch;
+  window.fetch = function (input, init) {
+    const url = typeof input === 'string' ? input : (input && input.url) || '';
+    const method = ((init && init.method) || 'GET').toUpperCase();
+
+    if (method !== 'GET' && url.includes('/api/')) {
+      activePosts++;
+      lastClickTs = Date.now();
+      return origFetch.apply(this, arguments).finally(() => {
+        activePosts = Math.max(0, activePosts - 1);
+        lastClickTs = Date.now();
+      });
+    }
+
+    if (method === 'GET' && (url.includes('/api/state') || url.includes('/api/settings'))) {
+      if (activePosts > 0 || (Date.now() - lastClickTs) < 2200) {
+        return new Promise(() => {});
+      }
+    }
+
+    return origFetch.apply(this, arguments);
+  };
+})();
