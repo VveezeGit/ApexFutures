@@ -1,0 +1,155 @@
+using System.Collections.Concurrent;
+using ApexFutures.Data;
+using ApexFutures.Exchange;
+using ApexFutures.Models;
+using ApexFutures.Services;
+using Microsoft.EntityFrameworkCore;
+
+namespace ApexFutures.Trading;
+
+public sealed class TraderRegistry(
+    MarketDataCache market,
+    BybitOptions options,
+    EncryptionService crypto,
+    SubscriptionService subscriptions,
+    IServiceScopeFactory scopeFactory,
+    ILoggerFactory loggerFactory)
+{
+    private readonly ConcurrentDictionary<long, TraderService> _sessions = new();
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly ILogger _logger = loggerFactory.CreateLogger<TraderRegistry>();
+
+    public event Action<long, Position>? OnPositionOpened;
+    public event Action<long, Position>? OnPositionClosed;
+    public event Action<long, PendingSignalItem>? OnSignalQueued;
+
+    public int OpenPositionsTotal => _sessions.Values.Sum(s => s.GetOpenPositions().Count);
+    public int ActiveScanners => _sessions.Values.Count(s => s.IsScannerActive);
+
+    public async Task<TraderService> GetAsync(long userId, CancellationToken ct = default)
+    {
+        if (_sessions.TryGetValue(userId, out var existing))
+            return existing;
+
+        await _gate.WaitAsync(ct);
+        try
+        {
+            if (_sessions.TryGetValue(userId, out existing))
+                return existing;
+
+            var session = new TraderService(userId, market, options, scopeFactory, loggerFactory.CreateLogger<TraderService>());
+            session.OnPositionOpened += (u, p) => OnPositionOpened?.Invoke(u, p);
+            session.OnPositionClosed += (u, p) => OnPositionClosed?.Invoke(u, p);
+            session.OnSignalQueued += (u, s) => OnSignalQueued?.Invoke(u, s);
+
+            await ApplyCredentialsAsync(session, ct);
+            _sessions[userId] = session;
+            return session;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task RefreshCredentialsAsync(long userId, CancellationToken ct = default)
+    {
+        var session = await GetAsync(userId, ct);
+        await ApplyCredentialsAsync(session, ct);
+    }
+
+    private async Task ApplyCredentialsAsync(TraderService session, CancellationToken ct)
+    {
+        using var scope = scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var st = await db.UserSettings.AsNoTracking().FirstOrDefaultAsync(x => x.UserId == session.UserId, ct);
+
+        BybitRestClient? client = null;
+        if (st?.ApiKeyEncrypted is { Length: > 0 } k
+            && st.ApiSecretEncrypted is { Length: > 0 } sec
+            && st.ApiEncryptionSalt is { Length: > 0 } salt)
+        {
+            try
+            {
+                client = new BybitRestClient(options with
+                {
+                    ApiKey = crypto.Decrypt(k, salt),
+                    ApiSecret = crypto.Decrypt(sec, salt)
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning("Не удалось расшифровать ключи пользователя {UserId}: {Message}", session.UserId, ex.Message);
+            }
+        }
+
+        session.Configure(
+            client,
+            live: st is not null && !st.IsPaperTrading,
+            riskUsdt: st?.RiskPerTrade ?? options.RiskUsdt,
+            prefsJson: st?.PrefsJson);
+    }
+
+    public Task ProcessTickAsync(MarketTick tick, CancellationToken ct)
+    {
+        if (_sessions.IsEmpty) return Task.CompletedTask;
+
+        return Task.WhenAll(_sessions.Values.Select(async session =>
+        {
+            try
+            {
+                await session.ProcessTickAsync(tick, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+            catch (Exception ex)
+            {
+                _logger.LogWarning("Ошибка обработки тика {Symbol} у пользователя {UserId}: {Message}",
+                    tick.Symbol, session.UserId, ex.Message);
+            }
+        }));
+    }
+
+    /// <summary>После рестарта поднимает сессии пользователей с открытыми live-сделками, чтобы позиции сразу сопровождались.</summary>
+    public async Task WarmUpAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var scope = scopeFactory.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var ids = await db.Trades.AsNoTracking()
+                .Where(t => t.ClosedAt == null && !t.IsPaper)
+                .Select(t => t.UserId).Distinct().ToListAsync(ct);
+            foreach (var id in ids)
+                await GetAsync(id, ct);
+            if (ids.Count > 0)
+                _logger.LogInformation("Прогрето сессий с открытыми live-позициями: {Count}", ids.Count);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("Не удалось прогреть сессии: {Message}", ex.Message);
+        }
+    }
+
+    public async Task ScanAllAsync(CancellationToken ct)
+    {
+        var active = _sessions.Values.Where(s => s.NeedsAttention).ToList();
+        if (active.Count == 0) return;
+
+        await Task.WhenAll(active.Select(async session =>
+        {
+            try
+            {
+                // Без доступа новые входы запрещены, но уже открытые позиции продолжаем сопровождать.
+                if (session.IsScannerActive && !await subscriptions.HasAccessAsync(session.UserId, ct))
+                    session.IsScannerActive = false;
+                await session.ScanAllSymbolsAsync(ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+            catch (Exception ex)
+            {
+                _logger.LogError("Ошибка сканера пользователя {UserId}: {Message}", session.UserId, ex.Message);
+            }
+        }));
+    }
+}

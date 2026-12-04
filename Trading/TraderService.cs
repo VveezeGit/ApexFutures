@@ -1,0 +1,1066 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using ApexFutures.Data;
+using ApexFutures.Data.Models;
+using ApexFutures.Exchange;
+using ApexFutures.Models;
+using ApexFutures.Quant;
+using Microsoft.EntityFrameworkCore;
+
+namespace ApexFutures.Trading;
+
+public sealed record SessionPrefs(
+    bool IsAutoMode = true,
+    bool UseMakerEntry = false,
+    string TimeframePair = "15m + 5m",
+    string MinRank = "B",
+    decimal TargetRr = 2.0m,
+    bool OrderBook = true,
+    bool Sweep = true,
+    bool Rsi = true,
+    bool Macd = true,
+    string Mode = "SMC+Nison");
+
+public sealed class TraderService
+{
+    private const int MakerTimeoutSeconds = 25;
+    public const int MaxSameDirectionPositions = 2;
+    public const double DailyMaxLossR = -3.0;
+    private static readonly TimeSpan ReconcileInterval = TimeSpan.FromSeconds(12);
+    private static readonly TimeSpan PendingSignalTtl = TimeSpan.FromMinutes(3);
+
+    private readonly MarketDataCache _market;
+    private readonly BybitOptions _options;
+    private readonly IServiceScopeFactory _scopeFactory;
+    private readonly ILogger<TraderService> _logger;
+    private readonly QuantScalpStrategy _strategy;
+
+    private readonly ConcurrentDictionary<string, Position> _positions = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, decimal> _lastPrice = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, PendingSignalItem> _pendingSignals = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, DateTime> _lastScannedBarClose = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _symbolLocks = new(StringComparer.OrdinalIgnoreCase);
+
+    private readonly object _riskLock = new();
+    private DateOnly _currentDay = DateOnly.FromDateTime(DateTime.UtcNow);
+    private int _tradesToday;
+    private double _dailyPnlR;
+    private int _consecutiveLosses;
+
+    private BybitRestClient? _tradeClient;
+    private DateTime _lastReconcileUtc = DateTime.MinValue;
+    private int _reconciling;
+    private int _needsLiveSync;
+    private int _riskRestored;
+    private readonly SemaphoreSlim _restoreLock = new(1, 1);
+
+    public long UserId { get; }
+    public bool IsLive { get; private set; }
+    public bool HasTradeClient => _tradeClient is not null;
+    public bool IsScannerActive { get; set; }
+
+    /// <summary>Сессии с открытыми позициями или ожидающей синхронизацией надо обслуживать, даже если сканер выключен.</summary>
+    public bool NeedsAttention => IsScannerActive || !_positions.IsEmpty || Volatile.Read(ref _needsLiveSync) == 1;
+    public bool IsAutoMode { get; set; } = true;
+    public bool UseMakerEntry { get; set; }
+    public string TimeframePair { get; set; }
+    public string MinRank { get; set; } = "B";
+    public decimal TargetRr { get; set; }
+    public decimal RiskUsdt { get; private set; }
+    public ScalpFilterSettings Filters { get; set; }
+
+    public event Action<long, Position>? OnPositionOpened;
+    public event Action<long, Position>? OnPositionClosed;
+    public event Action<long, PendingSignalItem>? OnSignalQueued;
+
+    public TraderService(
+        long userId,
+        MarketDataCache market,
+        BybitOptions options,
+        IServiceScopeFactory scopeFactory,
+        ILogger<TraderService> logger)
+    {
+        UserId = userId;
+        _market = market;
+        _options = options;
+        _scopeFactory = scopeFactory;
+        _logger = logger;
+
+        _strategy = new QuantScalpStrategy(options.MaxTradesPerDay);
+        TimeframePair = Timeframes.IsAllowed(options.TimeframePair) ? options.TimeframePair : Timeframes.DefaultPair;
+        TargetRr = options.RiskRewardRatio > 0 ? options.RiskRewardRatio : 2.0m;
+        RiskUsdt = options.RiskUsdt > 0 ? options.RiskUsdt : 10m;
+        Filters = new ScalpFilterSettings(RiskRewardRatio: TargetRr, MinRank: MinRank);
+    }
+
+    public void Configure(BybitRestClient? client, bool live, decimal riskUsdt, string? prefsJson = null)
+    {
+        var oldClient = _tradeClient;
+        _tradeClient = client;
+        if (oldClient is not null && !ReferenceEquals(oldClient, client))
+        {
+            try { oldClient.Dispose(); } catch { }
+        }
+
+        RiskUsdt = riskUsdt > 0 ? riskUsdt : _options.RiskUsdt;
+        if (!string.IsNullOrWhiteSpace(prefsJson))
+            ApplyPrefsJson(prefsJson);
+
+        SetLive(live && _options.TradingEnabled && client is not null);
+    }
+
+    public void SetLive(bool live)
+    {
+        if (live && (!_options.TradingEnabled || _tradeClient is null))
+            live = false;
+
+        var switchedToLive = live && !IsLive;
+        IsLive = live;
+        if (switchedToLive || (live && _positions.IsEmpty))
+            Interlocked.Exchange(ref _needsLiveSync, 1);
+    }
+
+    public string ToPrefsJson() => JsonSerializer.Serialize(new SessionPrefs(
+        IsAutoMode: IsAutoMode,
+        UseMakerEntry: UseMakerEntry,
+        TimeframePair: TimeframePair,
+        MinRank: MinRank,
+        TargetRr: TargetRr,
+        OrderBook: Filters.UseOrderBook,
+        Sweep: Filters.UseLiquiditySweep,
+        Rsi: Filters.UseRsi,
+        Macd: Filters.UseMacd,
+        Mode: Filters.Mode));
+
+    public void ApplyPrefsJson(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return;
+        try
+        {
+            var p = JsonSerializer.Deserialize<SessionPrefs>(json);
+            if (p is null) return;
+
+            IsAutoMode = p.IsAutoMode;
+            UseMakerEntry = p.UseMakerEntry;
+            if (!string.IsNullOrWhiteSpace(p.TimeframePair) && Timeframes.IsAllowed(p.TimeframePair))
+                TimeframePair = p.TimeframePair;
+            if (!string.IsNullOrWhiteSpace(p.MinRank))
+                MinRank = p.MinRank.Trim().ToUpperInvariant();
+            if (p.TargetRr is > 0 and <= 10)
+                TargetRr = p.TargetRr;
+
+            Filters = Filters with
+            {
+                UseOrderBook = p.OrderBook,
+                UseLiquiditySweep = p.Sweep,
+                UseRsi = p.Rsi,
+                UseMacd = p.Macd,
+                Mode = string.IsNullOrWhiteSpace(p.Mode) ? Filters.Mode : p.Mode,
+                RiskRewardRatio = TargetRr,
+                MinRank = MinRank
+            };
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("User {UserId}: не удалось прочитать PrefsJson: {Message}", UserId, ex.Message);
+        }
+    }
+
+    public IReadOnlyDictionary<string, Position> GetOpenPositions() => _positions;
+
+    public decimal GetLastPrice(string symbol) => _lastPrice.TryGetValue(symbol, out var p) ? p : 0m;
+
+    public PendingSignalItem? GetLatestPendingSignal()
+    {
+        CleanupExpiredSignals();
+        return _pendingSignals.Values.OrderByDescending(x => x.QueuedAt).FirstOrDefault();
+    }
+
+    public void SkipPendingSignal(string id) => _pendingSignals.TryRemove(id, out _);
+
+    public async Task<(bool Ok, string Message)> AcceptPendingSignalAsync(string id, CancellationToken ct)
+    {
+        await EnsureStateRestoredAsync(ct);
+        CleanupExpiredSignals();
+        if (!_pendingSignals.TryRemove(id, out var item))
+            return (false, "Сигнал устарел или уже обработан");
+
+        if (_positions.ContainsKey(item.Signal.Symbol))
+            return (false, $"По {item.Signal.Symbol} уже есть открытая позиция");
+
+        var opened = await OpenPositionFromSignalAsync(item.Signal, ct);
+        return opened
+            ? (true, $"Ордер по {item.Signal.Symbol} ({item.Signal.Side}) исполнен")
+            : (false, $"Не удалось открыть позицию по {item.Signal.Symbol} (проверьте лимиты/баланс)");
+    }
+
+    public async Task ProcessTickAsync(MarketTick tick, CancellationToken ct)
+    {
+        if (tick.Price <= 0) return;
+        _lastPrice[tick.Symbol] = tick.Price;
+
+        if (!_positions.TryGetValue(tick.Symbol, out var pos))
+            return;
+
+        var symLock = _symbolLocks.GetOrAdd(tick.Symbol, _ => new SemaphoreSlim(1, 1));
+        if (!await symLock.WaitAsync(0, ct))
+            return;
+
+        try
+        {
+            if (!_positions.TryGetValue(tick.Symbol, out pos))
+                return;
+
+            var buy = string.Equals(pos.Side, "Buy", StringComparison.OrdinalIgnoreCase);
+            var price = tick.Price;
+            var riskDist = pos.InitialRiskDistance > 0 ? pos.InitialRiskDistance : Math.Abs(pos.EntryPrice - pos.StopLoss);
+            if (riskDist <= 0) return;
+
+            var currentR = buy ? (price - pos.EntryPrice) / riskDist : (pos.EntryPrice - price) / riskDist;
+
+            if (!pos.PartialTaken && Filters.PartialCloseFraction > 0 && currentR >= Filters.PartialTakeProfitR)
+            {
+                await ExecutePartialTakeProfitAsync(pos, price, ct);
+            }
+
+            if (Filters.MoveStopToBeAfterPartial)
+            {
+                await UpdateAdaptiveStopLossAsync(pos, price, currentR, riskDist, ct);
+            }
+
+            var hitSl = buy ? price <= pos.StopLoss : price >= pos.StopLoss;
+            var hitTp = buy ? price >= pos.TakeProfit : price <= pos.TakeProfit;
+
+            if (hitSl || hitTp)
+            {
+                if (pos.IsPaper)
+                {
+                    var exitPrice = hitSl ? pos.StopLoss : pos.TakeProfit;
+                    var closeReason = hitSl ? (pos.PartialTaken ? "BE/Stop" : "StopLoss") : "TakeProfit";
+                    await FinalizeCloseAsync(pos, exitPrice, closeReason, sendExchangeOrder: false, ct);
+                }
+                else
+                {
+                    _lastReconcileUtc = DateTime.MinValue;
+                }
+            }
+        }
+        finally
+        {
+            symLock.Release();
+        }
+    }
+
+    public async Task ScanAllSymbolsAsync(CancellationToken ct)
+    {
+        await EnsureStateRestoredAsync(ct);
+        CleanupExpiredSignals();
+
+        if (IsLive && _tradeClient is not null)
+        {
+            var forceSync = Interlocked.Exchange(ref _needsLiveSync, 0) == 1;
+            if (forceSync || DateTime.UtcNow - _lastReconcileUtc >= ReconcileInterval)
+            {
+                await ReconcileLivePositionsAsync(forceSync, ct);
+            }
+        }
+
+        // Сопровождение открытых позиций (тайм-стоп) работает всегда, даже если сканер остановлен
+        // или достигнут дневной лимит сделок/убытка.
+        await ManageOpenPositionsAsync(ct);
+
+        if (!IsScannerActive) return;
+
+        RollDayIfNeeded();
+        if (!CanOpenNewTrade(out var pauseReason))
+        {
+            if (pauseReason is not null)
+{
+_logger.LogWarning("User {UserId}: сканер остановлен — {Reason}", UserId, pauseReason);
+IsScannerActive = false;
+}
+return;
+}
+var (higherTf, lowerTf) = Timeframes.Split(TimeframePair);
+var htfBybit = Timeframes.ToBybit(higherTf);
+var ltfBybit = Timeframes.ToBybit(lowerTf);
+var htfDur = Timeframes.Duration(higherTf);
+var ltfDur = Timeframes.Duration(lowerTf);
+var htfTtl = TimeSpan.FromSeconds(Math.Clamp(htfDur.TotalSeconds / 6, 15, 120));
+var ltfTtl = TimeSpan.FromSeconds(Math.Clamp(ltfDur.TotalSeconds / 6, 5, 45));
+foreach (var symbol in _options.Symbols)
+{
+if (ct.IsCancellationRequested || !IsScannerActive) break;
+var symLock = _symbolLocks.GetOrAdd(symbol, _ => new SemaphoreSlim(1, 1));
+await symLock.WaitAsync(ct);
+try
+{
+var ltf = await _market.GetCandlesAsync(symbol, ltfBybit, QuantScalpStrategy.LtfWindow + 5, ltfTtl, ct);
+if (ltf.Length < QuantScalpStrategy.MinLtfCandles + 1) continue;
+if (_positions.ContainsKey(symbol)) continue;
+var lastClosedCandle = ltf[^2];
+var barCloseUtc = lastClosedCandle.Timestamp + ltfDur;
+if (_lastScannedBarClose.TryGetValue(symbol, out var prevScanned) && prevScanned >= barCloseUtc)
+continue;
+_lastScannedBarClose[symbol] = barCloseUtc;
+if (IsNearFundingClearing(DateTime.UtcNow))
+continue;
+if (!CanOpenNewTrade(out _))
+break;
+var htf = await _market.GetCandlesAsync(symbol, htfBybit, QuantScalpStrategy.HtfWindow + 5, htfTtl, ct);
+if (htf.Length < QuantScalpStrategy.MinHtfCandles + 1) continue;
+var book = Filters.UseOrderBook
+? await _market.GetOrderBookAsync(symbol, 25, TimeSpan.FromSeconds(3), ct)
+: null;
+var effectiveCfg = Filters with { RiskRewardRatio = TargetRr, MinRank = MinRank };
+Candle[]? btcCandles = null;
+if (string.Equals(effectiveCfg.Mode, "ZScore", StringComparison.OrdinalIgnoreCase))
+{
+if (symbol.Equals("BTCUSDT", StringComparison.OrdinalIgnoreCase)) continue;
+btcCandles = await _market.GetCandlesAsync("BTCUSDT", ltfBybit, QuantScalpStrategy.LtfWindow + 5, ltfTtl, ct);
+if (btcCandles.Length < 3) continue;
+}
+var signal = _strategy.Analyze(
+symbol,
+htf.AsSpan(0, htf.Length - 1),
+ltf.AsSpan(0, ltf.Length - 1),
+book,
+effectiveCfg,
+ignoreDailyCap: true,
+lastBarIsForming: false,
+nowUtc: DateTime.UtcNow,
+useMakerEntry: UseMakerEntry,
+btcLtf: btcCandles is null ? default : btcCandles.AsSpan(0, btcCandles.Length - 1));
+if (signal is null) continue;
+if (_options.UseCorrelationGuard)
+{
+var sameDirCount = _positions.Values.Count(p => string.Equals(p.Side, signal.Side, StringComparison.OrdinalIgnoreCase));
+if (sameDirCount >= MaxSameDirectionPositions)
+continue;
+}
+if (IsAutoMode)
+{
+await OpenPositionFromSignalAsync(signal, ct);
+}
+else
+{
+var item = new PendingSignalItem(Guid.NewGuid().ToString("N")[..12], signal, DateTime.UtcNow);
+_pendingSignals[item.Id] = item;
+OnSignalQueued?.Invoke(UserId, item);
+}
+}
+catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+catch (Exception ex)
+{
+_logger.LogWarning("User {UserId}: ошибка анализа {Symbol}: {Message}", UserId, symbol, ex.Message);
+}
+finally
+{
+symLock.Release();
+}
+}
+}
+
+    // ---------------- Восстановление состояния и сопровождение позиций ----------------
+
+    private sealed record RestoreMeta(DateTime OpenedAt, bool PartialTaken);
+
+    /// <summary>Один раз после старта процесса: возвращает дневной риск из БД и закрывает «осиротевшие» paper-записи.</summary>
+    private async Task EnsureStateRestoredAsync(CancellationToken ct)
+    {
+        if (Volatile.Read(ref _riskRestored) == 1) return;
+        await _restoreLock.WaitAsync(ct);
+        try
+        {
+            if (_riskRestored == 1) return;
+
+            using var scope = _scopeFactory.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var dayStart = DateTime.UtcNow.Date;
+            var paper = !IsLive;
+
+            if (paper)
+            {
+                var stale = await db.Trades
+                    .Where(t => t.UserId == UserId && t.IsPaper && t.ClosedAt == null)
+                    .ToListAsync(ct);
+                var changed = false;
+                foreach (var t in stale)
+                {
+                    if (_positions.ContainsKey(t.Symbol)) continue;
+                    t.Exit = t.Entry;
+                    t.Pnl = 0m;
+                    t.ClosedAt = DateTime.UtcNow;
+                    t.Reason = TruncateReason(t.Reason + " · прервана перезапуском");
+                    changed = true;
+                }
+                if (changed) await db.SaveChangesAsync(ct);
+            }
+
+            var openedToday = await db.Trades.AsNoTracking().CountAsync(t =>
+                t.UserId == UserId && t.IsPaper == paper && t.OpenedAt >= dayStart && !t.Reason.Contains("[Partial"), ct);
+
+            var closedToday = await db.Trades.AsNoTracking()
+                .Where(t => t.UserId == UserId && t.IsPaper == paper && t.ClosedAt != null && t.ClosedAt >= dayStart)
+                .ToListAsync(ct);
+            var pnlToday = closedToday.Sum(t => t.Pnl ?? 0m);
+
+            var finals = await db.Trades.AsNoTracking()
+                .Where(t => t.UserId == UserId && t.IsPaper == paper && t.ClosedAt != null && !t.Reason.Contains("[Partial"))
+                .OrderByDescending(t => t.ClosedAt)
+                .Take(20)
+                .ToListAsync(ct);
+            var streak = 0;
+            foreach (var t in finals)
+            {
+                var p = t.Pnl ?? 0m;
+                if (p < 0) streak++;
+                else if (p > 0) break;
+            }
+
+            var risk = RiskUsdt > 0 ? RiskUsdt : 10m;
+            lock (_riskLock)
+            {
+                _currentDay = DateOnly.FromDateTime(DateTime.UtcNow);
+                _tradesToday = openedToday;
+                _dailyPnlR = (double)(pnlToday / risk);
+                _consecutiveLosses = streak;
+            }
+
+            Volatile.Write(ref _riskRestored, 1);
+            _logger.LogInformation("User {UserId}: риск-состояние восстановлено (сделок сегодня {Trades}, {Pnl:F1}R, серия убытков {Streak})",
+                UserId, openedToday, _dailyPnlR, streak);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "User {UserId}: не удалось восстановить риск-состояние из БД", UserId);
+        }
+        finally
+        {
+            _restoreLock.Release();
+        }
+    }
+
+    private async Task<RestoreMeta?> LoadRestoreMetaAsync(string symbol, CancellationToken ct)
+    {
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var open = await db.Trades.AsNoTracking()
+                .Where(t => t.UserId == UserId && t.Symbol == symbol && !t.IsPaper && t.ClosedAt == null)
+                .OrderByDescending(t => t.OpenedAt)
+                .FirstOrDefaultAsync(ct);
+            if (open is null) return null;
+
+            var partial = await db.Trades.AsNoTracking().AnyAsync(t =>
+                t.UserId == UserId && t.Symbol == symbol && !t.IsPaper
+                && t.OpenedAt == open.OpenedAt && t.ClosedAt != null && t.Reason.Contains("[Partial"), ct);
+            return new RestoreMeta(open.OpenedAt, partial);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "User {UserId}: ошибка чтения записи сделки {Symbol} для восстановления", UserId, symbol);
+            return null;
+        }
+    }
+
+    /// <summary>Тайм-стоп для всех открытых позиций. Не зависит от IsScannerActive и дневных лимитов.</summary>
+    private async Task ManageOpenPositionsAsync(CancellationToken ct)
+    {
+        if (_positions.IsEmpty) return;
+
+        var (_, lowerTf) = Timeframes.Split(TimeframePair);
+        var ltfBybit = Timeframes.ToBybit(lowerTf);
+        var ltfDur = Timeframes.Duration(lowerTf);
+        var ltfTtl = TimeSpan.FromSeconds(Math.Clamp(ltfDur.TotalSeconds / 6, 5, 45));
+
+        foreach (var symbol in _positions.Keys.ToList())
+        {
+            if (ct.IsCancellationRequested) break;
+            var symLock = _symbolLocks.GetOrAdd(symbol, _ => new SemaphoreSlim(1, 1));
+            await symLock.WaitAsync(ct);
+            try
+            {
+                if (!_positions.TryGetValue(symbol, out var pos)) continue;
+                var ltf = await _market.GetCandlesAsync(symbol, ltfBybit, QuantScalpStrategy.LtfWindow + 5, ltfTtl, ct);
+                if (ltf.Length < 2) continue;
+                await CheckTimeStopAsync(pos, ltf, ltfDur, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+            catch (Exception ex)
+            {
+                _logger.LogWarning("User {UserId}: ошибка сопровождения {Symbol}: {Message}", UserId, symbol, ex.Message);
+            }
+            finally
+            {
+                symLock.Release();
+            }
+        }
+    }
+
+    /// <summary>Закрытие позиции, когда блокировка символа уже удерживается вызывающим (SemaphoreSlim не реентерабелен).</summary>
+    private async Task CloseLockedAsync(Position pos, string reason, CancellationToken ct)
+    {
+        var exitPrice = GetLastPrice(pos.Symbol);
+        if (exitPrice <= 0)
+        {
+            try { exitPrice = await _market.Rest.GetLastPriceAsync(pos.Symbol, ct); }
+            catch { exitPrice = pos.EntryPrice; }
+        }
+        await FinalizeCloseAsync(pos, exitPrice, reason, sendExchangeOrder: !pos.IsPaper, ct);
+    }
+
+    private async Task<bool> OpenPositionFromSignalAsync(TradingSignal signal, CancellationToken ct)
+{
+if (!TryReserveTradeSlot())
+return false;
+var reserved = true;
+try
+{
+var spec = await _market.Rest.GetInstrumentSpecAsync(signal.Symbol, ct);
+var buy = string.Equals(signal.Side, "Buy", StringComparison.OrdinalIgnoreCase);
+var entryTarget = spec.RoundPrice(signal.EntryPrice);
+var sl = spec.RoundPrice(signal.StopLoss);
+var tp = spec.RoundPrice(signal.TakeProfit);
+if (buy ? entryTarget <= sl || tp <= entryTarget : entryTarget >= sl || tp >= entryTarget)
+return false;
+var effectiveRiskUsdt = GetEffectiveRiskUsdt(signal.Side);
+var rawQty = TradingCosts.CalcQty(effectiveRiskUsdt, entryTarget, sl, UseMakerEntry);
+var qty = spec.FloorQty(rawQty);
+if (qty <= 0)
+return false;
+var isPaper = !IsLive || _tradeClient is null;
+if (!isPaper)
+{
+    // Проверка маржи: хватает ли свободных средств на позицию при текущем плече символа.
+    try
+    {
+        var leverage = await _tradeClient!.GetSymbolLeverageAsync(signal.Symbol, ct);
+        var available = await _tradeClient.GetAvailableBalanceAsync(ct);
+        var maxQty = spec.FloorQty(available * 0.90m * leverage / entryTarget);
+        if (maxQty <= 0)
+        {
+            _logger.LogWarning("User {UserId}: нет свободной маржи для {Symbol} (доступно {Avail:F2} USDT, плечо x{Lev})",
+                UserId, signal.Symbol, available, leverage);
+            return false;
+        }
+        if (qty > maxQty)
+        {
+            _logger.LogWarning("User {UserId}: объём {Symbol} урезан по марже {Qty} → {Max}", UserId, signal.Symbol, qty, maxQty);
+            qty = maxQty;
+        }
+    }
+    catch (Exception ex) when (ex is not OperationCanceledException)
+    {
+        _logger.LogWarning("User {UserId}: не удалось проверить маржу {Symbol}: {Msg}", UserId, signal.Symbol, ex.Message);
+        return false;
+    }
+}
+var actualEntry = entryTarget;
+var actualQty = qty;
+var orderId = $"paper-{Guid.NewGuid():N}";
+if (!isPaper)
+{
+if (UseMakerEntry)
+{
+orderId = await _tradeClient!.PlaceLimitOrderAsync(
+signal.Symbol, signal.Side, qty, entryTarget, sl, tp, postOnly: true, ct);
+var filled = await WaitForMakerFillAsync(signal.Symbol, orderId, ct);
+if (filled.CumQty <= 0)
+return false;
+actualQty = spec.FloorQty(filled.CumQty);
+if (actualQty <= 0) return false;
+if (filled.AvgPrice > 0) actualEntry = filled.AvgPrice;
+}
+else
+{
+orderId = await _tradeClient!.PlaceMarketOrderAsync(
+signal.Symbol, signal.Side, qty, sl, tp, ct);
+var status = await FetchOrderFillWithRetryAsync(signal.Symbol, orderId, ct);
+if (status.CumQty > 0) actualQty = status.CumQty;
+if (status.AvgPrice > 0) actualEntry = status.AvgPrice;
+}
+}
+var riskDist = Math.Abs(actualEntry - sl);
+if (riskDist <= 0) return false;
+var rr = Math.Abs(signal.TakeProfit - signal.EntryPrice) / Math.Max(Math.Abs(signal.EntryPrice - signal.StopLoss), spec.TickSize);
+var adjustedTp = spec.RoundPrice(buy ? actualEntry + riskDist * rr : actualEntry - riskDist * rr);
+if (!isPaper && adjustedTp != tp)
+{
+try { await _tradeClient!.SetTradingStopAsync(signal.Symbol, signal.Side, sl, adjustedTp, ct); }
+catch (Exception ex) { _logger.LogWarning("User {UserId}: не удалось обновить TP после входа {Symbol}: {Msg}", UserId, signal.Symbol, ex.Message); }
+}
+var pos = new Position
+{
+OrderId = orderId,
+Symbol = signal.Symbol,
+Side = signal.Side,
+Quantity = actualQty,
+EntryPrice = actualEntry,
+StopLoss = sl,
+TakeProfit = adjustedTp,
+Rank = signal.Rank,
+Reason = signal.Reason,
+Confidence = signal.Confidence,
+OpenedAt = DateTime.UtcNow,
+IsPaper = isPaper,
+InitialRiskDistance = riskDist,
+PartialTaken = false
+};
+_positions[pos.Symbol] = pos;
+reserved = false;
+await SaveOpenTradeRecordAsync(pos, ct);
+OnPositionOpened?.Invoke(UserId, pos);
+return true;
+}
+catch (Exception ex) when (ex is not OperationCanceledException)
+{
+_logger.LogWarning("User {UserId}: не удалось открыть {Symbol}: {Message}", UserId, signal.Symbol, ex.Message);
+return false;
+}
+finally
+{
+if (reserved) ReleaseTradeSlot();
+}
+}
+private async Task<(decimal CumQty, decimal AvgPrice)> WaitForMakerFillAsync(string symbol, string orderId, CancellationToken ct)
+{
+var deadline = DateTime.UtcNow.AddSeconds(MakerTimeoutSeconds);
+decimal cumQty = 0m, avgPrice = 0m;
+while (DateTime.UtcNow < deadline && !ct.IsCancellationRequested)
+{
+await Task.Delay(TimeSpan.FromSeconds(2), ct);
+var (status, cum, avg) = await _tradeClient!.GetOrderStatusAsync(symbol, orderId, ct);
+cumQty = cum;
+avgPrice = avg;
+if (status is "Filled" or "Cancelled" or "Rejected" or "Deactivated")
+return (cumQty, avgPrice);
+}
+try { await _tradeClient!.CancelOrderAsync(symbol, orderId, ct); } catch { }
+var finalState = await _tradeClient!.GetOrderStatusAsync(symbol, orderId, ct);
+return (finalState.CumQty, finalState.AvgPrice);
+}
+private async Task<(decimal CumQty, decimal AvgPrice)> FetchOrderFillWithRetryAsync(string symbol, string orderId, CancellationToken ct)
+{
+for (var i = 0; i < 3; i++)
+{
+if (i > 0) await Task.Delay(TimeSpan.FromMilliseconds(350), ct);
+var (_, cum, avg) = await _tradeClient!.GetOrderStatusAsync(symbol, orderId, ct);
+if (cum > 0 && avg > 0) return (cum, avg);
+}
+return (0m, 0m);
+}
+private async Task ExecutePartialTakeProfitAsync(Position pos, decimal currentPrice, CancellationToken ct)
+{
+var frac = Math.Clamp(Filters.PartialCloseFraction, 0.1m, 0.9m);
+var spec = await _market.Rest.GetInstrumentSpecAsync(pos.Symbol, ct);
+var closeQty = spec.FloorQty(pos.Quantity * frac);
+var remQty = spec.FloorQty(pos.Quantity - closeQty);
+if (closeQty <= 0 || remQty <= 0)
+{
+pos.PartialTaken = true;
+return;
+}
+var oppositeSide = string.Equals(pos.Side, "Buy", StringComparison.OrdinalIgnoreCase) ? "Sell" : "Buy";
+if (!pos.IsPaper && _tradeClient is not null)
+{
+await _tradeClient.CloseMarketPositionAsync(pos.Symbol, oppositeSide, closeQty, ct);
+}
+pos.Quantity = remQty;
+pos.PartialTaken = true;
+var buy = string.Equals(pos.Side, "Buy", StringComparison.OrdinalIgnoreCase);
+var partialPnl = (buy ? currentPrice - pos.EntryPrice : pos.EntryPrice - currentPrice) * closeQty;
+var fee = (pos.EntryPrice + currentPrice) * closeQty * TradingCosts.TakerFee;
+partialPnl -= fee;
+await SaveTradeRecordAsync(
+pos.Symbol, pos.Side, closeQty, pos.EntryPrice, currentPrice, partialPnl,
+pos.OpenedAt, DateTime.UtcNow, $"{pos.Reason} [Partial +{Filters.PartialTakeProfitR:0.0}R]", pos.IsPaper, ct);
+RecordClosedPnlR(partialPnl);
+}
+private async Task UpdateAdaptiveStopLossAsync(Position pos, decimal price, decimal currentR, decimal riskDist, CancellationToken ct)
+{
+var buy = string.Equals(pos.Side, "Buy", StringComparison.OrdinalIgnoreCase);
+var spec = await _market.Rest.GetInstrumentSpecAsync(pos.Symbol, ct);
+decimal desiredSl = pos.StopLoss;
+if (pos.PartialTaken && currentR >= 1.3m)
+{
+var feeBuffer = pos.EntryPrice * (TradingCosts.MakerFee + TradingCosts.TakerFee);
+desiredSl = spec.RoundPrice(buy ? pos.EntryPrice + feeBuffer : pos.EntryPrice - feeBuffer);
+}
+var improvesSl = buy ? desiredSl > pos.StopLoss : desiredSl < pos.StopLoss;
+if (!improvesSl) return;
+if (buy ? desiredSl >= price : desiredSl <= price) return;
+if (!pos.IsPaper && _tradeClient is not null)
+{
+try
+{
+await _tradeClient.SetTradingStopAsync(pos.Symbol, pos.Side, desiredSl, pos.TakeProfit, ct);
+}
+catch (Exception ex)
+{
+_logger.LogWarning("User {UserId}: ошибка переноса SL на бирже для {Symbol}: {Msg}", UserId, pos.Symbol, ex.Message);
+return;
+}
+}
+pos.StopLoss = desiredSl;
+}
+private async Task CheckTimeStopAsync(Position pos, Candle[] ltf, TimeSpan ltfDur, CancellationToken ct)
+{
+if (pos.PartialTaken || Filters.TimeStopBars <= 0) return;
+var barsHeld = (int)((DateTime.UtcNow - pos.OpenedAt) / ltfDur);
+if (barsHeld < Filters.TimeStopBars) return;
+var lastClose = ltf[^2].Close;
+var riskDist = pos.InitialRiskDistance > 0 ? pos.InitialRiskDistance : Math.Abs(pos.EntryPrice - pos.StopLoss);
+if (riskDist <= 0) return;
+var buy = string.Equals(pos.Side, "Buy", StringComparison.OrdinalIgnoreCase);
+var progressR = buy ? (lastClose - pos.EntryPrice) / riskDist : (pos.EntryPrice - lastClose) / riskDist;
+if (progressR < Filters.TimeStopMinProgressR)
+{
+await CloseLockedAsync(pos, "TimeStop", ct);
+}
+}
+public async Task ClosePositionAsync(string symbol, string reason, CancellationToken ct = default)
+{
+var clean = symbol.Trim().ToUpperInvariant();
+if (!_positions.TryGetValue(clean, out var pos))
+return;
+var symLock = _symbolLocks.GetOrAdd(clean, _ => new SemaphoreSlim(1, 1));
+await symLock.WaitAsync(ct);
+try
+{
+if (!_positions.TryGetValue(clean, out pos))
+return;
+var exitPrice = GetLastPrice(clean);
+if (exitPrice <= 0)
+{
+try { exitPrice = await _market.Rest.GetLastPriceAsync(clean, ct); }
+catch { exitPrice = pos.EntryPrice; }
+}
+await FinalizeCloseAsync(pos, exitPrice, reason, sendExchangeOrder: !pos.IsPaper, ct);
+}
+finally
+{
+symLock.Release();
+}
+}
+private async Task FinalizeCloseAsync(Position pos, decimal exitPrice, string closeReason, bool sendExchangeOrder, CancellationToken ct, decimal? realPnl = null)
+{
+if (sendExchangeOrder && !pos.IsPaper && _tradeClient is not null)
+{
+try
+{
+var oppositeSide = string.Equals(pos.Side, "Buy", StringComparison.OrdinalIgnoreCase) ? "Sell" : "Buy";
+var closeOrderId = await _tradeClient.CloseMarketPositionAsync(pos.Symbol, oppositeSide, pos.Quantity, ct);
+var fill = await FetchOrderFillWithRetryAsync(pos.Symbol, closeOrderId, ct);
+if (fill.AvgPrice > 0) exitPrice = fill.AvgPrice;
+}
+catch (BybitApiException ex) when (ex.Code is 110017 or 30034)
+{
+var closedInfo = await _tradeClient.GetRealizedCloseAsync(pos.Symbol, pos.OpenedAt, pos.Quantity, ct);
+if (closedInfo is { AvgExitPrice: > 0 })
+{
+exitPrice = closedInfo.Value.AvgExitPrice;
+realPnl = closedInfo.Value.ClosedPnl;
+}
+}
+}
+if (!_positions.TryRemove(pos.Symbol, out _))
+return;
+var buy = string.Equals(pos.Side, "Buy", StringComparison.OrdinalIgnoreCase);
+var gross = (buy ? exitPrice - pos.EntryPrice : pos.EntryPrice - exitPrice) * pos.Quantity;
+var fees = (pos.EntryPrice + exitPrice) * pos.Quantity * TradingCosts.TakerFee;
+var netPnl = gross - fees;
+if (!pos.IsPaper && realPnl is null && _tradeClient is not null)
+{
+    // Реальный результат с биржи (комиссии включены); биржа может обновить запись с задержкой.
+    try
+    {
+        for (var attempt = 0; attempt < 2 && realPnl is null; attempt++)
+        {
+            if (attempt > 0) await Task.Delay(700, ct);
+            var real = await _tradeClient.GetRealizedCloseAsync(pos.Symbol, pos.OpenedAt, pos.Quantity, ct);
+            if (real is { AvgExitPrice: > 0 }) { realPnl = real.Value.ClosedPnl; exitPrice = real.Value.AvgExitPrice; }
+        }
+    }
+    catch (Exception ex) when (ex is not OperationCanceledException)
+    {
+        _logger.LogWarning("User {UserId}: не удалось получить реальный PnL {Symbol}: {Msg}", UserId, pos.Symbol, ex.Message);
+    }
+}
+if (realPnl is { } rp) netPnl = rp;
+var fullReason = string.IsNullOrWhiteSpace(pos.Reason) ? closeReason : $"{pos.Reason} · {closeReason}";
+await CloseOrInsertTradeRecordAsync(pos, exitPrice, netPnl, fullReason, ct);
+RecordClosedPnlR(netPnl);
+OnPositionClosed?.Invoke(UserId, pos);
+}
+private async Task ReconcileLivePositionsAsync(bool restoreMissing, CancellationToken ct)
+{
+if (_tradeClient is null) return;
+if (Interlocked.CompareExchange(ref _reconciling, 1, 0) != 0) return;
+try
+{
+_lastReconcileUtc = DateTime.UtcNow;
+var res = await _tradeClient.GetOpenPositionsAsync(null, ct);
+if (res["list"] is not JsonArray list) return;
+var exchangeOpen = new Dictionary<string, (string Side, decimal Qty, decimal Entry, decimal Sl, decimal Tp)>(StringComparer.OrdinalIgnoreCase);
+foreach (var item in list)
+{
+if (item is null) continue;
+var sym = item["symbol"]?.GetValue<string>();
+var side = item["side"]?.GetValue<string>();
+if (string.IsNullOrWhiteSpace(sym) || string.IsNullOrWhiteSpace(side)) continue;
+decimal.TryParse(item["size"]?.GetValue<string>(), NumberStyles.Any, CultureInfo.InvariantCulture, out var size);
+if (size <= 0) continue;
+decimal.TryParse(item["avgPrice"]?.GetValue<string>(), NumberStyles.Any, CultureInfo.InvariantCulture, out var avgPrice);
+decimal.TryParse(item["stopLoss"]?.GetValue<string>(), NumberStyles.Any, CultureInfo.InvariantCulture, out var sl);
+decimal.TryParse(item["takeProfit"]?.GetValue<string>(), NumberStyles.Any, CultureInfo.InvariantCulture, out var tp);
+exchangeOpen[sym] = (side, size, avgPrice, sl, tp);
+}
+if (restoreMissing)
+{
+foreach (var (sym, info) in exchangeOpen)
+{
+if (_positions.ContainsKey(sym)) continue;
+                    var meta = await LoadRestoreMetaAsync(sym, ct);
+                    if (meta is null)
+                    {
+                        _logger.LogWarning("User {UserId}: позиция {Symbol} на бирже открыта не ботом (нет записи в БД) — не подхвачена", UserId, sym);
+                        continue;
+                    }
+var sl = info.Sl > 0 ? info.Sl : (info.Side == "Buy" ? info.Entry * 0.99m : info.Entry * 1.01m);
+var tp = info.Tp > 0 ? info.Tp : (info.Side == "Buy" ? info.Entry * 1.025m : info.Entry * 0.975m);
+var initRisk = info.Tp > 0 && TargetRr > 0 ? Math.Abs(info.Tp - info.Entry) / TargetRr : Math.Abs(info.Entry - sl);
+                    var restored = new Position
+{
+OrderId = $"restored-{sym}",
+Symbol = sym,
+Side = info.Side,
+Quantity = info.Qty,
+EntryPrice = info.Entry,
+StopLoss = sl,
+TakeProfit = tp,
+Rank = "A",
+Reason = "Restored from Bybit",
+Confidence = 70,
+OpenedAt = meta.OpenedAt,
+                        IsPaper = false,
+                        InitialRiskDistance = initRisk > 0 ? initRisk : Math.Abs(info.Entry - sl),
+                        PartialTaken = meta.PartialTaken
+};
+_positions[sym] = restored;
+_logger.LogInformation("User {UserId}: восстановлена LIVE-позиция {Symbol} ({Side} {Qty} @ {Entry})",
+UserId, sym, info.Side, info.Qty, info.Entry);
+}
+}
+foreach (var pos in _positions.Values.Where(p => !p.IsPaper).ToList())
+{
+if (exchangeOpen.ContainsKey(pos.Symbol)) continue;
+var closedInfo = await _tradeClient.GetRealizedCloseAsync(pos.Symbol, pos.OpenedAt, pos.Quantity, ct);
+var exitPrice = closedInfo is { AvgExitPrice: > 0 }
+? closedInfo.Value.AvgExitPrice
+: (GetLastPrice(pos.Symbol) > 0 ? GetLastPrice(pos.Symbol) : pos.EntryPrice);
+decimal? exchangePnl = closedInfo is { AvgExitPrice: > 0 } ? closedInfo.Value.ClosedPnl : null;
+var buy = string.Equals(pos.Side, "Buy", StringComparison.OrdinalIgnoreCase);
+var reason = (buy ? exitPrice >= pos.EntryPrice : exitPrice <= pos.EntryPrice) ? "Exchange TP/BE" : "Exchange SL";
+await FinalizeCloseAsync(pos, exitPrice, reason, sendExchangeOrder: false, ct, exchangePnl);
+}
+}
+catch (Exception ex) when (ex is not OperationCanceledException)
+{
+_logger.LogWarning("User {UserId}: ошибка сверки LIVE-позиций: {Message}", UserId, ex.Message);
+}
+finally
+{
+Interlocked.Exchange(ref _reconciling, 0);
+}
+}
+private decimal GetEffectiveRiskUsdt(string side)
+{
+var baseRisk = RiskUsdt > 0 ? RiskUsdt : _options.RiskUsdt;
+var mult = 1.0m;
+if (_options.UseCorrelationGuard && _positions.Values.Any(p => string.Equals(p.Side, side, StringComparison.OrdinalIgnoreCase)))
+mult *= 0.5m;
+lock (_riskLock)
+{
+if (_consecutiveLosses >= 3)
+mult *= 0.5m;
+}
+return Math.Max(1m, baseRisk * mult);
+}
+private bool CanOpenNewTrade(out string? stopReason)
+{
+lock (_riskLock)
+{
+RollDayIfNeeded();
+if (_dailyPnlR <= DailyMaxLossR)
+{
+stopReason = $"Достигнут дневной лимит убытка ({_dailyPnlR:F1}R <= {DailyMaxLossR:F1}R)";
+return false;
+}
+if (_tradesToday >= _options.MaxTradesPerDay)
+{
+stopReason = null;
+return false;
+}
+stopReason = null;
+return true;
+}
+}
+private bool TryReserveTradeSlot()
+{
+lock (_riskLock)
+{
+RollDayIfNeeded();
+if (_dailyPnlR <= DailyMaxLossR || _tradesToday >= _options.MaxTradesPerDay)
+return false;
+_tradesToday++;
+return true;
+}
+}
+private void ReleaseTradeSlot()
+{
+lock (_riskLock)
+{
+RollDayIfNeeded();
+if (_tradesToday > 0) _tradesToday--;
+}
+}
+private void RecordClosedPnlR(decimal pnlUsdt)
+{
+var risk = RiskUsdt > 0 ? RiskUsdt : 10m;
+var r = (double)(pnlUsdt / risk);
+lock (_riskLock)
+{
+RollDayIfNeeded();
+_dailyPnlR += r;
+if (pnlUsdt < 0) _consecutiveLosses++;
+else if (pnlUsdt > 0) _consecutiveLosses = 0;
+}
+}
+private void RollDayIfNeeded()
+{
+var today = DateOnly.FromDateTime(DateTime.UtcNow);
+if (today != _currentDay)
+{
+_currentDay = today;
+_tradesToday = 0;
+_dailyPnlR = 0.0;
+}
+}
+public static bool IsNearFundingClearing(DateTime utc) =>
+utc.Hour is 7 or 15 or 23 && utc.Minute >= 45;
+private void CleanupExpiredSignals()
+{
+var cutoff = DateTime.UtcNow - PendingSignalTtl;
+foreach (var (id, item) in _pendingSignals)
+{
+if (item.QueuedAt < cutoff)
+_pendingSignals.TryRemove(id, out _);
+}
+}
+private async Task SaveOpenTradeRecordAsync(Position pos, CancellationToken ct)
+{
+try
+{
+using var scope = _scopeFactory.CreateScope();
+var db = scope.ServiceProvider.GetRequiredService<ApexFutures.Data.AppDbContext>();
+db.Trades.Add(new TradeRecord
+{
+UserId = UserId,
+Symbol = pos.Symbol,
+Side = pos.Side,
+Qty = pos.Quantity,
+Entry = pos.EntryPrice,
+OpenedAt = pos.OpenedAt,
+Reason = TruncateReason(pos.Reason),
+IsPaper = pos.IsPaper
+});
+await db.SaveChangesAsync(ct);
+}
+catch (Exception ex)
+{
+_logger.LogError(ex, "User {UserId}: ошибка записи открытия сделки {Symbol} в БД", UserId, pos.Symbol);
+}
+}
+private async Task CloseOrInsertTradeRecordAsync(Position pos, decimal exitPrice, decimal pnl, string reason, CancellationToken ct)
+{
+try
+{
+using var scope = _scopeFactory.CreateScope();
+var db = scope.ServiceProvider.GetRequiredService<ApexFutures.Data.AppDbContext>();
+var existing = await db.Trades
+.Where(t => t.UserId == UserId && t.Symbol == pos.Symbol && t.ClosedAt == null)
+.OrderByDescending(t => t.OpenedAt)
+.FirstOrDefaultAsync(ct);
+if (existing is not null)
+{
+existing.Qty = pos.Quantity;
+existing.Exit = exitPrice;
+existing.Pnl = Math.Round(pnl, 4);
+existing.ClosedAt = DateTime.UtcNow;
+existing.Reason = TruncateReason(reason);
+}
+else
+{
+db.Trades.Add(new TradeRecord
+{
+UserId = UserId,
+Symbol = pos.Symbol,
+Side = pos.Side,
+Qty = pos.Quantity,
+Entry = pos.EntryPrice,
+Exit = exitPrice,
+Pnl = Math.Round(pnl, 4),
+OpenedAt = pos.OpenedAt,
+ClosedAt = DateTime.UtcNow,
+Reason = TruncateReason(reason),
+IsPaper = pos.IsPaper
+});
+}
+await db.SaveChangesAsync(ct);
+}
+catch (Exception ex)
+{
+_logger.LogError(ex, "User {UserId}: ошибка записи закрытия сделки {Symbol} в БД", UserId, pos.Symbol);
+}
+}
+private async Task SaveTradeRecordAsync(
+string symbol, string side, decimal qty, decimal entry, decimal exit, decimal pnl,
+DateTime openedAt, DateTime closedAt, string reason, bool isPaper, CancellationToken ct)
+{
+try
+{
+using var scope = _scopeFactory.CreateScope();
+var db = scope.ServiceProvider.GetRequiredService<ApexFutures.Data.AppDbContext>();
+db.Trades.Add(new TradeRecord
+{
+UserId = UserId,
+Symbol = symbol,
+Side = side,
+Qty = qty,
+Entry = entry,
+Exit = exit,
+Pnl = Math.Round(pnl, 4),
+OpenedAt = openedAt,
+ClosedAt = closedAt,
+Reason = TruncateReason(reason),
+IsPaper = isPaper
+});
+await db.SaveChangesAsync(ct);
+}
+catch (Exception ex)
+{
+_logger.LogError(ex, "User {UserId}: ошибка сохранения частичного фикса {Symbol} в БД", UserId, symbol);
+}
+}
+private static string TruncateReason(string? reason)
+{
+if (string.IsNullOrWhiteSpace(reason)) return string.Empty;
+return reason.Length <= 256 ? reason : reason[..256];
+}
+}
+
+
