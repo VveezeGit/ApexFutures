@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>APEX QUANT · Terminal</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://w3.org' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230b0f17'/%3E%3Cpath d='M32 10L52 50H41L32 31L23 50H12L32 10Z' fill='%2300f5a0'/%3E%3C/svg%3E">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--bg:#070a0f;--bg2:#0d121b;--card:#111723;--card2:#161e2e;--brd:rgba(255,255,255,.09);--brd2:rgba(255,255,255,.16);--txt:#eef2f8;--mut:#7f8ea3;--grn:#00f5a0;--grn2:rgba(0,245,160,.12);--cyn:#00d9f5;--red:#ff4d6d;--red2:rgba(255,77,109,.14);--gld:#f5b700;--gld2:rgba(245,183,0,.14);--mono:Consolas,monospace;--sans:'Segoe UI',sans-serif}
+*{box-sizing:border-box;margin:0;padding:0}body{background:var(--bg);color:var(--txt);font-family:var(--sans);font-size:14px;min-height:100vh}
+.hidden{display:none!important}.mono{font-family:var(--mono)}.muted{color:var(--mut)}.ok{color:var(--grn)}.err{color:var(--red)}.warn{color:var(--gld)}
+.auth-wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}.auth-box{width:100%;max-width:420px;background:var(--card);border:1px solid var(--brd2);border-radius:18px;padding:28px}
+.inp{width:100%;background:var(--bg2);border:1px solid var(--brd2);color:var(--txt);padding:10px 12px;border-radius:10px;font-size:14px;margin-bottom:10px}
+.btn{background:var(--bg2);color:var(--txt);border:1px solid var(--brd2);padding:9px 14px;border-radius:10px;font-weight:600;font-size:13px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px}.btn:disabled{opacity:.5}
+.btn-primary{background:linear-gradient(135deg,#00f5a0,#00d9f5);color:#04130d;border:none;font-weight:700}.btn-danger{background:var(--red2);color:var(--red);border:1px solid rgba(255,77,109,.4)}.btn.big{padding:11px 20px;font-size:14px}
+.seg{display:flex;background:var(--bg2);padding:4px;border-radius:10px;border:1px solid var(--brd);gap:4px}.seg button{flex:1;background:transparent;border:none;color:var(--mut);padding:7px 10px;border-radius:7px;font-weight:600;font-size:12px;cursor:pointer}
+.seg button.active.green{background:var(--grn2);color:var(--grn)}.seg button.active.red{background:var(--red2);color:var(--red)}
+.chips{display:flex;flex-wrap:wrap;gap:8px}.chip{background:var(--bg2);border:1px solid var(--brd2);color:var(--mut);padding:6px 12px;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer}.chip.on{background:var(--grn2);color:var(--grn);border-color:rgba(0,245,160,.45)}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:99px;font-size:11px;font-weight:700;background:var(--bg2);border:1px solid var(--brd);color:var(--mut)}
+.pill.green{background:var(--grn2);color:var(--grn)}.pill.red{background:var(--red2);color:var(--red)}.pill.gold{background:var(--gld2);color:var(--gld)}.dot{width:7px;height:7px;border-radius:50%;background:currentColor}
+.rank-badge{padding:2px 7px;border-radius:6px;font-size:11px;font-weight:700;font-family:var(--mono);background:rgba(0,217,245,.15);color:var(--cyn)}.side-long{color:var(--grn);font-weight:800}.side-short{color:var(--red);font-weight:800}
+.app-shell{display:flex;min-height:100vh}.sidebar{width:244px;background:var(--bg2);border-right:1px solid var(--brd);display:flex;flex-direction:column;padding:18px 12px;position:fixed;top:0;bottom:0;left:0;z-index:30}
+.nav-list{display:flex;flex-direction:column;gap:6px;flex:1;margin-top:16px}.nav-list button{width:100%;display:flex;align-items:center;justify-content:space-between;background:transparent;border:1px solid transparent;color:var(--mut);padding:10px 12px;border-radius:10px;font-size:13px;font-weight:600;cursor:pointer;text-align:left}
+.nav-list button.active{background:var(--grn2);color:var(--grn);border-color:rgba(0,245,160,.28)}.nav-badge{background:var(--grn2);color:var(--grn);font-size:11px;padding:1px 6px;border-radius:99px}
+.main-area{flex:1;margin-left:244px;display:flex;flex-direction:column;min-width:0}.topbar{height:64px;background:var(--bg2);border-bottom:1px solid var(--brd);padding:0 24px;display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:20}
+.topbar-left,.topbar-right{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.workspace{padding:22px 26px 40px;max-width:1400px;width:100%;margin:0 auto}.page{display:none}.page.on{display:block}
+.card{background:var(--card);border:1px solid var(--brd);border-radius:14px;padding:16px 18px;margin-bottom:16px}.row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.grid{display:grid;gap:14px}.g2{grid-template-columns:repeat(2,1fr)}.g4{grid-template-columns:repeat(4,1fr)}.term-grid{display:grid;grid-template-columns:1.5fr 1fr;gap:18px}
+.kpi{background:var(--card);border:1px solid var(--brd);border-radius:12px;padding:14px 16px}.k-lbl{font-size:11px;text-transform:uppercase;color:var(--mut);font-weight:700}.k-val{font-size:20px;font-weight:800;font-family:var(--mono);margin-top:4px}
+.lock-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:10px;background:var(--bg2);border:1px solid var(--brd);margin-bottom:8px}.l{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--brd)}
+.note{background:rgba(255,255,255,.04);border-left:3px solid var(--cyn);padding:9px 12px;border-radius:8px;font-size:12px;margin-top:8px}.note.warn{border-left-color:var(--gld);color:var(--gld)}.note.err{border-left-color:var(--red);color:var(--red)}.note.ok{border-left-color:var(--grn);color:var(--grn)}
+.empty{text-align:center;padding:24px;color:var(--mut);border:1px dashed var(--brd2);border-radius:10px}.pos-card{background:var(--bg2);border:1px solid var(--brd2);border-radius:10px;padding:12px;margin-bottom:8px}
+.geo{height:6px;background:rgba(255,255,255,.08);border-radius:99px;position:relative;margin-top:8px}.geo i{position:absolute;top:0;bottom:0;width:2px;background:#fff}.geo b{position:absolute;top:0;bottom:0;background:var(--grn)}
+.eq-box{position:relative;height:220px;width:100%;margin-top:10px}#eqCanvas{width:100%;height:100%}#eqTip{position:absolute;pointer-events:none;background:var(--bg2);border:1px solid var(--brd2);padding:5px 8px;border-radius:6px;font-size:12px;opacity:0}
+.tbl-wrap{overflow-x:auto;margin-top:10px}.tbl{width:100%;border-collapse:collapse;font-size:13px}.tbl th,.tbl td{padding:9px 10px;border-bottom:1px solid var(--brd);text-align:left}.cbx{display:inline-flex;width:15px;height:15px;border:1px solid var(--brd2);border-radius:4px;align-items:center;justify-content:center;font-size:11px}.cbx.on{background:var(--grn);color:#04130d}
+.ver-card{padding-left:18px;border-left:2px solid var(--brd2);margin-bottom:18px}.ver-card.latest{border-left-color:var(--grn)}.ver-list{margin:6px 0 0 18px;color:#c7d2e3;font-size:13px}
+.scrim{position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:40;display:none}.scrim.on{display:block}.modal{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:min(660px,94vw);max-height:88vh;overflow-y:auto;background:var(--card);border:1px solid var(--brd2);border-radius:16px;padding:22px;z-index:50;display:none}.modal.on{display:block}
+.modal-center{position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:60;display:flex;align-items:center;justify-content:center;padding:20px}.modal-center .card{width:100%;max-width:400px}
+.drawer{position:fixed;top:0;right:-420px;width:min(400px,95vw);bottom:0;background:var(--card);border-left:1px solid var(--brd2);z-index:50;padding:20px;overflow-y:auto;transition:right .2s}.drawer.on{right:0}
+#toast{position:fixed;bottom:20px;right:20px;background:var(--card2);border:1px solid var(--brd2);padding:10px 16px;border-radius:10px;display:flex;align-items:center;gap:10px;z-index:80;opacity:0;pointer-events:none}#toast.on{opacity:1;pointer-events:auto}
+.view-sw{display:inline-flex;background:rgba(255,255,255,.04);border:1px solid var(--brd);border-radius:8px;padding:2px;gap:2px}
+.view-sw button{padding:4px 8px;font-size:11px;font-weight:700;border-radius:6px;border:none;background:transparent;color:var(--mut);cursor:pointer}
+.view-sw button.on{background:var(--card2);color:var(--txt);border:1px solid var(--brd2)}
+.mob-menu-btn{display:none;align-items:center;gap:6px;padding:8px 12px;border-radius:8px;background:var(--card2);border:1px solid var(--brd2);color:var(--txt);font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap}
+
+body.mob-mode .app-shell{flex-direction:column}
+body.mob-mode .sidebar{
+  position:fixed;top:auto;bottom:0;left:0;right:0;width:100%;height:auto;
+  flex-direction:row;align-items:center;justify-content:space-between;
+  padding:8px 10px;border-right:none;border-top:1px solid var(--brd2);z-index:35;gap:8px
+}
+body.mob-mode .brand{display:none!important}
+body.mob-mode .mob-menu-btn{display:inline-flex}
+body.mob-mode .nav-list{
+  display:none;position:fixed;bottom:54px;left:10px;width:max-content;min-width:160px;max-width:calc(100vw - 20px);
+  flex-direction:column;background:var(--card2);border:1px solid var(--brd2);border-radius:12px;
+  padding:6px;gap:4px;box-shadow:0 12px 32px rgba(0,0,0,.65);z-index:45;margin-top:0
+}
+body.mob-mode .nav-list.open{display:flex}
+body.mob-mode .nav-list button{width:100%;text-align:left;padding:9px 12px;font-size:13px;white-space:nowrap}
+body.mob-mode .sidebar > div:last-child{border-top:none;padding-top:0;flex-shrink:0}
+body.mob-mode .main-area{margin-left:0}
+body.mob-mode .topbar{height:auto;padding:10px 12px;gap:8px;flex-wrap:wrap}
+body.mob-mode .topbar-right,body.mob-mode .topbar-right .btn{width:100%}
+body.mob-mode .workspace{padding:12px 12px 86px}
+body.mob-mode .term-grid,body.mob-mode .g2{grid-template-columns:1fr}
+body.mob-mode .g4{grid-template-columns:repeat(2,1fr)}
+body.mob-mode .card{padding:14px 12px}
+
+
+</style>
+</head>
+<body><div id="authScreen" class="auth-wrap"><div class="auth-box">
+  <div style="font-size:18px;font-weight:800;margin-bottom:16px">▲ APEX QUANT <span class="pill green">0.8 beta</span></div>
+  <div id="tgAutoAuthStatus" class="note hidden">Авторизация через Telegram...</div>
+  <div class="seg" style="margin-bottom:14px"><button id="tabLogin" class="active green" type="button">Вход</button><button id="tabReg" type="button">Регистрация</button></div>
+  <input id="authUser" class="inp" placeholder="Логин"><input id="authPass" class="inp" type="password" placeholder="Пароль"><input id="authRecKey" class="inp hidden" placeholder="Ключ восстановления">
+  <div id="recoveryBox" class="note warn hidden">Ключ восстановления: <b id="recoveryCode" class="mono"></b></div>
+  <div id="authErr" class="err" style="font-size:12px;margin-bottom:8px"></div>
+  <button id="authSubmitBtn" class="btn btn-primary" style="width:100%" type="button">Войти</button>
+  <div style="text-align:center;margin-top:12px"><button id="btnForgot" type="button" style="background:none;border:none;color:var(--mut);font-size:12px;cursor:pointer">Восстановить пароль</button></div>
+</div></div>
+
+<div id="mainScreen" class="app-shell hidden">
+  <aside class="sidebar">
+    <div style="display:flex;align-items:center;gap:10px;padding:4px 6px">
+      <div style="width:36px;height:36px;border-radius:10px;background:var(--grn2);border:1px solid rgba(0,245,160,.35);display:flex;align-items:center;justify-content:center;color:var(--grn);font-weight:900">▲</div>
+      <div><div style="font-weight:800;font-size:15px">APEX QUANT</div><div id="wsMeta" class="muted" style="font-size:11px">Bybit V5</div></div>
+    </div>
+    <nav id="bottomDock" class="nav-list">
+      <button data-tab="terminal" class="active" type="button">⚡ Терминал</button>
+      <button data-tab="analytics" type="button">📈 Аналитика и тест</button>
+      <button data-tab="journal" type="button">📒 Журнал <span id="dockJournalCnt" class="nav-badge hidden">0</span></button>
+      <button data-tab="settings" type="button">⚙ Стратегия</button>
+      <button data-tab="changelog" type="button">📜 Обновления <span class="pill green">0.8 beta</span></button>
+      <button data-tab="profile" type="button">👤 Профиль и API</button>
+    </nav>
+    <div style="border-top:1px solid var(--brd);padding-top:12px;display:flex;gap:8px">
+      <button id="soundBtn" class="btn" style="flex:1" type="button">🔊</button>
+      <button id="killBtn" class="btn btn-danger" style="flex:2" type="button">🛑 PANIC</button>
+    </div>
+  </aside>
+
+  <div class="main-area">
+    <header class="topbar">
+      <div class="topbar-left">
+        <span id="wsPill" class="pill red"><span class="dot"></span><span id="wsStatusText">ОФЛАЙН</span></span>
+        <span id="modePill" class="pill gold">PAPER</span>
+        <span class="pill">ТФ: <b id="activeTfBadge" class="mono">1h + 15m</b></span>
+        <span class="pill">R:R <b id="rrBadge" class="mono ok">1:2.0</b></span>
+      </div>
+      <div class="topbar-right"><button id="startStopBtn" class="btn btn-primary big" type="button">▶ ЗАПУСТИТЬ СКАНЕР</button></div>
+    </header>
+
+    <main class="workspace">
+      <section id="pageTerminal" class="page on">
+        <div id="termKpis" class="grid g4" style="margin-bottom:16px"></div>
+        <div class="term-grid">
+          <div>
+            <div id="signalCard" class="card hidden">
+              <div class="row" style="margin-bottom:10px"><div><span id="sigSide" class="side-long">LONG</span> <b id="sigSymbol">BTCUSDT</b> <span id="sigRank" class="rank-badge">A</span></div><div class="chips"><button id="btnAccept" class="btn btn-primary" type="button">✅ Принять</button><button id="btnSkip" class="btn" type="button">⏭ Пропустить</button></div></div>
+              <div class="grid g4"><div class="lock-row"><span class="muted">Вход</span><b id="sigEntry" class="mono">—</b></div><div class="lock-row"><span class="muted">SL</span><b id="sigSl" class="mono err">—</b></div><div class="lock-row"><span class="muted">TP</span><b id="sigTp" class="mono ok">—</b></div></div>
+              <div id="sigCalc"></div><div id="sigReason" class="note"></div>
+            </div>
+            <div id="scannerEmptyCard" class="card"><div class="row" style="margin-bottom:6px"><b>Радар · Z-Score (Alt / BTC)</b><span class="pill green">12 пар</span></div><div id="scannerStatusText" class="muted">Сканер остановлен.</div></div>
+            <div class="card"><div class="row" style="margin-bottom:10px"><b>Открытые позиции</b><span id="posCnt" class="pill">0</span></div><div id="positionsBox"><div class="empty">Нет открытых позиций</div></div></div>
+          </div>
+          <div>
+            <div class="card">
+              <b style="display:block;margin-bottom:10px">Пульт исполнения</b>
+              <div style="margin-bottom:10px"><div class="seg"><button id="modeAutoBtn" class="active green" type="button">⚡ АВТО</button><button id="modeSemiBtn" type="button">🎯 РУЧНОЙ</button></div><div id="modeHint" class="muted" style="font-size:12px;margin-top:4px"></div></div>
+              <div style="margin-bottom:10px"><div class="seg"><button id="modePaperBtn" class="active green" type="button">📄 PAPER</button><button id="modeDemoBtn" type="button">🧪 DEMO</button><button id="modeLiveBtn" type="button">💰 LIVE</button></div><div id="liveHint" class="muted" style="font-size:12px;margin-top:4px"></div></div>
+              <div><div class="seg"><button id="makerOffBtn" class="active green" type="button">⚡ MARKET</button><button id="makerOnBtn" type="button">🧊 MAKER</button></div><div id="makerHint" class="muted" style="font-size:12px;margin-top:4px"></div></div>
+            </div>
+            <div class="card"><div class="row" style="margin-bottom:10px"><b>Последние сделки</b><span id="tradesCountBadge" class="pill">0</span></div><div id="tradesPreview"><div class="empty">Сделок пока нет</div></div></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="pageAnalytics" class="page">
+        <div id="anKpis" class="grid g4" style="margin-bottom:16px"></div>
+        <div class="card"><div class="row"><div><b>Исторический бэктест и Train / Test</b><div class="muted" style="font-size:12px">Проверка Z-Score за 90 дней на свечах Bybit</div></div><button id="openBt" class="btn btn-primary big" type="button">📊 Открыть бэктест</button></div></div>
+        <div class="card"><div class="row"><b>Кривая доходности</b><span id="eqRange" class="muted mono"></span></div><div class="eq-box"><canvas id="eqCanvas"></canvas><div id="eqTip"></div></div></div>
+        <div class="grid g2"><div class="card"><b>По монетам</b><div id="bySymbol"></div></div><div class="card"><b>По причинам</b><div id="byReason"></div></div></div>
+      </section>      <section id="pageJournal" class="page"><div class="card">
+        <div class="row" style="margin-bottom:10px"><div><b>Журнал сделок</b> <span id="journalSub" class="muted"></span></div><div class="chips"><button id="jSaveView" class="chip" type="button">💾 Вид</button><button id="jExport" class="chip" type="button">⬇ CSV</button></div></div>
+        <div class="grid g4" style="margin-bottom:10px"><input id="jSearch" class="inp" style="margin:0" placeholder="Поиск..."><select id="jSide" class="inp" style="margin:0"><option value="all">Все</option><option value="Buy">Long</option><option value="Sell">Short</option></select><select id="jMode" class="inp" style="margin:0"><option value="all">Live+Paper</option><option value="live">Live</option><option value="paper">Paper</option></select><select id="jSort" class="inp" style="margin:0"><option value="date_desc">Новые</option><option value="pnl_desc">PnL ↓</option></select></div>
+        <div class="row"><div class="chips"><select id="jViews" class="chip"></select><button id="jSelAll" class="chip" type="button">Все</button><button id="jSelNone" class="chip" type="button">Снять</button><button id="jExportSel" class="chip" type="button">⬇ Выбранные</button></div><span id="jSelCnt" class="muted"></span></div>
+        <div class="tbl-wrap"><table class="tbl"><thead><tr><th></th><th class="s" data-sort="date">Дата</th><th class="s" data-sort="symbol">Пара</th><th>Сторона</th><th class="s" data-sort="pnl">PnL</th><th>Вход → Выход</th><th>Режим</th></tr></thead><tbody id="jBody"></tbody></table></div>
+        <div id="jEmpty" class="empty">Сделок нет</div>
+      </div></section>
+
+      <section id="pageSettings" class="page"><div class="grid g2">
+        <div>
+          <div class="card"><b style="display:block;margin-bottom:8px">Таймфреймы</b><div id="tfChips" class="chips"><button class="chip" data-tf="5m + 1m" type="button">5m + 1m</button><button class="chip" data-tf="15m + 5m" type="button">15m + 5m</button><button class="chip" data-tf="1h + 15m" type="button">1h + 15m</button></div></div>
+          <div class="card"><b style="display:block;margin-bottom:8px">Минимальный ранг</b><div id="rankChips" class="chips"><button class="chip" data-r="SS" type="button">SS</button><button class="chip" data-r="S+" type="button">S+</button><button class="chip" data-r="A" type="button">A</button><button class="chip" data-r="B" type="button">B</button><button class="chip" data-r="C" type="button">C</button></div></div>
+          <div class="card"><b style="display:block;margin-bottom:8px">Фильтры скоринга</b><div id="filterChips" class="chips"><button class="chip" data-key="orderBook" type="button">Стакан</button><button class="chip" data-key="sweep" type="button">Свип</button><button class="chip" data-key="rsi" type="button">RSI</button><button class="chip" data-key="macd" type="button">MACD</button></div></div>
+        </div>
+        <div class="card">
+          <b style="display:block;margin-bottom:10px">Калькулятор сделки</b>
+          <div class="l"><span class="muted">Целевой R:R</span><b id="calcRrV" class="mono">2.0</b></div><input id="calcRr" type="range" min="1.2" max="4" step="0.1" value="2.0" style="width:100%;margin-bottom:8px">
+          <div class="l"><span class="muted">Стоп (%)</span><b id="calcStopV" class="mono">1.50%</b></div><input id="calcStop" type="range" min="0.5" max="3" step="0.1" value="1.5" style="width:100%;margin-bottom:8px">
+          <div class="l"><span class="muted">Частичный фикс</span><b id="calcFracV" class="mono">0%</b></div><input id="calcFrac" type="range" min="0" max="70" step="5" value="0" style="width:100%;margin-bottom:8px">
+          <div class="l"><span class="muted">Уровень фикса</span><b id="calcPrV" class="mono">1.6R</b></div><input id="calcPr" type="range" min="1" max="3" step="0.1" value="1.6" style="width:100%;margin-bottom:10px">
+          <div id="calcOut"></div>
+        </div>
+      </div></section>
+
+      <section id="pageChangelog" class="page"><div class="card">
+        <div class="row" style="margin-bottom:18px"><div><b style="font-size:18px">История обновлений · Путь к закрытому релизу</b><div class="muted" style="font-size:12px">Хронология развития терминала, инфраструктуры и торговой математики</div></div><span class="pill green">Текущая версия: 0.8 beta</span></div>
+        <div class="ver-card latest"><div class="row"><b>0.8 beta — Математическое ядро Z-Score и десктопный терминал</b><span class="pill green">Актуальная · Финал перед ЗБТ</span></div><ul class="ver-list"><li>Модель парного возврата к средней <b>Z-Score (Alt / BTC)</b> по 12 ликвидным парам Bybit.</li><li>Подтверждённый статистический перевес на 90 днях истории (<b>+45.5 R, PF 1.30</b>) и валидация <b>Train / Test</b>.</li><li>Десктопный интерфейс терминала: боковая панель навигации, глубокая аналитика сессий и монет.</li><li><b>Статус:</b> осталось пару итераций до первого закрытого релиза (1.0 Closed Release).</li></ul></div>
+        <div class="ver-card"><div class="row"><b>0.4 – 0.7 beta — Переработка математики, свечные модели и бэктестер</b><span class="pill">Пройдено</span></div><ul class="ver-list"><li>Проверка свечных паттернов Нисона, зон FVG, снятия суточной ликвидности и честный симулятор комиссий Bybit.</li></ul></div>
+        <div class="ver-card"><div class="row"><b>0.3 beta — Система подписок, админ-панель и права доступа</b><span class="pill">Пройдено</span></div><ul class="ver-list"><li>Тарифы и подписки, панель администратора, аудит действий и права суперпользователей.</li></ul></div>
+        <div class="ver-card"><div class="row"><b>0.2 beta — Переход с тиков на свечи, локальная БД и коннект</b><span class="pill">Пройдено</span></div><ul class="ver-list"><li>Перевод сканера на закрытие свечей, локальная БД SQLite, стабильное соединение с Bybit V5 и Telegram.</li></ul></div>
+      </div></section>      <section id="pageProfile" class="page"><div class="grid g2">
+        <div>
+          <div class="card"><div class="row" style="margin-bottom:10px"><div><b id="profName">—</b><div id="profSubStatus" class="muted" style="font-size:12px"></div></div><span id="profPlanBadge" class="pill green">—</span></div><div class="grid g2"><div class="lock-row"><span class="muted">Win Rate</span><b id="profWr" class="mono">0%</b></div><div class="lock-row"><span class="muted">Сделок</span><b id="profTrades" class="mono">0</b></div><div class="lock-row"><span class="muted">Результат</span><b id="profRr" class="mono">+0 R</b></div></div></div>
+          <div class="card"><b style="display:block;margin-bottom:10px">Ключи Bybit и Telegram</b><div class="lock-row"><div><div class="muted" style="font-size:11px">API Key</div><b id="valApiKey" class="mono">Не задан</b></div><button id="eye1" class="chip" type="button">👁</button></div><div class="lock-row"><div><div class="muted" style="font-size:11px">Demo API Key</div><b id="valDemoApiKey" class="mono">Не задан</b></div><button id="btnClearDemoKeys" class="chip hidden" type="button">Удалить</button></div><div class="lock-row"><div><div class="muted" style="font-size:11px">TG Chat</div><b id="valTgChat" class="mono">Не привязан</b></div><button id="eye2" class="chip" type="button">👁</button></div><div class="chips" style="margin-top:10px"><button id="btnEditKeys" class="btn btn-primary" type="button">🔑 Ключи</button><button id="btnLinkTg" class="btn" type="button">✈ TG</button><button id="btnClearKeys" class="btn btn-danger hidden" type="button">Удалить</button></div><div id="tgLinkBox" class="note hidden"><span id="tgLinkText"></span> <b id="tgLinkCode" class="mono"></b> <button id="copyTgCode" class="chip" type="button">Копировать</button></div></div>
+          <button id="btnLogout" class="btn btn-danger" style="width:100%" type="button">Выйти</button>
+        </div>
+        <div>
+          <div class="card"><b>Тарифы</b><div id="plansList"></div></div>
+          <div id="adminCard" class="card hidden"><div class="row" style="margin-bottom:8px"><b>Админка</b><span id="admRole" class="pill gold">ADMIN</span></div><select id="admPlan" class="inp"></select><input id="admTarget" class="inp" placeholder="Логин"><button id="btnAdmGrant" class="btn btn-primary" style="width:100%;margin-bottom:8px" type="button">Выдать</button><input id="admSearch" class="inp" placeholder="Поиск..."><div id="admUsers"></div><div id="admMsg"></div></div>
+          <div id="adminAuditCard" class="card hidden"><div class="row" style="margin-bottom:8px"><b>Аудит</b><button id="btnAudit" class="chip" type="button">Обновить</button></div><div id="admAudit"></div></div>
+        </div>
+      </div></section>
+    </main>
+  </div>
+</div>
+
+<div id="drawerScrim" class="scrim"></div><div id="drawer" class="drawer"><div class="row" style="margin-bottom:12px"><b id="drawerTitle">Детали</b><button id="drawerClose" class="chip" type="button">✕</button></div><div id="drawerBody"></div></div>
+<div id="btScrim" class="scrim"></div><div id="btModal" class="modal"><div class="row" style="margin-bottom:10px"><div><b>Бэктест стратегии</b><div id="btMeta" class="muted" style="font-size:12px"></div></div><button id="btnCloseBt" class="chip" type="button">✕</button></div><div class="grid g4" style="margin-bottom:12px"><div class="kpi"><div class="k-lbl">Итоговый R</div><div id="btTotalRr" class="k-val">—</div></div><div class="kpi"><div class="k-lbl">Win Rate</div><div id="btWr" class="k-val">—</div></div><div class="kpi"><div class="k-lbl">Avg R</div><div id="btAvgR" class="k-val">—</div></div><div class="kpi"><div class="k-lbl">Max DD</div><div id="btDd" class="k-val">—</div></div></div><button id="btRunBtn" class="btn btn-primary" style="width:100%" type="button">Запустить на свечах Bybit</button><div id="btRanks" style="margin-top:10px"></div></div>
+<div id="revealModal" class="modal-center hidden"><div class="card"><b>Пароль</b><input id="revealPassInput" class="inp" type="password"><div id="revealErr" class="err"></div><div class="row"><button id="btnDoReveal" class="btn btn-primary" type="button">OK</button><button id="btnCancelReveal" class="btn" type="button">Отмена</button></div></div></div>
+<div id="editKeysModal" class="modal-center hidden"><div class="card"><b>Ключи Bybit</b><select id="inKeyKind" class="inp"><option value="live">Live (основной счёт)</option><option value="demo">Demo (демо-счёт bybit.com)</option></select><input id="inApiKey" class="inp" placeholder="API Key"><input id="inApiSecret" class="inp" type="password" placeholder="API Secret"><div id="keysMsg"></div><div class="row"><button id="btnDoSaveKeys" class="btn btn-primary" type="button">Сохранить</button><button id="btnCancelKeys" class="btn" type="button">Отмена</button></div></div></div>
+<div id="confirmModal" class="modal-center hidden"><div class="card"><b id="confirmTitle">Подтвердите</b><div id="confirmText" class="muted" style="margin:8px 0"></div><div class="row"><button id="confirmOk" class="btn btn-danger" type="button">Да</button><button id="confirmCancel" class="btn" type="button">Нет</button></div></div></div>
+<div id="toast"><span id="toastMsg"></span><button id="toastAction" class="chip hidden" type="button"></button></div>
+<script src="app.js"></script>
+<script src="v6-ui.js"></script>
+</body>
+</html>

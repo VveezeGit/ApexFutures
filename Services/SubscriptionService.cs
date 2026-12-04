@@ -1,0 +1,326 @@
+using System.Security.Cryptography;
+using ApexFutures.Data;
+using ApexFutures.Data.Models;
+using Microsoft.EntityFrameworkCore;
+
+namespace ApexFutures.Services;
+
+public sealed class SubscriptionService
+{
+    private readonly IServiceScopeFactory _scopeFactory;
+    private readonly long _adminTgId;
+    private readonly string _adminTgUsername;
+    private readonly bool _devFreeAccess;
+
+    public SubscriptionService(IServiceScopeFactory scopeFactory, IConfiguration config)
+    {
+        _scopeFactory = scopeFactory;
+        _devFreeAccess = string.Equals(config["DEV_FREE_ACCESS"], "true", StringComparison.OrdinalIgnoreCase);
+        long.TryParse(config["ADMIN_TG_ID"], out _adminTgId);
+        _adminTgUsername = (config["ADMIN_TG_USERNAME"] ?? string.Empty).Trim().TrimStart('@');
+    }
+
+    /// <summary>
+    /// Bootstrap-суперпользователь из конфига (ADMIN_TG_ID). Username-вариант оставлен
+    /// только как запасной, пока ADMIN_TG_ID не задан: юзернейм в Telegram может смениться
+    /// и достаться другому человеку, поэтому в продакшене нужно задать ADMIN_TG_ID.
+    /// </summary>
+    public bool IsAdmin(long? telegramId, string? telegramUsername)
+    {
+        if (_adminTgId > 0 && telegramId == _adminTgId)
+            return true;
+
+        if (_adminTgId <= 0 && !string.IsNullOrWhiteSpace(_adminTgUsername) && !string.IsNullOrWhiteSpace(telegramUsername))
+        {
+            var clean = telegramUsername.Trim().TrimStart('@');
+            return string.Equals(clean, _adminTgUsername, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return false;
+    }
+
+    public UserRole EffectiveRole(User user)
+    {
+        if (IsAdmin(user.TelegramId, user.TelegramUsername))
+            return UserRole.SuperAdmin;
+        return user.Role;
+    }
+
+    public async Task<UserRole> GetRoleAsync(long userId, CancellationToken ct = default)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, ct);
+        return user is null ? UserRole.User : EffectiveRole(user);
+    }
+
+    public async Task<bool> IsAdminUserAsync(long userId, CancellationToken ct = default)
+        => await GetRoleAsync(userId, ct) >= UserRole.Admin;
+
+    public async Task<bool> IsSuperAdminUserAsync(long userId, CancellationToken ct = default)
+        => await GetRoleAsync(userId, ct) == UserRole.SuperAdmin;
+
+    public async Task<bool> HasAccessAsync(long userId, CancellationToken ct = default)
+    {
+        if (_devFreeAccess) return true;
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, ct);
+        if (user is null) return false;
+
+        return EffectiveRole(user) >= UserRole.Admin || user.HasActiveSubscription;
+    }
+
+    public async Task<string?> CreateTelegramLinkCodeAsync(long userId, CancellationToken ct = default)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var user = await db.Users.FirstOrDefaultAsync(u => u.Id == userId, ct);
+        if (user is null) return null;
+
+        var code = Convert.ToHexString(RandomNumberGenerator.GetBytes(5));
+        user.TgLinkCode = code;
+        user.TgLinkCodeExpiresAt = DateTime.UtcNow.AddMinutes(10);
+        await db.SaveChangesAsync(ct);
+        return code;
+    }
+
+    public async Task<(bool Ok, string Message)> LinkTelegramByCodeAsync(string code, long tgId, string? tgUsername, CancellationToken ct = default)
+    {
+        var clean = (code ?? string.Empty).Trim().ToUpperInvariant();
+        if (clean.Length < 8)
+            return (false, "Неверный код. Получите новый в веб-терминале: Профиль → Привязать Telegram.");
+
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        var user = await db.Users.Include(u => u.Settings)
+            .FirstOrDefaultAsync(u => u.TgLinkCode == clean && u.TgLinkCodeExpiresAt > DateTime.UtcNow, ct);
+        if (user is null)
+            return (false, "Код не найден или истёк. Получите новый в веб-терминале.");
+
+        var other = await db.Users.Include(u => u.Settings)
+            .FirstOrDefaultAsync(u => u.TelegramId == tgId && u.Id != user.Id, ct);
+        if (other is not null)
+        {
+            // Слияние: Telegram-аккаунт, созданный автоматически при входе через мини-приложение, вливается в веб-аккаунт.
+            var hasKeys = other.Settings?.ApiKeyEncrypted is { Length: > 0 };
+            var hasOpen = await db.Trades.AnyAsync(t => t.UserId == other.Id && t.ClosedAt == null, ct);
+            if (hasKeys || hasOpen)
+                return (false, "Этот Telegram уже привязан к другому аккаунту с API-ключами или открытыми сделками. Удалите ключи и закройте позиции там, затем повторите.");
+            if (user.TelegramId is not null && user.TelegramId != tgId)
+                return (false, "К этому аккаунту уже привязан другой Telegram.");
+
+            await db.Trades.Where(t => t.UserId == other.Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.UserId, user.Id), ct);
+
+            // подписку переносим, если у веб-аккаунта её нет или у Telegram-аккаунта она длиннее
+            if (other.IsLifetime) user.IsLifetime = true;
+            if (other.PlanId is not null && other.PlanExpiresAt is { } oe
+                && (user.PlanExpiresAt is null || oe > user.PlanExpiresAt))
+            {
+                user.PlanId = other.PlanId;
+                user.PlanExpiresAt = oe;
+            }
+
+            if (other.Settings is not null) db.UserSettings.Remove(other.Settings);
+            db.Users.Remove(other);
+            db.AuditLogs.Add(new AuditLog
+            {
+                ActorUserId = user.Id,
+                Action = "merge",
+                TargetUserId = other.Id,
+                Details = $"Telegram-аккаунт {other.Username} влит в {user.Username}",
+                CreatedAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync(ct);
+        }
+
+
+        user.TelegramId = tgId;
+        user.TelegramUsername = tgUsername?.Trim().TrimStart('@');
+        user.TgLinkCode = null;
+        user.TgLinkCodeExpiresAt = null;
+        user.Settings ??= new UserSettings { UserId = user.Id };
+        user.Settings.TelegramChatId = tgId.ToString();
+        user.UpdatedAt = DateTime.UtcNow;
+
+        await db.SaveChangesAsync(ct);
+        var role = EffectiveRole(user) >= UserRole.Admin ? " [ADMIN]" : "";
+        return (true, $"✅ Telegram привязан к аккаунту {user.Username}{role}");
+    }
+
+    public async Task<long?> FindUserIdByTelegramAsync(long tgId, CancellationToken ct = default)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        return await db.Users.AsNoTracking().Where(u => u.TelegramId == tgId).Select(u => (long?)u.Id).FirstOrDefaultAsync(ct);
+    }
+
+    // ---------- Выдача / отзыв подписок ----------
+
+    /// <summary>Совместимость со старыми вызовами (например, из Telegram-бота): actor = 0 (система).</summary>
+    public Task<(bool Ok, string Message)> GrantPlanAsync(string target, string planName, CancellationToken ct = default)
+        => GrantPlanAsync(0, target, planName, ct);
+
+    /// <summary>Выдача по строке (логин, Telegram ID или @username). Если совпало несколько — отказ.</summary>
+    public async Task<(bool Ok, string Message)> GrantPlanAsync(long actorId, string target, string planName, CancellationToken ct = default)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        var clean = target.Trim().TrimStart('@');
+        var cleanLower = clean.ToLower();
+        long.TryParse(clean, out var tgId);
+
+        var matches = await db.Users
+            .Where(u => u.Username.ToLower() == cleanLower ||
+                        (tgId > 0 && u.TelegramId == tgId) ||
+                        (u.TelegramUsername != null && u.TelegramUsername.ToLower() == cleanLower))
+            .Take(3)
+            .ToListAsync(ct);
+
+        if (matches.Count == 0)
+            return (false, $"Пользователь '{target}' не найден");
+        if (matches.Count > 1)
+            return (false, $"'{target}' подходит нескольким пользователям, выдайте тариф по ID из списка");
+
+        return await GrantCoreAsync(db, actorId, matches[0], planName, ct);
+    }
+
+    public async Task<(bool Ok, string Message)> GrantPlanByIdAsync(long actorId, long userId, string planName, CancellationToken ct = default)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var user = await db.Users.FirstOrDefaultAsync(u => u.Id == userId, ct);
+        if (user is null)
+            return (false, "Пользователь не найден");
+        return await GrantCoreAsync(db, actorId, user, planName, ct);
+    }
+
+    private async Task<(bool Ok, string Message)> GrantCoreAsync(AppDbContext db, long actorId, User user, string planName, CancellationToken ct)
+    {
+        var plan = await db.SubscriptionPlans
+            .FirstOrDefaultAsync(p => p.PlanName.ToLower() == planName.Trim().ToLower(), ct);
+
+        if (plan is null)
+            return (false, $"Тариф '{planName}' не найден");
+
+        // Бессрочный тариф может выдавать только суперпользователь
+        if (plan.DurationDays is null)
+        {
+            var actor = actorId == 0 ? null : await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == actorId, ct);
+            if (actorId != 0 && (actor is null || EffectiveRole(actor) != UserRole.SuperAdmin))
+                return (false, "Бессрочный тариф может выдать только суперпользователь");
+        }
+
+        user.PlanId = plan.Id;
+        if (plan.DurationDays is null)
+        {
+            user.IsLifetime = true;
+            user.PlanExpiresAt = null;
+        }
+        else
+        {
+            var start = user.PlanExpiresAt is { } cur && cur > DateTime.UtcNow ? cur : DateTime.UtcNow;
+            user.PlanExpiresAt = start.AddDays(plan.DurationDays.Value);
+        }
+
+        user.UpdatedAt = DateTime.UtcNow;
+        var till = user.IsLifetime ? "БЕЗЛИМИТ" : $"до {user.PlanExpiresAt:dd.MM.yyyy HH:mm} UTC";
+        db.AuditLogs.Add(new AuditLog
+        {
+            ActorUserId = actorId,
+            Action = "grant",
+            TargetUserId = user.Id,
+            Details = $"{plan.PlanName} ({till})"
+        });
+        await db.SaveChangesAsync(ct);
+
+        return (true, $"✅ Пользователю {user.Username} выдан тариф {plan.PlanName} ({till})");
+    }
+
+    public async Task<(bool Ok, string Message)> RevokePlanAsync(long actorId, long userId, CancellationToken ct = default)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var user = await db.Users.FirstOrDefaultAsync(u => u.Id == userId, ct);
+        if (user is null)
+            return (false, "Пользователь не найден");
+
+        // Бессрочную подписку снимает только суперпользователь
+        if (user.IsLifetime)
+        {
+            var actor = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == actorId, ct);
+            if (actor is null || EffectiveRole(actor) != UserRole.SuperAdmin)
+                return (false, "Бессрочную подписку может снять только суперпользователь");
+        }
+
+        var was = user.IsLifetime ? "LIFETIME" : (user.PlanExpiresAt?.ToString("yyyy-MM-dd HH:mm") ?? "нет");
+        user.PlanId = null;
+        user.PlanExpiresAt = null;
+        user.IsLifetime = false;
+        user.UpdatedAt = DateTime.UtcNow;
+
+        db.AuditLogs.Add(new AuditLog { ActorUserId = actorId, Action = "revoke", TargetUserId = user.Id, Details = $"было: {was}" });
+        await db.SaveChangesAsync(ct);
+        return (true, $"Подписка пользователя {user.Username} отозвана");
+    }
+
+    // ---------- Роли ----------
+
+    public async Task<(bool Ok, string Message)> SetRoleAsync(long actorId, long userId, UserRole role, CancellationToken ct = default)
+    {
+        if (actorId == userId)
+            return (false, "Нельзя менять собственную роль");
+        if (role == UserRole.SuperAdmin)
+            return (false, "Роль суперпользователя задаётся только через ADMIN_TG_ID");
+
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        var actor = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == actorId, ct);
+        if (actor is null || EffectiveRole(actor) != UserRole.SuperAdmin)
+            return (false, "Недостаточно прав");
+
+        var user = await db.Users.FirstOrDefaultAsync(u => u.Id == userId, ct);
+        if (user is null)
+            return (false, "Пользователь не найден");
+        if (EffectiveRole(user) == UserRole.SuperAdmin)
+            return (false, "Роль суперпользователя изменить нельзя");
+
+        var old = user.Role;
+        user.Role = role;
+        user.UpdatedAt = DateTime.UtcNow;
+        db.AuditLogs.Add(new AuditLog { ActorUserId = actorId, Action = "role", TargetUserId = user.Id, Details = $"{old} → {role}" });
+        await db.SaveChangesAsync(ct);
+        return (true, $"Роль {user.Username}: {role}");
+    }
+
+    // ---------- Промокоды ----------
+
+    public async Task<(bool Ok, string Message)> CreatePromoAsync(string planName, decimal discountPct, int maxUses, int validDays, CancellationToken ct = default)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        var plan = await db.SubscriptionPlans.FirstOrDefaultAsync(p => p.PlanName.ToLower() == planName.Trim().ToLower(), ct);
+        if (plan is null)
+            return (false, $"Тариф '{planName}' не найден");
+
+        var suffix = Convert.ToHexString(RandomNumberGenerator.GetBytes(4));
+        var code = $"{plan.PromoCodePrefix ?? "APEX"}-{suffix}";
+
+        db.PromoCodes.Add(new PromoCode
+        {
+            Code = code,
+            ParentPlanId = plan.Id,
+            DiscountPercent = Math.Clamp(discountPct, 1m, 100m),
+            MaxUses = Math.Max(1, maxUses),
+            ExpiresAt = DateTime.UtcNow.AddDays(Math.Max(1, validDays))
+        });
+
+        await db.SaveChangesAsync(ct);
+        return (true, $"🎟 Промокод создан: `{code}` (тариф {plan.PlanName}, скидка {discountPct}%, активаций: {maxUses})");
+    }
+}

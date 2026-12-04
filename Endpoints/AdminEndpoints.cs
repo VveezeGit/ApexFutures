@@ -1,0 +1,143 @@
+using System.Security.Claims;
+using ApexFutures.Data;
+using ApexFutures.Data.Models;
+using ApexFutures.Services;
+using Microsoft.EntityFrameworkCore;
+
+namespace ApexFutures.Endpoints;
+
+public static class AdminEndpoints
+{
+    public static RouteGroupBuilder MapAdminEndpoints(this IEndpointRouteBuilder app)
+    {
+        var group = app.MapGroup("/api/admin").RequireAuthorization();
+
+        // Список пользователей: ?q=поиск&skip=0&take=50
+        group.MapGet("/users", async (ClaimsPrincipal p, AppDbContext db, SubscriptionService subs,
+            string? q, int? skip, int? take, CancellationToken ct) =>
+        {
+            if (await RequireAsync(p, subs, UserRole.Admin, ct) is null)
+                return Results.Forbid();
+
+            var query = db.Users.AsNoTracking().AsQueryable();
+            if (!string.IsNullOrWhiteSpace(q))
+            {
+                var s = q.Trim().TrimStart('@').ToLower();
+                long.TryParse(s, out var num);
+                query = query.Where(u => u.Username.ToLower().Contains(s)
+                    || (u.TelegramUsername != null && u.TelegramUsername.ToLower().Contains(s))
+                    || (num > 0 && (u.Id == num || u.TelegramId == num)));
+            }
+
+            var rows = await query
+                .OrderByDescending(u => u.CreatedAt)
+                .Skip(Math.Max(0, skip ?? 0))
+                .Take(Math.Clamp(take ?? 100, 1, 200))
+                .Select(u => new
+                {
+                    u.Id,
+                    u.Username,
+                    u.TelegramId,
+                    u.TelegramUsername,
+                    PlanName = u.Plan != null ? u.Plan.PlanName : null,
+                    u.IsLifetime,
+                    u.PlanExpiresAt,
+                    u.Role
+                })
+                .ToListAsync(ct);
+
+            var users = rows.Select(u => new
+            {
+                u.Id,
+                u.Username,
+                u.TelegramId,
+                u.TelegramUsername,
+                plan = u.IsLifetime ? "PRIVATE LIFETIME" : (u.PlanName ?? "NONE"),
+                u.PlanExpiresAt,
+                active = u.IsLifetime || (u.PlanName != null && u.PlanExpiresAt != null && u.PlanExpiresAt > DateTime.UtcNow),
+                role = u.Role.ToString()
+            });
+
+            return Results.Ok(users);
+        });
+
+        group.MapGet("/plans", async (ClaimsPrincipal p, AppDbContext db, SubscriptionService subs, CancellationToken ct) =>
+        {
+            if (await RequireAsync(p, subs, UserRole.Admin, ct) is null)
+                return Results.Forbid();
+
+            var plans = await db.SubscriptionPlans.AsNoTracking()
+                .OrderBy(x => x.PriceRUB)
+                .Select(x => new { x.Id, x.PlanName, x.PriceRUB, x.DurationDays, x.IsActive, x.IsHidden })
+                .ToListAsync(ct);
+            return Results.Ok(plans);
+        });
+
+        // Выдача: либо по UserId (точно), либо по строке TargetUser (логин / TG ID / @username)
+        group.MapPost("/grant", async (ClaimsPrincipal p, SubscriptionService subs, GrantPlanRequest req, CancellationToken ct) =>
+        {
+            var actor = await RequireAsync(p, subs, UserRole.Admin, ct);
+            if (actor is null)
+                return Results.Forbid();
+
+            if (string.IsNullOrWhiteSpace(req.PlanName) || (req.UserId is null && string.IsNullOrWhiteSpace(req.TargetUser)))
+                return Results.BadRequest(new { error = "Укажите пользователя и тариф" });
+
+            var (ok, message) = req.UserId is { } id
+                ? await subs.GrantPlanByIdAsync(actor.Value, id, req.PlanName, ct)
+                : await subs.GrantPlanAsync(actor.Value, req.TargetUser!, req.PlanName, ct);
+            return ok ? Results.Ok(new { message }) : Results.BadRequest(new { error = message });
+        });
+
+        group.MapPost("/revoke", async (ClaimsPrincipal p, SubscriptionService subs, RevokePlanRequest req, CancellationToken ct) =>
+        {
+            var actor = await RequireAsync(p, subs, UserRole.Admin, ct);
+            if (actor is null)
+                return Results.Forbid();
+
+            var (ok, message) = await subs.RevokePlanAsync(actor.Value, req.UserId, ct);
+            return ok ? Results.Ok(new { message }) : Results.BadRequest(new { error = message });
+        });
+
+        // Только суперпользователь: назначить/снять админа
+        group.MapPost("/role", async (ClaimsPrincipal p, SubscriptionService subs, SetRoleRequest req, CancellationToken ct) =>
+        {
+            var actor = await RequireAsync(p, subs, UserRole.SuperAdmin, ct);
+            if (actor is null)
+                return Results.Forbid();
+
+            if (!Enum.TryParse<UserRole>(req.Role, true, out var role) || !Enum.IsDefined(role))
+                return Results.BadRequest(new { error = "Роль: User или Admin" });
+
+            var (ok, message) = await subs.SetRoleAsync(actor.Value, req.UserId, role, ct);
+            return ok ? Results.Ok(new { message }) : Results.BadRequest(new { error = message });
+        });
+
+        // Только суперпользователь: журнал действий
+        group.MapGet("/audit", async (ClaimsPrincipal p, AppDbContext db, SubscriptionService subs, int? take, CancellationToken ct) =>
+        {
+            if (await RequireAsync(p, subs, UserRole.SuperAdmin, ct) is null)
+                return Results.Forbid();
+
+            var log = await db.AuditLogs.AsNoTracking()
+                .OrderByDescending(a => a.CreatedAt)
+                .Take(Math.Clamp(take ?? 100, 1, 500))
+                .ToListAsync(ct);
+            return Results.Ok(log);
+        });
+
+        return group;
+    }
+
+    /// <summary>Возвращает id пользователя, если его роль не ниже требуемой, иначе null.</summary>
+    private static async Task<long?> RequireAsync(ClaimsPrincipal p, SubscriptionService subs, UserRole min, CancellationToken ct)
+    {
+        var rawId = p.FindFirstValue(ClaimTypes.NameIdentifier) ?? p.FindFirstValue("sub");
+        if (!long.TryParse(rawId, out var userId)) return null;
+        return await subs.GetRoleAsync(userId, ct) >= min ? userId : null;
+    }
+}
+
+public sealed record GrantPlanRequest(string? TargetUser, string PlanName, long? UserId = null);
+public sealed record RevokePlanRequest(long UserId);
+public sealed record SetRoleRequest(long UserId, string Role);
