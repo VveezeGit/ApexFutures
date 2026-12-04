@@ -1288,3 +1288,63 @@ else await tryTelegramAuth();
     return origFetch.apply(this, arguments);
   };
 })();
+
+/* === HOTFIX 0.8.2: Переключатель ПК / Моб + выдвижное меню === */
+(function () {
+  const sidebar = document.querySelector('.sidebar');
+  const navList = document.querySelector('.nav-list');
+  const topLeft = document.querySelector('.topbar-left') || document.querySelector('.topbar');
+  if (!sidebar || !navList || !topLeft) return;
+
+  // Переключатель ПК / Моб в шапке
+  const sw = document.createElement('div');
+  sw.className = 'view-sw';
+  sw.innerHTML = '<button type="button" data-vm="pc">💻 ПК</button><button type="button" data-vm="mob">📱 Моб</button>';
+  topLeft.appendChild(sw);
+
+  // Кнопка выдвижного меню в нижней панели
+  const menuBtn = document.createElement('button');
+  menuBtn.type = 'button';
+  menuBtn.className = 'mob-menu-btn';
+  menuBtn.innerHTML = '<span>▲</span> <span id="mobCurTab">Терминал</span>';
+  sidebar.insertBefore(menuBtn, navList);
+
+  function setMode(mode) {
+    const isMob = mode === 'mob';
+    document.body.classList.toggle('mob-mode', isMob);
+    sw.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.vm === mode));
+    navList.classList.remove('open');
+    localStorage.setItem('apex_view_mode', mode);
+  }
+
+  // Автовыбор при первом запуске (< 900px = Моб)
+  const saved = localStorage.getItem('apex_view_mode');
+  setMode(saved || (window.innerWidth <= 900 ? 'mob' : 'pc'));
+
+  sw.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-vm]');
+    if (btn) setMode(btn.dataset.vm);
+  });
+
+  menuBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const open = navList.classList.toggle('open');
+    menuBtn.firstElementChild.textContent = open ? '▼' : '▲';
+  });
+
+  navList.addEventListener('click', (e) => {
+    const tab = e.target.closest('button');
+    if (!tab) return;
+    const lbl = document.getElementById('mobCurTab');
+    if (lbl) lbl.textContent = tab.textContent.trim();
+    navList.classList.remove('open');
+    menuBtn.firstElementChild.textContent = '▲';
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!navList.contains(e.target) && e.target !== menuBtn) {
+      navList.classList.remove('open');
+      menuBtn.firstElementChild.textContent = '▲';
+    }
+  });
+})();

@@ -39,35 +39,35 @@
 .modal-center{position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:60;display:flex;align-items:center;justify-content:center;padding:20px}.modal-center .card{width:100%;max-width:400px}
 .drawer{position:fixed;top:0;right:-420px;width:min(400px,95vw);bottom:0;background:var(--card);border-left:1px solid var(--brd2);z-index:50;padding:20px;overflow-y:auto;transition:right .2s}.drawer.on{right:0}
 #toast{position:fixed;bottom:20px;right:20px;background:var(--card2);border:1px solid var(--brd2);padding:10px 16px;border-radius:10px;display:flex;align-items:center;gap:10px;z-index:80;opacity:0;pointer-events:none}#toast.on{opacity:1;pointer-events:auto}
-@media (max-width: 900px) {
-  .app-shell { flex-direction: column; }
-  .sidebar {
-    position: fixed; top: auto; bottom: 0; left: 0; right: 0;
-    width: 100%; height: auto; flex-direction: row; align-items: center;
-    padding: 6px 8px; border-right: none; border-top: 1px solid var(--brd2);
-    z-index: 35; gap: 6px;
-  }
-  .brand { display: none !important; }
-  .nav-list { flex: 1; min-width: 0; }
-  .sidebar > div:last-child { border-top: none; padding-top: 0; flex-shrink: 0; }
-  .nav-list {
-    flex-direction: row; margin-top: 0; overflow-x: auto;
-    gap: 4px; scrollbar-width: none;
-  }
-  .nav-list::-webkit-scrollbar { display: none; }
-  .nav-list button {
-    padding: 8px 10px; font-size: 12px; white-space: nowrap; flex-shrink: 0;
-  }
-  .main-area { margin-left: 0; }
-  .topbar {
-    height: auto; padding: 10px 12px; gap: 8px; flex-wrap: wrap;
-  }
-  .topbar-right, .topbar-right .btn { width: 100%; }
-  .workspace { padding: 12px 12px 92px; }
-  .term-grid, .g2 { grid-template-columns: 1fr; }
-  .g4 { grid-template-columns: repeat(2, 1fr); }
-  .card { padding: 14px 12px; }
+.view-sw{display:inline-flex;background:rgba(255,255,255,.04);border:1px solid var(--brd);border-radius:8px;padding:2px;gap:2px}
+.view-sw button{padding:4px 8px;font-size:11px;font-weight:700;border-radius:6px;border:none;background:transparent;color:var(--mut);cursor:pointer}
+.view-sw button.on{background:var(--card2);color:var(--txt);border:1px solid var(--brd2)}
+.mob-menu-btn{display:none;align-items:center;gap:6px;padding:8px 12px;border-radius:8px;background:var(--card2);border:1px solid var(--brd2);color:var(--txt);font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap}
+
+body.mob-mode .app-shell{flex-direction:column}
+body.mob-mode .sidebar{
+  position:fixed;top:auto;bottom:0;left:0;right:0;width:100%;height:auto;
+  flex-direction:row;align-items:center;justify-content:space-between;
+  padding:8px 10px;border-right:none;border-top:1px solid var(--brd2);z-index:35;gap:8px
 }
+body.mob-mode .brand{display:none!important}
+body.mob-mode .mob-menu-btn{display:inline-flex}
+body.mob-mode .nav-list{
+  display:none;position:fixed;bottom:54px;left:10px;width:max-content;min-width:160px;max-width:calc(100vw - 20px);
+  flex-direction:column;background:var(--card2);border:1px solid var(--brd2);border-radius:12px;
+  padding:6px;gap:4px;box-shadow:0 12px 32px rgba(0,0,0,.65);z-index:45;margin-top:0
+}
+body.mob-mode .nav-list.open{display:flex}
+body.mob-mode .nav-list button{width:100%;text-align:left;padding:9px 12px;font-size:13px;white-space:nowrap}
+body.mob-mode .sidebar > div:last-child{border-top:none;padding-top:0;flex-shrink:0}
+body.mob-mode .main-area{margin-left:0}
+body.mob-mode .topbar{height:auto;padding:10px 12px;gap:8px;flex-wrap:wrap}
+body.mob-mode .topbar-right,body.mob-mode .topbar-right .btn{width:100%}
+body.mob-mode .workspace{padding:12px 12px 86px}
+body.mob-mode .term-grid,body.mob-mode .g2{grid-template-columns:1fr}
+body.mob-mode .g4{grid-template-columns:repeat(2,1fr)}
+body.mob-mode .card{padding:14px 12px}
+
 
 </style>
 </head>
