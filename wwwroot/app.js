@@ -39,6 +39,8 @@ let state = {
 };
 let trades = [];
 let analyticsModeFilter = 'all';
+// Сделки, закрытые из-за перезапуска сервера, — не торговый результат, в статистику не входят.
+const isAborted = (t) => String(t.reason || '').includes('прервана перезапуском');
 let journal = { q: '', side: 'all', mode: 'all', sort: 'date_desc', selected: new Set() };
 let savedViews = [];
 try { savedViews = JSON.parse(localStorage.getItem('apex_views') || '[]'); } catch { savedViews = []; }
@@ -548,12 +550,12 @@ function posCard(p) {
 function renderTermKpis() {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-  const tt = trades.filter((t) => new Date(t.closedAt || t.openedAt) >= today && t.closedAt);
+  const tt = trades.filter((t) => new Date(t.closedAt || t.openedAt) >= today && t.closedAt && !isAborted(t));
   const pnl = tt.reduce((s, t) => s + Number(t.pnl || 0), 0);
   const wins = tt.filter((t) => Number(t.pnl) > 0).length;
   const wr = tt.length ? Math.round(wins / tt.length * 100) : 0;
 
-  const closedAll = trades.filter((t) => t.closedAt);
+  const closedAll = trades.filter((t) => t.closedAt && !isAborted(t));
   const allPnl = closedAll.reduce((s, t) => s + Number(t.pnl || 0), 0);
 
   el('termKpis').innerHTML =
@@ -685,7 +687,7 @@ async function skipSignal() {
 
 function renderAnalytics() {
   // Сделки, закрытые из-за перезапуска сервера, не являются торговым результатом — в статистику не входят.
-  let list = trades.filter((t) => t.closedAt && !String(t.reason || '').includes('прервана перезапуском'));
+  let list = trades.filter((t) => t.closedAt && !isAborted(t));
   if (analyticsModeFilter !== 'all') {
     list = list.filter((t) => (t.tradingMode || (t.isPaper ? 'PAPER' : 'LIVE')).toUpperCase() === analyticsModeFilter);
   }
