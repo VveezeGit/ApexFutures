@@ -22,6 +22,8 @@ public static class TerminalEndpoints
         api.MapGet("/state", GetStateAsync);
         api.MapPost("/control", UpdateControlAsync);
         api.MapPost("/settings", UpdateSettingsAsync);
+        api.MapPost("/budget/reset", ResetBudgetAsync);
+        api.MapPost("/paper/test-signal", TestPaperSignalAsync);
         api.MapPost("/signals/{id}/accept", AcceptSignalAsync);
         api.MapPost("/signals/{id}/skip", SkipSignalAsync);
         api.MapPost("/positions/{symbol}/close", ClosePositionAsync);
@@ -125,8 +127,12 @@ public static class TerminalEndpoints
             regimeMaxPhi = session.Filters.RegimeMaxPhi,
             btcTrendMax = session.Filters.BtcTrendMax,
             betaAdjust = session.Filters.BetaAdjust,
-            scan = new { lastUtc = session.LastScanUtc, symbols = session.LastScanSymbols, bestAbsZ = Math.Round(session.BestAbsZ, 2), bestSymbol = session.BestZSymbol, pause = session.PauseNote, blocked = session.BlockedSymbols.Where(x => x.Value > DateTime.UtcNow).Select(x => x.Key).ToArray() },
+            scan = new { lastUtc = session.LastScanUtc, symbols = session.LastScanSymbols, bestAbsZ = Math.Round(session.BestAbsZ, 2), bestSymbol = session.BestZSymbol, topCandidates = session.TopCandidates, pause = session.PauseNote, blocked = session.BlockedSymbols.Where(x => x.Value > DateTime.UtcNow).Select(x => x.Key).ToArray() },
             riskUsdt = session.RiskUsdt,
+            autoRiskMode = session.AutoRiskMode,
+            riskBudgetUsdt = session.RiskBudgetUsdt,
+            baseRiskPct = session.BaseRiskPct,
+            budgetPnl = Math.Round(await session.GetBudgetPnlAsync(ct), 2),
             partialCloseFraction = session.Filters.PartialCloseFraction,
             partialTakeProfitR = session.Filters.PartialTakeProfitR,
             moveStopToBeAfterPartial = session.Filters.MoveStopToBeAfterPartial,
@@ -192,6 +198,7 @@ public static class TerminalEndpoints
 
         if (req.IsRunning.HasValue)
             {
+            if (req.IsRunning.Value && !session.IsScannerActive) session.OnScannerStartedByUser();
             session.IsScannerActive = req.IsRunning.Value;
             if (settings is not null)
             {
@@ -270,6 +277,10 @@ public static class TerminalEndpoints
         var zMaxWanted = req.ZMax is >= 3m and <= 7m ? req.ZMax.Value : session.Filters.ZMax;
         session.Filters = session.Filters with { ZMax = zMaxWanted >= session.Filters.ZEntry + 0.5m ? zMaxWanted : session.Filters.ZEntry + 0.5m };
 
+        if (req.AutoRiskMode.HasValue) session.AutoRiskMode = req.AutoRiskMode.Value;
+        if (req.RiskBudgetUsdt is >= 1m and <= 1_000_000m) session.RiskBudgetUsdt = Math.Round(req.RiskBudgetUsdt.Value, 2);
+        if (req.BaseRiskPct is >= 0.5m and <= 25m) session.BaseRiskPct = req.BaseRiskPct.Value;
+
         var riskChanged = req.RiskUsdt is >= 0.5m and <= 10_000m;
         if (riskChanged)
             session.SetRiskUsdt(Math.Round(req.RiskUsdt!.Value, 2));
@@ -282,6 +293,32 @@ public static class TerminalEndpoints
             await db.SaveChangesAsync(ct);
         }
 
+        return Results.Ok(new { ok = true });
+    }
+
+    private static async Task<IResult> TestPaperSignalAsync(ClaimsPrincipal principal, AppDbContext db, TraderRegistry registry, CancellationToken ct)
+    {
+        var userId = await ValidateUserIdAsync(principal, db, ct);
+        if (userId <= 0) return Results.Unauthorized();
+
+        var session = await registry.GetAsync(userId, ct);
+        var (ok, message) = await session.TriggerTestPaperSignalAsync(ct);
+        return ok ? Results.Ok(new { message }) : Results.BadRequest(new { error = message });
+    }
+
+    private static async Task<IResult> ResetBudgetAsync(ClaimsPrincipal principal, AppDbContext db, TraderRegistry registry, CancellationToken ct)
+    {
+        var userId = await ValidateUserIdAsync(principal, db, ct);
+        if (userId <= 0) return Results.Unauthorized();
+
+        var session = await registry.GetAsync(userId, ct);
+        session.ResetBudget();
+        var settings = await db.UserSettings.FirstOrDefaultAsync(x => x.UserId == userId, ct);
+        if (settings is not null)
+        {
+            settings.PrefsJson = session.ToPrefsJson();
+            await db.SaveChangesAsync(ct);
+        }
         return Results.Ok(new { ok = true });
     }
 
@@ -379,14 +416,21 @@ var planTitle = isAdmin
 : user.HasActiveSubscription
 ? $"{user.Plan?.PlanName} (до {user.PlanExpiresAt:dd.MM})"
 : hasAccess ? "DEV ACCESS" : "НЕТ ПОДПИСКИ";
-var pnls = await db.Trades.AsNoTracking()
-.Where(t => t.UserId == userId && t.ClosedAt != null)
-.Select(t => t.Pnl ?? 0m)
+// Только закрытые сделки текущего режима с известным результатом; частичные закрытия и остаток
+// одной позиции (одинаковые Symbol/Side/OpenedAt) складываются в одну сделку.
+var curMode = session.Mode;
+var rows = await db.Trades.AsNoTracking()
+.Where(t => t.UserId == userId && t.ClosedAt != null && t.Pnl != null && t.TradingMode == curMode)
+.Select(t => new { t.Symbol, t.Side, t.OpenedAt, Pnl = t.Pnl!.Value })
 .ToListAsync(ct);
+var pnls = rows
+.GroupBy(t => new { t.Symbol, t.Side, t.OpenedAt })
+.Select(g => g.Sum(x => x.Pnl))
+.ToList();
 var total = pnls.Count;
 var wins = pnls.Count(p => p > 0);
 var winRate = total > 0 ? Math.Round(100.0 * wins / total, 1) : 0.0;
-var risk = session.RiskUsdt > 0 ? session.RiskUsdt : 10m;
+var risk = session.BaseRiskForR;
 var netRr = total > 0 ? Math.Round((double)(pnls.Sum() / risk), 1) : 0.0;
 return Results.Ok(new
 {
@@ -587,11 +631,10 @@ try
 {
 foreach (var (label, vf) in variants)
 {
-// Без частичных фиксаций (бэктест их не моделирует), без сессионного фильтра, все ранги. Тайм-стоп и Z-выходы как в live.
+// Частичные фиксации и безубыток моделируются как в live; без сессионного фильтра, все ранги. Тайм-стоп и Z-выходы как в live.
 var cfg = vf with
 {
-Mode = "ZScore", RiskRewardRatio = rr, MinRank = "C", UseOrderBook = false, UseSessionFilter = false,
-PartialCloseFraction = 0m, MoveStopToBeAfterPartial = false
+Mode = "ZScore", RiskRewardRatio = rr, MinRank = "C", UseOrderBook = false, UseSessionFilter = false
 };
 var train = await engine.RunAsync(pair, cfg, ct, useMakerEntry: maker, periodToUtc: split);
 var test = await engine.RunAsync(pair, cfg, ct, useMakerEntry: maker, periodFromUtc: split);
@@ -617,7 +660,7 @@ private static long GetUserId(ClaimsPrincipal p) =>
 long.TryParse(p.FindFirstValue(ClaimTypes.NameIdentifier) ?? p.FindFirstValue("sub"), out var id) ? id : 0;
 }
 public sealed record ControlRequest(bool? IsRunning, bool? IsAutoMode, bool? LiveMode, string? TradingMode = null);
-public sealed record SettingsRequest(string? TimeframePair, string? MinRank, decimal? TargetRr, bool? UseMakerEntry, bool? OrderBook, bool? Rsi, string? Mode = null, decimal? ZEntry = null, decimal? ZMax = null, int? ZWindow = null, decimal? BtcMoveMax = null, decimal? RegimeMaxPhi = null, decimal? BtcTrendMax = null, bool? BetaAdjust = null, decimal? RiskUsdt = null, decimal? PartialCloseFraction = null, decimal? PartialTakeProfitR = null, bool? MoveStopToBeAfterPartial = null);
+public sealed record SettingsRequest(string? TimeframePair, string? MinRank, decimal? TargetRr, bool? UseMakerEntry, bool? OrderBook, bool? Rsi, string? Mode = null, decimal? ZEntry = null, decimal? ZMax = null, int? ZWindow = null, decimal? BtcMoveMax = null, decimal? RegimeMaxPhi = null, decimal? BtcTrendMax = null, bool? BetaAdjust = null, decimal? RiskUsdt = null, decimal? PartialCloseFraction = null, decimal? PartialTakeProfitR = null, bool? MoveStopToBeAfterPartial = null, bool? AutoRiskMode = null, decimal? RiskBudgetUsdt = null, decimal? BaseRiskPct = null);
 public sealed record SaveKeysRequest(string? BybitApiKey, string? BybitApiSecret, string? Kind = null);
 public sealed record ClearKeysRequest(string? Kind = null);
 public sealed record RevealRequest(string Password);

@@ -10,9 +10,9 @@ public sealed record ScalpFilterSettings(
     string MinRank = "B",
     string Mode = "ZScore",
     bool UseSessionFilter = false,
-    decimal PartialTakeProfitR = 1.6m,
-    decimal PartialCloseFraction = 0.0m,
-    bool MoveStopToBeAfterPartial = false,
+    decimal PartialTakeProfitR = 0.75m,
+    decimal PartialCloseFraction = 0.5m,
+    bool MoveStopToBeAfterPartial = true,
     int TimeStopBars = 8,
     decimal TimeStopMinProgressR = 0.25m,
     decimal BookBonusRatio = 1.25m,
@@ -73,19 +73,19 @@ public sealed partial class QuantScalpStrategy(int maxTradesPerDay = 10)
         string symbol, ReadOnlySpan<Candle> ltf,
         OrderBookSnapshot? book, ScalpFilterSettings cfg, bool ignoreDailyCap = false,
         bool lastBarIsForming = false, DateTime? nowUtc = null, bool useMakerEntry = false,
-        ReadOnlySpan<Candle> btcLtf = default) =>
-        AnalyzeDetailed(symbol, ltf, book, cfg, ignoreDailyCap, lastBarIsForming, nowUtc, useMakerEntry, btcLtf)?.Signal;
+        ReadOnlySpan<Candle> btcLtf = default, decimal? fundingRate = null) =>
+        AnalyzeDetailed(symbol, ltf, book, cfg, ignoreDailyCap, lastBarIsForming, nowUtc, useMakerEntry, btcLtf, fundingRate)?.Signal;
 
     public DetailedSignal? AnalyzeDetailed(
         string symbol, ReadOnlySpan<Candle> ltf,
         OrderBookSnapshot? book, ScalpFilterSettings cfg, bool ignoreDailyCap = false,
         bool lastBarIsForming = false, DateTime? nowUtc = null, bool useMakerEntry = false,
-        ReadOnlySpan<Candle> btcLtf = default)
+        ReadOnlySpan<Candle> btcLtf = default, decimal? fundingRate = null)
     {
         if (!ignoreDailyCap && !CanOpenMoreToday()) return null;
         if (cfg.UseSessionFilter && !InSession(nowUtc ?? DateTime.UtcNow, cfg)) return null;
         var upTo = ltf.Length - (lastBarIsForming ? 1 : 0);
-        return upTo < 2 ? null : AnalyzeZScore(symbol, ltf[..upTo], btcLtf, book, cfg, useMakerEntry);
+        return upTo < 2 ? null : AnalyzeZScore(symbol, ltf[..upTo], btcLtf, book, cfg, useMakerEntry, fundingRate);
     }
 
     private static TradingSignal? BuildSignal(string symbol, bool bull, decimal entry, decimal structSl,

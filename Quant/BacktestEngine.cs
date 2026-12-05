@@ -531,6 +531,20 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
 
         var entryTime = ltf[fillBar].Timestamp;
         var r = 0.0;
+
+        // Частичная фиксация и перенос стопа в безубыток — как в live (ProcessTickAsync/UpdateAdaptiveStopLossAsync).
+        var partialFrac = cfg.PartialCloseFraction > 0m ? Math.Clamp(cfg.PartialCloseFraction, 0.1m, 0.9m) : 0m;
+        var partialR = rr > 0.6m ? Math.Min(cfg.PartialTakeProfitR, rr - 0.1m) : cfg.PartialTakeProfitR;
+        var partialPrice = buy ? entry + riskDist * partialR : entry - riskDist * partialR;
+        var partialDone = false;
+        var realizedR = 0.0;
+        var curStop = stop0;
+        double LegR(decimal exitPrice)
+        {
+            var g = buy ? exitPrice - entry : entry - exitPrice;
+            var f = entry * (makerEntry ? TradingCosts.MakerFee : TradingCosts.TakerFee) + exitPrice * (TradingCosts.TakerFee + TradingCosts.TakerSlippagePct) + (makerEntry ? 0m : entry * TradingCosts.TakerSlippagePct);
+            return (double)((g - f) / lossPerUnit);
+        }
         var exitIdx = -1;
         var exitTime = default(DateTime);
 
@@ -548,17 +562,29 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
             for (var j = fillBar + 1; j < ltf.Length; j++)
             {
                 ref readonly var c = ref ltf[j];
-                var hitSl = buy ? c.Low <= stop0 : c.High >= stop0;
-                var hitTp = buy ? c.High >= tp : c.Low <= tp;
+                var hitSl = buy ? c.Low <= curStop : c.High >= curStop;
 
                 if (hitSl)
                 {
-                    exitWhy = "SL";
-                    r = -1.0;
+                    exitWhy = partialDone ? "BE" : "SL";
+                    r = partialDone ? LegR(curStop) : -1.0;
                     exitIdx = j;
                     exitTime = c.Timestamp + ltfDur;
                     break;
                 }
+                // Частичная фиксация: уровень достигнут на этой свече (SL уже проверен первым — худший сценарий).
+                if (!partialDone && partialFrac > 0m && (buy ? c.High >= partialPrice : c.Low <= partialPrice))
+                {
+                    partialDone = true;
+                    realizedR = (double)partialFrac * LegR(partialPrice);
+                    if (cfg.MoveStopToBeAfterPartial)
+                    {
+                        var feeBuf = entry * (TradingCosts.MakerFee + TradingCosts.TakerFee);
+                        var be = buy ? entry + feeBuf : entry - feeBuf;
+                        if (buy ? be > curStop : be < curStop) curStop = be; // действует со следующей свечи
+                    }
+                }
+                var hitTp = buy ? c.High >= tp : c.Low <= tp;
                 if (hitTp)
                 {
                     exitWhy = "TP";
@@ -576,7 +602,7 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
                     if (buy ? zj >= -QuantScalpStrategy.ZExitBand : zj <= QuantScalpStrategy.ZExitBand) soft = "Z вернулся к 0";
                     else if (buy ? zj <= -zBreak : zj >= zBreak) soft = "Z сорвался";
                 }
-                if (soft is null && cfg.TimeStopBars > 0 && j - fillBar >= cfg.TimeStopBars)
+                if (soft is null && !partialDone && cfg.TimeStopBars > 0 && j - fillBar >= cfg.TimeStopBars)
                 {
                     var prog = (double)((buy ? c.Close - entry : entry - c.Close) / riskDist);
                     if (prog < (double)cfg.TimeStopMinProgressR) soft = "Тайм-стоп";
@@ -606,6 +632,7 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
             openAtEnd = true;
         }
 
+        if (partialDone) r = realizedR + (double)(1m - partialFrac) * r;
         r += CalcFundingR(entryTime, exitTime, entry, buy, FundingRatePer8h, lossPerUnit);
         var stat = new TradeStat(
             symbol, sig.Side, sig.Rank, r, ltfClose, entryTime, exitTime,

@@ -161,13 +161,13 @@ body.mob-mode.kb .sidebar{display:none}body.mob-mode.kb .workspace{padding-botto
               <div class="grid g4"><div class="lock-row"><span class="muted">Вход</span><b id="sigEntry" class="mono">—</b></div><div class="lock-row"><span class="muted">SL</span><b id="sigSl" class="mono err">—</b></div><div class="lock-row"><span class="muted">TP</span><b id="sigTp" class="mono ok">—</b></div></div>
               <div id="sigCalc"></div><div id="sigReason" class="note"></div>
             </div>
-            <div id="scannerEmptyCard" class="card"><div class="row" style="margin-bottom:6px"><b>Радар · Z-Score (Alt / BTC)</b><span class="pill green">12 пар</span></div><div id="scannerStatusText" class="muted">Сканер остановлен.</div></div>
+            <div id="scannerEmptyCard" class="card"><div class="row" style="margin-bottom:6px"><b>Радар · Z-Score (Alt / BTC)</b><span class="pill green">12 пар</span></div><div id="scannerStatusText" class="muted">Сканер остановлен.</div><div id="radarList" style="margin-top:8px"></div></div>
             <div class="card"><div class="row" style="margin-bottom:10px"><b>Открытые позиции</b><span id="posCnt" class="pill">0</span></div><div id="positionsBox"><div class="empty">Нет открытых позиций</div></div></div>
           </div>
           <div>
             <div class="card">
               <b style="display:block;margin-bottom:10px">Пульт исполнения</b>
-              <div style="margin-bottom:10px"><div class="seg"><button id="modeAutoBtn" class="active green" type="button">⚡ АВТО</button><button id="modeSemiBtn" type="button">🎯 РУЧНОЙ</button></div><div id="modeHint" class="muted" style="font-size:12px;margin-top:4px"></div></div>
+              <div style="margin-bottom:10px"><div class="seg"><button id="modeAutoBtn" class="active green" type="button">⚡ АВТО</button><button id="modeSemiBtn" type="button">🎯 РУЧНОЙ</button></div><div id="modeHint" class="muted" style="font-size:12px;margin-top:4px"></div><div id="paperBalance" class="muted hidden" style="font-size:12px;margin-top:4px"></div></div>
               <div style="margin-bottom:10px"><div class="seg"><button id="modePaperBtn" class="active green" type="button">📄 PAPER</button><button id="modeDemoBtn" type="button">🧪 DEMO</button><button id="modeLiveBtn" type="button">💰 LIVE</button></div><div id="liveHint" class="muted" style="font-size:12px;margin-top:4px"></div></div>
               <div><div class="seg"><button id="makerOffBtn" class="active green" type="button">⚡ MARKET</button><button id="makerOnBtn" type="button">🧊 MAKER</button></div><div id="makerHint" class="muted" style="font-size:12px;margin-top:4px"></div></div>
             </div>
@@ -196,8 +196,17 @@ body.mob-mode.kb .sidebar{display:none}body.mob-mode.kb .workspace{padding-botto
             <div class="muted" style="margin-top:4px;font-size:12px">Парный возврат к средней относительно BTC на 12 ликвидных парах.</div>
             <div class="row" style="margin-top:12px"><span class="muted">Целевой R:R</span><div class="chips" id="rrPresetChips"><button class="chip" data-rr="0.8" type="button">1:0.8</button><button class="chip" data-rr="1" type="button">1:1</button><button class="chip" data-rr="1.2" type="button">1:1.2</button></div></div></div>
           <div class="card" id="riskCard"><b style="display:block;margin-bottom:8px">Риск и фиксация</b>
-            <label class="muted" style="font-size:12px;display:block">Риск на сделку, USDT</label>
-            <div class="row" style="gap:8px;margin-top:4px"><input id="riskUsdtInp" class="inp" type="number" inputmode="decimal" min="0.5" max="10000" step="0.5" style="margin:0"><button id="riskUsdtSave" class="btn" type="button">Сохранить</button></div>
+            <div class="seg" style="margin-bottom:10px"><button id="autoRiskOnBtn" class="active green" type="button">Авто-риск</button><button id="autoRiskOffBtn" type="button">Ручной</button></div>
+            <div id="autoRiskBox">
+              <label class="muted" style="font-size:12px;display:block">Бюджет (готов потерять), USDT</label>
+              <div class="row" style="gap:8px;margin-top:4px"><input id="riskBudgetInp" class="inp" type="number" inputmode="decimal" min="1" max="1000000" step="1" value="20" style="margin:0"><button id="riskBudgetSave" class="btn" type="button">Сохранить</button></div>
+              <div class="chips" id="paceChips" style="margin-top:8px"><button class="chip" data-pct="3" type="button">Осторожно (3%)</button><button class="chip" data-pct="5" type="button">Баланс (5%)</button><button class="chip" data-pct="10" type="button">Разгон (10%)</button></div>
+              <div id="rankStakes" class="muted" style="font-size:12px;margin-top:8px"></div>
+            </div>
+            <div id="manualRiskBox" class="hidden">
+              <label class="muted" style="font-size:12px;display:block">Риск на сделку, USDT</label>
+              <div class="row" style="gap:8px;margin-top:4px"><input id="riskUsdtInp" class="inp" type="number" inputmode="decimal" min="0.5" max="10000" step="0.5" style="margin:0"><button id="riskUsdtSave" class="btn" type="button">Сохранить</button></div>
+            </div>
             <div class="muted" style="font-size:12px;margin:12px 0 4px">Перенос стопа в безубыток после частичной фиксации</div>
             <div class="seg"><button id="beOffBtn" class="active green" type="button">ВЫКЛ</button><button id="beOnBtn" type="button">ВКЛ</button></div>
             <div class="muted" style="font-size:12px;margin-top:6px">Доля и уровень частичной фиксации задаются ползунками в калькуляторе ниже.</div></div>
@@ -209,8 +218,8 @@ body.mob-mode.kb .sidebar{display:none}body.mob-mode.kb .workspace{padding-botto
           <b style="display:block;margin-bottom:10px">Калькулятор сделки</b>
           <div class="l"><span class="muted">Целевой R:R</span><b id="calcRrV" class="mono">2.0</b></div><input id="calcRr" type="range" min="1.2" max="4" step="0.1" value="2.0" style="width:100%;margin-bottom:8px">
           <div class="l"><span class="muted">Стоп (%)</span><b id="calcStopV" class="mono">1.50%</b></div><input id="calcStop" type="range" min="0.5" max="3" step="0.1" value="1.5" style="width:100%;margin-bottom:8px">
-          <div class="l"><span class="muted">Частичный фикс</span><b id="calcFracV" class="mono">0%</b></div><input id="calcFrac" type="range" min="0" max="70" step="5" value="0" style="width:100%;margin-bottom:8px">
-          <div class="l"><span class="muted">Уровень фикса</span><b id="calcPrV" class="mono">1.6R</b></div><input id="calcPr" type="range" min="1" max="3" step="0.1" value="1.6" style="width:100%;margin-bottom:10px">
+          <div class="l"><span class="muted">Частичный фикс</span><b id="calcFracV" class="mono">50%</b></div><input id="calcFrac" type="range" min="0" max="70" step="5" value="50" style="width:100%;margin-bottom:8px">
+          <div class="l"><span class="muted">Уровень фикса</span><b id="calcPrV" class="mono">0.75R</b></div><input id="calcPr" type="range" min="0.5" max="3" step="0.05" value="0.75" style="width:100%;margin-bottom:10px">
           <div id="calcOut"></div>
         </div>
       </div></section>
@@ -225,6 +234,7 @@ body.mob-mode.kb .sidebar{display:none}body.mob-mode.kb .workspace{padding-botto
       <section id="pageProfile" class="page"><div class="grid g2">
         <div>
           <div class="card"><div class="row" style="margin-bottom:10px"><div><b id="profName">—</b><div id="profSubStatus" class="muted" style="font-size:12px"></div></div><span id="profPlanBadge" class="pill green">—</span></div><div class="grid g2"><div class="lock-row"><span class="muted">Win Rate</span><b id="profWr" class="mono">0%</b></div><div class="lock-row"><span class="muted">Сделок</span><b id="profTrades" class="mono">0</b></div><div class="lock-row"><span class="muted">Результат</span><b id="profRr" class="mono">+0 R</b></div></div></div>
+          <div class="card" id="budgetCard"><b style="display:block;margin-bottom:8px">Бюджет риска</b><div id="budgetInfo" class="muted" style="font-size:12px;margin-bottom:8px"></div><button id="btnResetBudget" class="btn" type="button">Сбросить виртуальный баланс</button> <button id="btnTestSignal" class="btn hidden" type="button">🧪 Тестовый сигнал PAPER</button></div>
           <div class="card"><b style="display:block;margin-bottom:10px">Ключи Bybit и Telegram</b><div class="lock-row"><div><div class="muted" style="font-size:11px">API Key</div><b id="valApiKey" class="mono">Не задан</b></div><button id="eye1" class="chip" type="button">👁</button></div><div class="lock-row"><div><div class="muted" style="font-size:11px">Demo API Key</div><b id="valDemoApiKey" class="mono">Не задан</b></div><button id="btnClearDemoKeys" class="chip hidden" type="button">Удалить</button></div><div class="lock-row"><div><div class="muted" style="font-size:11px">TG Chat</div><b id="valTgChat" class="mono">Не привязан</b></div><button id="eye2" class="chip" type="button">👁</button></div><div class="chips" style="margin-top:10px"><button id="btnEditKeys" class="btn btn-primary" type="button">🔑 Ключи</button><button id="btnLinkTg" class="btn" type="button">✈ TG</button><button id="btnClearKeys" class="btn btn-danger hidden" type="button">Удалить</button></div><div id="tgLinkBox" class="note hidden"><span id="tgLinkText"></span> <b id="tgLinkCode" class="mono"></b> <button id="copyTgCode" class="chip" type="button">Копировать</button></div></div>
           <button id="btnLogout" class="btn btn-danger" style="width:100%" type="button">Выйти</button>
         </div>
