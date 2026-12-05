@@ -46,13 +46,14 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
     public int MaxSymbols { get; set; } = 12;
     public decimal FundingRatePer8h { get; set; } = 0.0001m;
 
-    private const int HtfFetchPages = 10;
     private const int LtfFetchPages = 30;
     private const int MaxDegreeOfParallelism = 4;
     private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(30);
 
     private sealed record CachedCandles(Candle[] Data, DateTime FetchedUtc);
-    private static readonly ConcurrentDictionary<string, CachedCandles> HistoryCache = new();
+
+    // Lazy<Task>: параллельные бэктесты ждут один и тот же запрос, а не дублируют по 30 страниц к Bybit (иначе 429).
+    private static readonly ConcurrentDictionary<string, Lazy<Task<CachedCandles>>> HistoryCache = new();
 
     private sealed record TradeStat(
         string Symbol, string Side, string Rank, double R,
@@ -64,31 +65,67 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
     private async Task<Candle[]> GetHistoryAsync(string symbol, string interval, int maxBars, CancellationToken ct)
     {
         var key = $"{symbol}|{interval}|{maxBars}";
-        var now = DateTime.UtcNow;
-        if (HistoryCache.TryGetValue(key, out var hit) && now - hit.FetchedUtc < CacheTtl)
-            return hit.Data;
 
-        var data = await rest.GetCandlesPagedAsync(symbol, interval, maxBars, ct);
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var now = DateTime.UtcNow;
 
-        foreach (var kv in HistoryCache)
-            if (now - kv.Value.FetchedUtc >= CacheTtl) HistoryCache.TryRemove(kv.Key, out _);
-        if (HistoryCache.Count > 300) HistoryCache.Clear();
+            if (HistoryCache.Count > 300)
+            {
+                foreach (var kv in HistoryCache)
+                {
+                    var t = kv.Value;
+                    if (t.IsValueCreated && t.Value.IsCompletedSuccessfully && now - t.Value.Result.FetchedUtc >= CacheTtl)
+                        HistoryCache.TryRemove(kv);
+                }
+                if (HistoryCache.Count > 300) HistoryCache.Clear();
+            }
 
-        HistoryCache[key] = new CachedCandles(data, now);
-        return data;
+            var lazy = HistoryCache.GetOrAdd(key, _ => new Lazy<Task<CachedCandles>>(
+                () => FetchHistoryAsync(symbol, interval, maxBars),
+                LazyThreadSafetyMode.ExecutionAndPublication));
+            try
+            {
+                // Общий запрос не привязан к токену первого вызвавшего; свой токен только прерывает ожидание.
+                var cached = await lazy.Value.WaitAsync(ct);
+                if (now - cached.FetchedUtc >= CacheTtl)
+                {
+                    HistoryCache.TryRemove(new KeyValuePair<string, Lazy<Task<CachedCandles>>>(key, lazy));
+                    continue;
+                }
+                return cached.Data;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                HistoryCache.TryRemove(new KeyValuePair<string, Lazy<Task<CachedCandles>>>(key, lazy));
+                throw;
+            }
+        }
+
+        // Три устаревших ответа подряд маловероятны; грузим напрямую без кэша.
+        return (await FetchHistoryAsync(symbol, interval, maxBars)).Data;
+    }
+
+    private async Task<CachedCandles> FetchHistoryAsync(string symbol, string interval, int maxBars)
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        var data = await rest.GetCandlesPagedAsync(symbol, interval, maxBars, cts.Token);
+        return new CachedCandles(data, DateTime.UtcNow);
     }
 
     public async Task<BacktestReport> RunAsync(
         string timeframePair, ScalpFilterSettings cfg, CancellationToken ct,
-        bool useMakerEntry = true, int makerTimeoutBars = 1, DateTime? periodFromUtc = null, DateTime? periodToUtc = null)
+        bool useMakerEntry = true, DateTime? periodFromUtc = null, DateTime? periodToUtc = null)
     {
         if (!Timeframes.IsAllowed(timeframePair))
             throw new ArgumentException($"Связка {timeframePair} не входит в AllowedPairs.");
 
-        var (higherTf, lowerTf) = Timeframes.Split(timeframePair);
-        var htfBybit = Timeframes.ToBybit(higherTf);
+        var (_, lowerTf) = Timeframes.Split(timeframePair);
         var ltfBybit = Timeframes.ToBybit(lowerTf);
-        var htfDur = Timeframes.Duration(higherTf);
         var ltfDur = Timeframes.Duration(lowerTf);
 
         var userCfg = cfg with { UseOrderBook = false };
@@ -114,19 +151,16 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
             async (symbol, token) =>
             {
                 var ltfBarsNeeded = (int)(ltfDur.TotalMinutes > 0 ? DaysBack * 1440 / ltfDur.TotalMinutes : 0);
-                var htfBarsNeeded = (int)(htfDur.TotalMinutes > 0 ? DaysBack * 1440 / htfDur.TotalMinutes : 0);
                 var ltfMax = Math.Min(LtfFetchPages * 1000, Math.Max(1000, ltfBarsNeeded + 100));
-                var htfMax = Math.Min(HtfFetchPages * 1000, Math.Max(1000, htfBarsNeeded + 350));
 
-                var htf = await GetHistoryAsync(symbol, htfBybit, htfMax, token);
                 var ltf = await GetHistoryAsync(symbol, ltfBybit, ltfMax, token);
 
-                if (htf.Length < QuantScalpStrategy.MinHtfCandles || ltf.Length < QuantScalpStrategy.MinLtfCandles + 4)
+                if (ltf.Length < QuantScalpStrategy.MinLtfCandles + 4)
                     return;
 
-                var m = SimulateSymbol(symbol, htf, ltf, htfDur, ltfDur, userCfg, useMakerEntry, makerTimeoutBars, token, btcLtf);
-                var d = sameRank ? m : SimulateSymbol(symbol, htf, ltf, htfDur, ltfDur, diagCfg, useMakerEntry, makerTimeoutBars, token, btcLtf);
-                var rsim = SimulateRandomSymbol(symbol, ltf, ltfDur, userCfg, useMakerEntry, makerTimeoutBars, m.Trades.Count, token);
+                var m = SimulateSymbol(symbol, ltf, ltfDur, userCfg, useMakerEntry, token, btcLtf);
+                var d = sameRank ? m : SimulateSymbol(symbol, ltf, ltfDur, diagCfg, useMakerEntry, token, btcLtf);
+                var rsim = SimulateRandomSymbol(symbol, ltf, ltfDur, userCfg, useMakerEntry, m.Trades.Count, token);
                 lock (main) { main.Add(m); diag.Add(d); rand.Add(rsim); }
             });
 
@@ -256,6 +290,8 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
         var accepted = new List<TradeStat>();
         foreach (var t in candidates)
         {
+            // sig = закрытие сигнальной свечи (= открытие следующей). Позиция считается открытой, если вход <= sig и выход строго > sig:
+            // сделка, закрывшаяся ровно в sig, уже освободила слот; вход ровно в sig (другой символ) слот занимает.
             var sig = t.SignalUtc;
             if (TraderService.IsNearFundingClearing(sig)) continue;
 
@@ -286,12 +322,11 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
     }
 
     private SimResult SimulateSymbol(
-        string symbol, Candle[] htf, Candle[] ltf, TimeSpan htfDur, TimeSpan ltfDur,
-        ScalpFilterSettings cfg, bool useMakerEntry, int makerTimeoutBars, CancellationToken ct, Candle[]? btc = null)
+        string symbol, Candle[] ltf, TimeSpan ltfDur,
+        ScalpFilterSettings cfg, bool useMakerEntry, CancellationToken ct, Candle[]? btc = null)
     {
         var trades = new List<TradeStat>();
         var openCount = 0;
-        var h = 0;
         var busyUntil = -1;
 
         Dictionary<DateTime, int>? btcIndex = null;
@@ -307,10 +342,7 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
             if (i <= busyUntil) continue;
 
             var ltfClose = ltf[i].Timestamp + ltfDur;
-            while (h < htf.Length && htf[h].Timestamp + htfDur <= ltfClose) h++;
-            if (h < QuantScalpStrategy.MinHtfCandles) continue;
 
-            var hFrom = Math.Max(0, h - QuantScalpStrategy.HtfWindow);
             var lFrom = Math.Max(0, i - QuantScalpStrategy.LtfWindow + 1);
 
             ReadOnlySpan<Candle> btcSpan = default;
@@ -323,13 +355,12 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
 
             var detailed = strategy.AnalyzeDetailed(
                 symbol,
-                htf.AsSpan(hFrom, h - hFrom),
                 ltf.AsSpan(lFrom, i - lFrom + 1),
                 null, cfg, ignoreDailyCap: true, nowUtc: ltfClose, useMakerEntry: useMakerEntry, btcLtf: btcSpan);
             if (detailed is null) continue;
 
             var sig = detailed.Signal;
-            var (stat, bu, open) = SimulateTrade(symbol, ltf, i, sig, ltfClose, ltfDur, cfg, useMakerEntry, makerTimeoutBars,
+            var (stat, bu, open) = SimulateTrade(symbol, ltf, i, sig, ltfClose, ltfDur, cfg, useMakerEntry,
                 detailed.PatternFamily, detailed.HasFvg, detailed.HasSweep, btc, btcIndex);
             if (bu >= 0) busyUntil = bu;
             if (stat is null) continue;
@@ -342,7 +373,7 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
 
     private (TradeStat? Stat, int BusyUntil, bool OpenAtEnd) SimulateTrade(
         string symbol, Candle[] ltf, int i, TradingSignal sig, DateTime ltfClose, TimeSpan ltfDur,
-        ScalpFilterSettings cfg, bool useMakerEntry, int makerTimeoutBars,
+        ScalpFilterSettings cfg, bool useMakerEntry,
         string pattern, bool hasFvg, bool hasSweep,
         Candle[]? btc = null, Dictionary<DateTime, int>? btcIndex = null)
     {
@@ -358,25 +389,26 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
 
         if (useMakerEntry)
         {
-            // Консервативное исполнение лимитки PostOnly из старого бота:
-            // цена должна пройти СКВОЗЬ уровень в течение makerTimeoutBars (3 свечи).
+            // Как в live: PostOnly-лимитка живёт MakerTimeoutSeconds (25 с) и затем снимается, то есть только в начале
+            // следующей свечи. Дальше одной свечи лимитка не живёт. Внутрисвечный путь неизвестен, поэтому:
+            //  - если свеча открылась уже «за» лимиткой, PostOnly был бы отклонён биржей -> входа нет (как в live);
+            //  - иначе цена должна успеть пройти сквозь уровень за долю свечи 25 с / длительность ТФ
+            //    (линейное приближение движения от Open к экстремуму).
             var limit = sig.EntryPrice;
-            fillBar = -1;
-            entry = 0m;
-            var lastChance = Math.Min(ltf.Length - 2, i + Math.Max(1, makerTimeoutBars));
-            for (var k = i + 1; k <= lastChance; k++)
-            {
-                ref readonly var c = ref ltf[k];
-                if (buy ? c.Low < limit : c.High > limit)
-                {
-                    fillBar = k; entry = limit; makerEntry = true; break;
-                }
-            }
-            if (fillBar < 0)
-                return (null, lastChance, false);
+            var k = i + 1;
+            if (k > ltf.Length - 2) return (null, -1, false);
+            ref readonly var c = ref ltf[k];
+            var crossesBook = buy ? c.Open < limit : c.Open > limit;
+            var windowShare = (decimal)Math.Clamp(TraderService.MakerTimeoutSeconds / Math.Max(1.0, ltfDur.TotalSeconds), 0.01, 1.0);
+            var reach = buy ? c.Open - windowShare * (c.Open - c.Low) : c.Open + windowShare * (c.High - c.Open);
+            var filled = !crossesBook && (buy ? reach < limit : reach > limit);
+            if (!filled)
+                return (null, k, false);
+            fillBar = k; entry = limit; makerEntry = true;
         }
         else
         {
+            // Рыночный вход по открытию следующей свечи: сигнал построен только на закрытых барах до i включительно.
             fillBar = i + 1;
             entry = ltf[fillBar].Open;
         }
@@ -396,8 +428,8 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
         var lossPerUnit = TradingCosts.LossPerUnitAtSl(entry, stop0, makerEntry);
         if (lossPerUnit <= 0) return (null, -1, false);
 
-        // В старом боте TP закрывается лимиткой (MakerFee), SL — по рынку (TakerFee + slippage)
-        var tpNetPerUnit = TradingCosts.ProfitPerUnitAtTp(entry, tp, makerEntry, makerExit: true, includeSlippage: true);
+        // На Bybit V5 стандартный TP/SL срабатывает как рыночный ордер: выход по Taker-комиссии с проскальзыванием
+        var tpNetPerUnit = TradingCosts.ProfitPerUnitAtTp(entry, tp, makerEntry, makerExit: false, includeSlippage: true);
         var tpR = (double)(tpNetPerUnit / lossPerUnit);
 
         var entryTime = ltf[fillBar].Timestamp;
@@ -492,7 +524,7 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
     /// </summary>
     private SimResult SimulateRandomSymbol(
         string symbol, Candle[] ltf, TimeSpan ltfDur, ScalpFilterSettings cfg,
-        bool useMakerEntry, int makerTimeoutBars, int count, CancellationToken ct)
+        bool useMakerEntry, int count, CancellationToken ct)
     {
         var rnd = new Random(StableSeed(symbol));
         var trades = new List<TradeStat>();
@@ -520,7 +552,7 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
             var sig = new TradingSignal(symbol, buy ? "Buy" : "Sell", close, sl, tp, 60, "B", "Random", DateTime.UtcNow);
 
             var (stat, _, open) = SimulateTrade(symbol, ltf, i, sig, ltf[i].Timestamp + ltfDur, ltfDur, cfg,
-                useMakerEntry, makerTimeoutBars, "Random", false, false);
+                useMakerEntry, "Random", false, false);
             if (stat is null) continue;
             if (open) openCount++;
             trades.Add(stat);

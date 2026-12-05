@@ -18,6 +18,25 @@ public sealed class TraderRegistry(
 {
     private readonly ConcurrentDictionary<long, TraderService> _sessions = new();
     private readonly SemaphoreSlim _gate = new(1, 1);
+
+    // Индекс «символ → пользователи с открытой позицией по нему». Тик обрабатывается только этими сессиями.
+    private readonly ConcurrentDictionary<string, ConcurrentDictionary<long, byte>> _symbolUsers = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>true, если хотя бы у одного пользователя есть открытая позиция по символу (фильтр тиков на входе в канал).</summary>
+    public bool IsSymbolTracked(string symbol) =>
+        _symbolUsers.TryGetValue(symbol, out var users) && !users.IsEmpty;
+
+    private void OnPositionIndexChanged(long userId, string symbol, bool added)
+    {
+        if (added)
+        {
+            _symbolUsers.GetOrAdd(symbol, _ => new ConcurrentDictionary<long, byte>())[userId] = 0;
+        }
+        else if (_symbolUsers.TryGetValue(symbol, out var users))
+        {
+            users.TryRemove(userId, out _);
+        }
+    }
     private readonly ILogger _logger = loggerFactory.CreateLogger<TraderRegistry>();
 
     public event Action<long, Position>? OnPositionOpened;
@@ -40,6 +59,7 @@ public sealed class TraderRegistry(
                 return existing;
 
             var session = new TraderService(userId, market, options, scopeFactory, loggerFactory.CreateLogger<TraderService>());
+            session.OnPositionIndexChanged = OnPositionIndexChanged;
             session.OnPositionOpened += (u, p) => OnPositionOpened?.Invoke(u, p);
             session.OnPositionClosed += (u, p) => OnPositionClosed?.Invoke(u, p);
             session.OnSignalQueued += (u, s) => OnSignalQueued?.Invoke(u, s);
@@ -119,9 +139,17 @@ public sealed class TraderRegistry(
 
     public Task ProcessTickAsync(MarketTick tick, CancellationToken ct)
     {
-        if (_sessions.IsEmpty) return Task.CompletedTask;
+        if (!_symbolUsers.TryGetValue(tick.Symbol, out var users) || users.IsEmpty)
+            return Task.CompletedTask;
 
-        return Task.WhenAll(_sessions.Values.Select(async session =>
+        var targets = users.Keys
+            .Select(id => _sessions.TryGetValue(id, out var s) ? s : null)
+            .Where(s => s is not null)
+            .Select(s => s!)
+            .ToList();
+        if (targets.Count == 0) return Task.CompletedTask;
+
+        return Task.WhenAll(targets.Select(async session =>
         {
             try
             {

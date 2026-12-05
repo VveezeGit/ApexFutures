@@ -43,8 +43,10 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         {
             ValidateIssuerSigningKey = true,
             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSecret)),
-            ValidateIssuer = false,
-            ValidateAudience = false,
+            ValidateIssuer = true,
+            ValidIssuer = JwtTokenService.Issuer,
+            ValidateAudience = true,
+            ValidAudience = JwtTokenService.Audience,
             ValidateLifetime = true,
             ClockSkew = TimeSpan.Zero
         };
@@ -55,6 +57,26 @@ builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
 
+    static string UserOrIp(HttpContext c) =>
+        c.User.FindFirstValue(ClaimTypes.NameIdentifier)
+        ?? c.User.FindFirstValue("sub")
+        ?? c.Connection.RemoteIpAddress?.ToString()
+        ?? "unknown";
+
+    // Глобальный лимит на /api/*: по пользователю (если токен валиден), иначе по IP.
+    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(ctx =>
+    {
+        if (!ctx.Request.Path.StartsWithSegments("/api"))
+            return RateLimitPartition.GetNoLimiter("static");
+        return RateLimitPartition.GetSlidingWindowLimiter($"api:{UserOrIp(ctx)}", _ => new SlidingWindowRateLimiterOptions
+        {
+            PermitLimit = 240,
+            Window = TimeSpan.FromMinutes(1),
+            SegmentsPerWindow = 6,
+            QueueLimit = 0
+        });
+    });
+
     options.AddPolicy("auth", httpContext => RateLimitPartition.GetFixedWindowLimiter(
         httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions
@@ -64,32 +86,55 @@ builder.Services.AddRateLimiter(options =>
             QueueLimit = 0
         }));
 
-    options.AddPolicy("backtest", httpContext =>
-    {
-        var userKey = httpContext.User.FindFirstValue(ClaimTypes.NameIdentifier)
-                      ?? httpContext.User.FindFirstValue("sub")
-                      ?? httpContext.Connection.RemoteIpAddress?.ToString()
-                      ?? "unknown";
+    // Перебор пароля/ключа восстановления: строго, 5 попыток за 10 минут на IP.
+    options.AddPolicy("recover", httpContext => RateLimitPartition.GetFixedWindowLimiter(
+        "rec:" + (httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 5,
+            Window = TimeSpan.FromMinutes(10),
+            QueueLimit = 0
+        }));
 
-        return RateLimitPartition.GetFixedWindowLimiter(
-            $"bt:{userKey}",
-            _ => new FixedWindowRateLimiterOptions
-            {
-                PermitLimit = 3,
-                Window = TimeSpan.FromMinutes(1),
-                QueueLimit = 0
-            });
-    });
+    // API-ключи биржи: 10 операций за 10 минут на пользователя.
+    options.AddPolicy("keys", httpContext => RateLimitPartition.GetFixedWindowLimiter(
+        "keys:" + UserOrIp(httpContext),
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 10,
+            Window = TimeSpan.FromMinutes(10),
+            QueueLimit = 0
+        }));
+
+    options.AddPolicy("backtest", httpContext => RateLimitPartition.GetFixedWindowLimiter(
+        $"bt:{UserOrIp(httpContext)}",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 3,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        }));
 });
 
+// Доверяем X-Forwarded-For только заданным прокси (TRUSTED_PROXIES="10.0.0.1,172.16.0.0/12").
+// По умолчанию доверяется только loopback, поэтому клиент не может подделать свой IP.
+var trustedProxies = (builder.Configuration["TRUSTED_PROXIES"] ?? string.Empty)
+    .Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries);
 builder.Services.Configure<ForwardedHeadersOptions>(o =>
 {
     o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
     o.ForwardLimit = 1;
-#pragma warning disable CS0618
-    o.KnownIPNetworks.Clear();
-#pragma warning restore CS0618
-    o.KnownProxies.Clear();
+    foreach (var entry in trustedProxies)
+    {
+        if (entry.Contains('/'))
+        {
+            if (System.Net.IPNetwork.TryParse(entry, out var net)) o.KnownIPNetworks.Add(net);
+        }
+        else if (System.Net.IPAddress.TryParse(entry, out var ip))
+        {
+            o.KnownProxies.Add(ip);
+        }
+    }
 });
 
 var masterKey = builder.Configuration["MASTER_KEY"];
@@ -160,17 +205,11 @@ app.UseStaticFiles(new StaticFileOptions
 {
     OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = "no-cache"
 });
-app.UseRateLimiter();
 app.UseAuthentication();
+app.UseRateLimiter(); // после аутентификации: лимиты по пользователю видят User, до авторизации: брутфорс режется раньше 401
 app.UseAuthorization();
 
-app.MapGet("/health", () => Results.Ok(new
-{
-    status = "ok",
-    mode = bybitOptions.TradingEnabled ? "LIVE" : "PAPER",
-    pair = bybitOptions.TimeframePair,
-    time = DateTime.UtcNow
-}));
+app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 
 app.MapAuthEndpoints().RequireRateLimiting("auth");
 app.MapTerminalEndpoints();

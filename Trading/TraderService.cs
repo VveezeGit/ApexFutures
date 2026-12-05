@@ -18,21 +18,22 @@ public sealed record SessionPrefs(
     string MinRank = "B",
     decimal TargetRr = 2.0m,
     bool OrderBook = true,
-    bool Sweep = true,
     bool Rsi = true,
-    bool Macd = true,
-        string Mode = "ZScore",
+    string Mode = "ZScore",
     decimal ZEntry = 2.5m,
     decimal ZMax = 4.5m,
     int ZWindow = 48,
     decimal BtcMoveMax = 0.012m,
     decimal RegimeMaxPhi = 0m,
     decimal BtcTrendMax = 0m,
-    bool BetaAdjust = false);
+    bool BetaAdjust = false,
+    decimal PartialCloseFraction = 0m,
+    decimal PartialTakeProfitR = 1.6m,
+    bool MoveStopToBeAfterPartial = false);
 
 public sealed class TraderService
 {
-    private const int MakerTimeoutSeconds = 25;
+    public const int MakerTimeoutSeconds = 25;
     public const int MaxSameDirectionPositions = 2;
     public const double DailyMaxLossR = -3.0;
     private static readonly TimeSpan ReconcileInterval = TimeSpan.FromSeconds(12);
@@ -65,6 +66,17 @@ public sealed class TraderService
     private int _riskRestored;
     private readonly SemaphoreSlim _restoreLock = new(1, 1);
 
+    /// <summary>Индекс «символ → пользователи с открытой позицией» ведёт реестр: вызывается при добавлении/удалении позиции.</summary>
+    public Action<long, string, bool>? OnPositionIndexChanged { get; set; }
+
+    private void AddPosition(Position pos)
+    {
+        _positions[pos.Symbol] = pos;
+        OnPositionIndexChanged?.Invoke(UserId, pos.Symbol, true);
+    }
+
+    public IEnumerable<string> OpenPositionSymbols => _positions.Keys;
+
     public long UserId { get; }
     public TradingMode Mode { get; private set; } = TradingMode.Paper;
     public bool IsLive => Mode != TradingMode.Paper;
@@ -86,6 +98,11 @@ public sealed class TraderService
     public string MinRank { get; set; } = "B";
     public decimal TargetRr { get; set; }
     public decimal RiskUsdt { get; private set; }
+
+    public void SetRiskUsdt(decimal value)
+    {
+        if (value > 0) RiskUsdt = value;
+    }
     public ScalpFilterSettings Filters { get; set; }
 
     public event Action<long, Position>? OnPositionOpened;
@@ -134,19 +151,14 @@ public sealed class TraderService
         string? prefsJson = null,
         bool scannerRunning = false)
     {
-        var oldLive = _liveClient;
-        _liveClient = liveClient;
+        // Атомарная подмена + отложенное освобождение: другой поток может прямо сейчас выполнять HTTP-запрос старым клиентом.
+        var oldLive = Interlocked.Exchange(ref _liveClient, liveClient);
         if (oldLive is not null && !ReferenceEquals(oldLive, liveClient))
-        {
-            try { oldLive.Dispose(); } catch { }
-        }
+            DisposeClientLater(oldLive);
 
-        var oldDemo = _demoClient;
-        _demoClient = demoClient;
+        var oldDemo = Interlocked.Exchange(ref _demoClient, demoClient);
         if (oldDemo is not null && !ReferenceEquals(oldDemo, demoClient))
-        {
-            try { oldDemo.Dispose(); } catch { }
-        }
+            DisposeClientLater(oldDemo);
 
         RiskUsdt = riskUsdt > 0 ? riskUsdt : _options.RiskUsdt;
         if (!string.IsNullOrWhiteSpace(prefsJson))
@@ -154,6 +166,15 @@ public sealed class TraderService
 
         IsScannerActive = scannerRunning;
         SetTradingMode(mode);
+    }
+
+    private static void DisposeClientLater(BybitRestClient client)
+    {
+        _ = Task.Run(async () =>
+        {
+            try { await Task.Delay(TimeSpan.FromSeconds(60)); } catch { }
+            try { client.Dispose(); } catch { }
+        });
     }
 
     public void SetTradingMode(TradingMode requested)
@@ -210,17 +231,18 @@ public sealed class TraderService
         MinRank: MinRank,
         TargetRr: TargetRr,
         OrderBook: Filters.UseOrderBook,
-        Sweep: Filters.UseLiquiditySweep,
         Rsi: Filters.UseRsi,
-        Macd: Filters.UseMacd,
-                Mode: Filters.Mode,
+        Mode: Filters.Mode,
         ZEntry: Filters.ZEntry,
         ZMax: Filters.ZMax,
         ZWindow: Filters.ZWindow,
         BtcMoveMax: Filters.BtcMoveMax,
         RegimeMaxPhi: Filters.RegimeMaxPhi,
         BtcTrendMax: Filters.BtcTrendMax,
-        BetaAdjust: Filters.BetaAdjust));
+        BetaAdjust: Filters.BetaAdjust,
+        PartialCloseFraction: Filters.PartialCloseFraction,
+        PartialTakeProfitR: Filters.PartialTakeProfitR,
+        MoveStopToBeAfterPartial: Filters.MoveStopToBeAfterPartial));
 
     public void ApplyPrefsJson(string? json)
     {
@@ -242,10 +264,8 @@ public sealed class TraderService
             Filters = Filters with
             {
                 UseOrderBook = p.OrderBook,
-                UseLiquiditySweep = p.Sweep,
                 UseRsi = p.Rsi,
-                UseMacd = p.Macd,
-                                Mode = string.IsNullOrWhiteSpace(p.Mode) ? Filters.Mode : p.Mode,
+                Mode = string.IsNullOrWhiteSpace(p.Mode) ? Filters.Mode : p.Mode,
                 ZEntry = p.ZEntry is >= 1.5m and <= 4m ? p.ZEntry : Filters.ZEntry,
                 ZMax = p.ZMax is >= 3m and <= 7m && p.ZMax > p.ZEntry ? p.ZMax : Filters.ZMax,
                 ZWindow = p.ZWindow is >= QuantScalpStrategy.ZWindowMin and <= QuantScalpStrategy.ZWindowMax ? p.ZWindow : Filters.ZWindow,
@@ -253,6 +273,9 @@ public sealed class TraderService
                 RegimeMaxPhi = p.RegimeMaxPhi is >= 0m and <= 0.99m ? p.RegimeMaxPhi : Filters.RegimeMaxPhi,
                 BtcTrendMax = p.BtcTrendMax is >= 0m and <= 0.2m ? p.BtcTrendMax : Filters.BtcTrendMax,
                 BetaAdjust = p.BetaAdjust,
+                PartialCloseFraction = p.PartialCloseFraction is >= 0m and <= 0.9m ? p.PartialCloseFraction : Filters.PartialCloseFraction,
+                PartialTakeProfitR = p.PartialTakeProfitR is >= 0.5m and <= 5m ? p.PartialTakeProfitR : Filters.PartialTakeProfitR,
+                MoveStopToBeAfterPartial = p.MoveStopToBeAfterPartial,
                 RiskRewardRatio = TargetRr,
                 MinRank = MinRank
             };
@@ -299,7 +322,8 @@ public sealed class TraderService
             return;
 
         var symLock = _symbolLocks.GetOrAdd(tick.Symbol, _ => new SemaphoreSlim(1, 1));
-        if (!await symLock.WaitAsync(0, ct))
+        // Не выбрасываем тик молча, если сканер/другой тик держит семафор: ждём недолго (paper — дольше, SL/TP считаются только по тикам).
+        if (!await symLock.WaitAsync(pos.IsPaper ? 250 : 50, ct))
             return;
 
         try
@@ -391,17 +415,15 @@ public sealed class TraderService
         }
         var scannedNow = 0;
         double bestZ = 0; string? bestZSym = null;
-        var (higherTf, lowerTf) = Timeframes.Split(TimeframePair);
-        var htfBybit = Timeframes.ToBybit(higherTf);
+        var (_, lowerTf) = Timeframes.Split(TimeframePair);
         var ltfBybit = Timeframes.ToBybit(lowerTf);
-        var htfDur = Timeframes.Duration(higherTf);
         var ltfDur = Timeframes.Duration(lowerTf);
-        var htfTtl = TimeSpan.FromSeconds(Math.Clamp(htfDur.TotalSeconds / 6, 15, 120));
         var ltfTtl = TimeSpan.FromSeconds(Math.Clamp(ltfDur.TotalSeconds / 6, 5, 45));
 
         foreach (var symbol in _options.Symbols)
         {
             if (ct.IsCancellationRequested || !IsScannerActive) break;
+            if (_positions.ContainsKey(symbol)) continue; // не держим семафор символа с открытой позицией — он нужен тикам
             var symLock = _symbolLocks.GetOrAdd(symbol, _ => new SemaphoreSlim(1, 1));
             await symLock.WaitAsync(ct);
             try
@@ -425,9 +447,6 @@ public sealed class TraderService
                     continue;
                 if (!CanOpenNewTrade(out _))
                     break;
-
-                var htf = await _market.GetCandlesAsync(symbol, htfBybit, QuantScalpStrategy.HtfWindow + 5, htfTtl, ct);
-                if (htf.Length < QuantScalpStrategy.MinHtfCandles + 1) continue;
 
                 var book = Filters.UseOrderBook
                     ? await _market.GetOrderBookAsync(symbol, 25, TimeSpan.FromSeconds(3), ct)
@@ -454,7 +473,6 @@ public sealed class TraderService
 
                 var signal = _strategy.Analyze(
                     symbol,
-                    htf.AsSpan(0, htf.Length - 1),
                     ltf.AsSpan(0, ltf.Length - 1),
                     book,
                     effectiveCfg,
@@ -507,7 +525,7 @@ public sealed class TraderService
 
     // ---------------- Восстановление состояния и сопровождение позиций ----------------
 
-    private sealed record RestoreMeta(DateTime OpenedAt, bool PartialTaken);
+    private sealed record RestoreMeta(DateTime OpenedAt, bool PartialTaken, decimal? InitialRisk, string? Rank, string? Reason, int? Confidence);
 
     public async Task EnsureStateRestoredAsync(CancellationToken ct)
     {
@@ -539,7 +557,7 @@ public sealed class TraderService
                         var partialTaken = await db.Trades.AsNoTracking().AnyAsync(x =>
                             x.UserId == UserId && x.Symbol == t.Symbol && x.TradingMode == TradingMode.Paper
                             && x.OpenedAt == opened && x.ClosedAt != null && x.Reason.Contains("[Partial"), ct);
-                        _positions[t.Symbol] = new Position
+                        AddPosition(new Position
                         {
                             OrderId = $"paper-restored-{t.Id}",
                             Symbol = t.Symbol,
@@ -555,7 +573,7 @@ public sealed class TraderService
                             IsPaper = true,
                             InitialRiskDistance = t.InitialRisk is > 0 ? t.InitialRisk.Value : Math.Abs(t.Entry - t.StopLoss.Value),
                             PartialTaken = partialTaken
-                        };
+                        });
                         _logger.LogInformation("User {UserId}: восстановлена paper-позиция {Symbol} после перезапуска", UserId, t.Symbol);
                         continue;
                     }
@@ -628,7 +646,7 @@ public sealed class TraderService
             var partial = await db.Trades.AsNoTracking().AnyAsync(t =>
                 t.UserId == UserId && t.Symbol == symbol && t.TradingMode == Mode
                 && t.OpenedAt == open.OpenedAt && t.ClosedAt != null && t.Reason.Contains("[Partial"), ct);
-            return new RestoreMeta(open.OpenedAt, partial);
+            return new RestoreMeta(open.OpenedAt, partial, open.InitialRisk, open.Rank, open.Reason, open.Confidence);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -786,9 +804,19 @@ public sealed class TraderService
             if (riskDist <= 0) return false;
             var rr = Math.Abs(signal.TakeProfit - signal.EntryPrice) / Math.Max(Math.Abs(signal.EntryPrice - signal.StopLoss), spec.TickSize);
             var adjustedTp = spec.RoundPrice(buy ? actualEntry + riskDist * rr : actualEntry - riskDist * rr);
-            if (!isPaper && adjustedTp != tp)
+            // TP в позиции должен совпадать с реальным TP на бирже: пересчитанный берём только после успешного SetTradingStop.
+            var finalTp = tp;
+            if (isPaper)
             {
-                try { await _tradeClient!.SetTradingStopAsync(signal.Symbol, signal.Side, sl, adjustedTp, ct); }
+                finalTp = adjustedTp;
+            }
+            else if (adjustedTp != tp)
+            {
+                try
+                {
+                    await _tradeClient!.SetTradingStopAsync(signal.Symbol, signal.Side, sl, adjustedTp, ct);
+                    finalTp = adjustedTp;
+                }
                 catch (Exception ex) { _logger.LogWarning("User {UserId}: не удалось обновить TP после входа {Symbol}: {Msg}", UserId, signal.Symbol, ex.Message); }
             }
 
@@ -800,7 +828,7 @@ public sealed class TraderService
                 Quantity = actualQty,
                 EntryPrice = actualEntry,
                 StopLoss = sl,
-                TakeProfit = adjustedTp,
+                TakeProfit = finalTp,
                 Rank = signal.Rank,
                 Reason = signal.Reason,
                 Confidence = signal.Confidence,
@@ -809,7 +837,7 @@ public sealed class TraderService
                 InitialRiskDistance = riskDist,
                 PartialTaken = false
             };
-            _positions[pos.Symbol] = pos;
+            AddPosition(pos);
             reserved = false;
             await SaveOpenTradeRecordAsync(pos, tradeMode, ct);
             OnPositionOpened?.Invoke(UserId, pos);
@@ -869,6 +897,34 @@ public sealed class TraderService
         if (!pos.IsPaper && _tradeClient is not null)
         {
             await _tradeClient.CloseMarketPositionAsync(pos.Symbol, oppositeSide, closeQty, ct);
+        }
+        if (!pos.IsPaper && _tradeClient is not null)
+        {
+            // Фактический остаток с биржи (учитывает частичное исполнение/шаг лота); при сбое — расчётный.
+            try
+            {
+                var res = await _tradeClient.GetOpenPositionsAsync(pos.Symbol, ct);
+                if (res["list"] is JsonArray arr)
+                {
+                    foreach (var it in arr)
+                    {
+                        if (it is null) continue;
+                        if (!string.Equals(it["side"]?.GetValue<string>(), pos.Side, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (decimal.TryParse(it["size"]?.GetValue<string>(), NumberStyles.Any, CultureInfo.InvariantCulture, out var realQty) && realQty > 0)
+                        {
+                            remQty = spec.FloorQty(realQty);
+                            if (remQty <= 0) remQty = realQty;
+                        }
+                        break;
+                    }
+                }
+                // tpslMode=Full: SL/TP действуют на весь остаток, но переустановим их явно, чтобы биржа и бот не расходились.
+                await _tradeClient.SetTradingStopAsync(pos.Symbol, pos.Side, pos.StopLoss, pos.TakeProfit, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning("User {UserId}: не удалось сверить остаток/SL после частичной фиксации {Symbol}: {Msg}", UserId, pos.Symbol, ex.Message);
+            }
         }
         pos.Quantity = remQty;
         pos.PartialTaken = true;
@@ -976,6 +1032,7 @@ public sealed class TraderService
         }
         if (!_positions.TryRemove(pos.Symbol, out _))
             return;
+        OnPositionIndexChanged?.Invoke(UserId, pos.Symbol, false);
 
         var buy = string.Equals(pos.Side, "Buy", StringComparison.OrdinalIgnoreCase);
         var gross = (buy ? exitPrice - pos.EntryPrice : pos.EntryPrice - exitPrice) * pos.Quantity;
@@ -1040,7 +1097,10 @@ public sealed class TraderService
                     }
                     var sl = info.Sl > 0 ? info.Sl : (info.Side == "Buy" ? info.Entry * 0.99m : info.Entry * 1.01m);
                     var tp = info.Tp > 0 ? info.Tp : (info.Side == "Buy" ? info.Entry * 1.025m : info.Entry * 0.975m);
-                    var initRisk = info.Tp > 0 && TargetRr > 0 ? Math.Abs(info.Tp - info.Entry) / TargetRr : Math.Abs(info.Entry - sl);
+                    // InitialRisk берём из БД: после переноса SL в безубыток от текущего SL он был бы 0 и ломал расчёт R.
+                    var initRisk = meta.InitialRisk is > 0
+                        ? meta.InitialRisk.Value
+                        : (info.Tp > 0 && TargetRr > 0 ? Math.Abs(info.Tp - info.Entry) / TargetRr : Math.Abs(info.Entry - sl));
                     var restored = new Position
                     {
                         OrderId = $"restored-{sym}",
@@ -1050,15 +1110,15 @@ public sealed class TraderService
                         EntryPrice = info.Entry,
                         StopLoss = sl,
                         TakeProfit = tp,
-                        Rank = "A",
-                        Reason = $"Restored ({Mode})",
-                        Confidence = 70,
+                        Rank = string.IsNullOrWhiteSpace(meta.Rank) ? "A" : meta.Rank!,
+                        Reason = string.IsNullOrWhiteSpace(meta.Reason) ? $"Restored ({Mode})" : meta.Reason!,
+                        Confidence = meta.Confidence ?? 70,
                         OpenedAt = meta.OpenedAt,
                         IsPaper = false,
                         InitialRiskDistance = initRisk > 0 ? initRisk : Math.Abs(info.Entry - sl),
                         PartialTaken = meta.PartialTaken
                     };
-                    _positions[sym] = restored;
+                    AddPosition(restored);
                     _logger.LogInformation("User {UserId} [{Mode}]: восстановлена позиция {Symbol} ({Side} {Qty} @ {Entry})",
                         UserId, Mode, sym, info.Side, info.Qty, info.Entry);
                 }

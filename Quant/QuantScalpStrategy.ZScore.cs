@@ -129,9 +129,39 @@ public sealed partial class QuantScalpStrategy
             return null;
 
         var reasons = new List<string> { bull ? "Z-Score Long" : "Z-Score Short", $"Z={zNow:F2}" };
+        // Скоринг (диапазон 60..87): без стакана (бэктест) максимум 82 — ранги A и S+ достижимы, SS только вживую при сильном стакане.
+        //   |Z| >= 3.0: +6, |Z| >= 3.5: ещё +4 (экстремальное отклонение)
+        //   RSI в зоне перепроданности/перекупленности: +4
+        //   низкая автокорреляция спреда (phi < 0.80, ряд реально возвращается к среднему): +4
+        //   всплеск объёма на свече разворота (>= 1.5x от среднего за 20 свечей): +4
+        //   дисбаланс стакана в сторону сделки (>= BookBonusRatio): +5
         var score = 60;
-        if (Math.Abs(zNow) >= 3.0) score += 6;
-        if (bull ? rsi < 35m : rsi > 65m) { score += 4; reasons.Add($"RSI={rsi:F0}"); }
+        var absZ = Math.Abs(zNow);
+        if (absZ >= 3.0) score += 6;
+        if (absZ >= 3.5) { score += 4; reasons.Add("|Z|>3.5"); }
+        if (cfg.UseRsi && (bull ? rsi < 35m : rsi > 65m)) { score += 4; reasons.Add($"RSI={rsi:F0}"); }
+
+        var phi = Ar1(ratio.Slice(1, zw));
+        if (phi < 0.80) { score += 4; reasons.Add($"phi={phi:F2}"); }
+
+        if (hist.Length >= 22)
+        {
+            decimal volSum = 0m;
+            for (var k = hist.Length - 21; k < hist.Length - 1; k++) volSum += hist[k].Volume;
+            var volAvg = volSum / 20m;
+            if (volAvg > 0 && curr.Volume >= volAvg * 1.5m) { score += 4; reasons.Add("Vol x" + (curr.Volume / volAvg).ToString("F1")); }
+        }
+
+        if (book is not null)
+        {
+            var imb = book.ImbalanceRatio;
+            var ratioNeed = cfg.BookBonusRatio > 1m ? cfg.BookBonusRatio : 1.25m;
+            if (bull ? imb >= ratioNeed : imb > 0m && imb <= 1m / ratioNeed)
+            {
+                score += 5;
+                reasons.Add($"Book {imb:F2}");
+            }
+        }
 
         var structSl = bull ? curr.Low - atr * 0.3m : curr.High + atr * 0.3m;
         var sig = BuildSignal(symbol, bull, curr.Close, structSl, minStopDist, atr, zCfg, score, reasons);

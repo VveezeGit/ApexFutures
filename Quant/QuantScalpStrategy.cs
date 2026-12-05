@@ -5,36 +5,19 @@ namespace ApexFutures.Quant;
 
 public sealed record ScalpFilterSettings(
     bool UseOrderBook = true,
-    bool UseLiquiditySweep = true,
     bool UseRsi = true,
-    bool UseMacd = true,
     decimal RiskRewardRatio = 2.0m,
     string MinRank = "B",
     string Mode = "ZScore",
-    bool UseFvg = true,
-    bool UsePullbackFilter = true,
-    bool UseTrendStrengthFilter = true,
     bool UseSessionFilter = false,
-    decimal StopAtrMult = 0.5m,
-    decimal StopPriceFloorPct = 0.004m,
-    decimal FvgMinAtrMult = 0.3m,
-    decimal SweepMinAtrMult = 0.1m,
-    decimal MinEmaGapPct = 0.002m,
     decimal PartialTakeProfitR = 1.6m,
     decimal PartialCloseFraction = 0.0m,
     bool MoveStopToBeAfterPartial = false,
     int TimeStopBars = 8,
     decimal TimeStopMinProgressR = 0.25m,
     decimal BookBonusRatio = 1.25m,
-    decimal BookBonusRatioShort = 0.80m,
-    decimal SweepMinDepthAtr = 0.2m,
-    decimal StopBufferAtr = 0.3m,
-    decimal VolumeRatioMin = 1.1m,
-    bool RequireBarConfirmation = true,
     decimal Session1From = 8.0m, decimal Session1To = 13.0m,
     decimal Session2From = 13.0m, decimal Session2To = 21.0m,
-    decimal RsiBuyMin = 25m, decimal RsiBuyMax = 50m,
-    decimal RsiSellMin = 50m, decimal RsiSellMax = 75m,
     decimal ZEntry = 2.5m,
     decimal ZMax = 4.5m,
     int ZWindow = 48,
@@ -51,9 +34,7 @@ public sealed record DetailedSignal(
 
 public sealed partial class QuantScalpStrategy(int maxTradesPerDay = 10)
 {
-    public const int MinHtfCandles = 210;
     public const int MinLtfCandles = 55;
-    public const int HtfWindow = 320;
     public const int LtfWindow = 70;
 
     private int _tradesToday;
@@ -88,14 +69,14 @@ public sealed partial class QuantScalpStrategy(int maxTradesPerDay = 10)
     }
 
     public TradingSignal? Analyze(
-        string symbol, ReadOnlySpan<Candle> htf, ReadOnlySpan<Candle> ltf,
+        string symbol, ReadOnlySpan<Candle> ltf,
         OrderBookSnapshot? book, ScalpFilterSettings cfg, bool ignoreDailyCap = false,
         bool lastBarIsForming = false, DateTime? nowUtc = null, bool useMakerEntry = false,
         ReadOnlySpan<Candle> btcLtf = default) =>
-        AnalyzeDetailed(symbol, htf, ltf, book, cfg, ignoreDailyCap, lastBarIsForming, nowUtc, useMakerEntry, btcLtf)?.Signal;
+        AnalyzeDetailed(symbol, ltf, book, cfg, ignoreDailyCap, lastBarIsForming, nowUtc, useMakerEntry, btcLtf)?.Signal;
 
     public DetailedSignal? AnalyzeDetailed(
-        string symbol, ReadOnlySpan<Candle> htf, ReadOnlySpan<Candle> ltf,
+        string symbol, ReadOnlySpan<Candle> ltf,
         OrderBookSnapshot? book, ScalpFilterSettings cfg, bool ignoreDailyCap = false,
         bool lastBarIsForming = false, DateTime? nowUtc = null, bool useMakerEntry = false,
         ReadOnlySpan<Candle> btcLtf = default)

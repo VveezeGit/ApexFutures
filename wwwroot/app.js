@@ -171,8 +171,15 @@ async function apiFetch(url, options = {}) {
     markMutation();
   }
   try {
-    const res = await fetch(url, { ...options, headers });
-    if (res.status === 401 && token) logout();
+    let res = await fetch(url, { ...options, headers });
+    if (res.status === 401 && token) {
+      // Одиночный 401 в фоне может быть гонкой/сбоем прокси: одна повторная попытка с актуальным токеном, разлогин только если 401 повторился.
+      await new Promise((r) => setTimeout(r, 600));
+      if (!token) return res;
+      const retryHeaders = { ...headers, Authorization: 'Bearer ' + token };
+      res = await fetch(url, { ...options, headers: retryHeaders });
+      if (res.status === 401 && token) logout();
+    }
     return res;
   } finally {
     if (isMutation) {
@@ -444,6 +451,9 @@ function renderState() {
 
   document.querySelectorAll('#tfChips .chip').forEach((c) => c.classList.toggle('on', c.dataset.tf === state.timeframePair));
   document.querySelectorAll('#rankChips .chip').forEach((c) => c.classList.toggle('on', c.dataset.r === state.minRank));
+  syncZParams();
+  syncRiskControls();
+  renderScanDiag();
 
   const ps = state.pendingSignal;
   if (ps && ps.signal) {
@@ -490,6 +500,61 @@ function renderState() {
   renderTermKpis();
 }
 
+const Z_PARAM_MAP = { zEntrySel: 'zEntry', zMaxSel: 'zMax', zWindowSel: 'zWindow', btcMoveSel: 'btcMoveMax', regimeSel: 'regimeMaxPhi', btcTrendSel: 'btcTrendMax', betaSel: 'betaAdjust' };
+
+function bindZParams() {
+  Object.entries(Z_PARAM_MAP).forEach(([id, key]) => {
+    const e = el(id);
+    if (!e) return;
+    e.onchange = () => setSetting({ [key]: key === 'betaAdjust' ? e.value === '1' : Number(e.value) }, null, 'Z-Score: ' + key + ' = ' + e.value);
+  });
+}
+
+function syncZParams() {
+  Object.entries(Z_PARAM_MAP).forEach(([id, key]) => {
+    const e = el(id);
+    let v = state[key];
+    if (!e || v == null || document.activeElement === e) return;
+    if (key === 'betaAdjust') v = v ? 1 : 0;
+    const want = String(Number(v));
+    const opt = Array.from(e.options).find((o) => String(Number(o.value)) === want);
+    if (opt) e.value = opt.value;
+  });
+}
+
+function syncRiskControls() {
+  const risk = el('riskUsdtInp');
+  if (risk && state.riskUsdt != null && document.activeElement !== risk) risk.value = Number(state.riskUsdt);
+  if (state.moveStopToBeAfterPartial != null) setSeg('beOnBtn', 'beOffBtn', !!state.moveStopToBeAfterPartial, 'green');
+  const frac = el('calcFrac'), pr = el('calcPr');
+  let touched = false;
+  if (frac && state.partialCloseFraction != null && document.activeElement !== frac) { frac.value = Math.round(Number(state.partialCloseFraction) * 100); touched = true; }
+  if (pr && state.partialTakeProfitR != null && document.activeElement !== pr) { pr.value = Number(state.partialTakeProfitR); touched = true; }
+  if (touched) renderCalculator();
+}
+
+function renderScanDiag() {
+  const d = el('scanDiag');
+  const sc = state.scan;
+  if (!d || !sc) return;
+  let t = '';
+  if (sc.pause) t = '⏸ ' + sc.pause;
+  else if (!state.isRunning) t = 'Сканер выключен';
+  else if (!sc.lastUtc) t = 'Ждём закрытия свечи…';
+  else {
+    const ago = Math.max(0, Math.round((Date.now() - new Date(sc.lastUtc + (String(sc.lastUtc).endsWith('Z') ? '' : 'Z')).getTime()) / 60000));
+    t = 'Проверка ' + ago + ' мин назад · пар: ' + sc.symbols + (sc.bestSymbol ? ' · ближе всех к входу: ' + sc.bestSymbol + ' (|Z| ' + sc.bestAbsZ + ')' : '');
+  }
+  if (sc.blocked && sc.blocked.length) t += ' · отключены на 24ч: ' + sc.blocked.join(', ');
+  d.textContent = t;
+}
+
+function saveRisk() {
+  const v = Number(String(el('riskUsdtInp').value).replace(',', '.'));
+  if (!(v >= 0.5 && v <= 10000)) { toast('Риск: от 0.5 до 10000 USDT'); return; }
+  setSetting({ riskUsdt: v }, { riskUsdt: state.riskUsdt }, 'Риск на сделку: ' + fmt(v, 2) + ' USDT');
+}
+
 function setSeg(onId, offId, on, color) {
   el(onId).classList.toggle('active', on);
   el(offId).classList.toggle('active', !on);
@@ -534,7 +599,7 @@ function posCard(p) {
         '<span class="' + rankClass(p.rank) + '">' + esc(p.rank) + '</span>' +
         (p.partialTaken ? '<span class="rank-badge rank-B">PARTIAL</span>' : '') +
         (be ? '<span class="rank-badge rank-Splus">BE</span>' : '') +
-        '<span class="pill ' + modeCls + '" style="padding:1px 7px;font-size:10px">' + pMode + '</span>' +
+        '<span class="pill ' + modeCls + '" style="padding:1px 7px;font-size:10px">' + esc(pMode) + '</span>' +
       '</div>' +
       '<button class="chip" style="flex-shrink:0" data-close="' + esc(p.symbol) + '" type="button">Закрыть</button>' +
     '</div>' +
@@ -572,7 +637,7 @@ function renderTradesPreview() {
         const pnl = Number(t.pnl || 0);
         const tm = (t.tradingMode || (t.isPaper ? 'PAPER' : 'LIVE')).toUpperCase();
         return '<div class="lock-row" data-trade="' + esc(t.id) + '" style="cursor:pointer">' +
-          '<div style="min-width:0"><span class="' + (t.side === 'Buy' ? 'side-long' : 'side-short') + '">' + (t.side === 'Buy' ? 'LONG' : 'SHORT') + '</span> <b>' + esc(t.symbol) + '</b> <span class="muted" style="font-size:11px">[' + tm + ']</span>' +
+          '<div style="min-width:0"><span class="' + (t.side === 'Buy' ? 'side-long' : 'side-short') + '">' + (t.side === 'Buy' ? 'LONG' : 'SHORT') + '</span> <b>' + esc(t.symbol) + '</b> <span class="muted" style="font-size:11px">[' + esc(tm) + ']</span>' +
           '<div class="muted" style="font-size:12px">' + esc(t.reason || '—') + '</div></div>' +
           '<b class="mono ' + (pnl >= 0 ? 'ok' : 'err') + '" style="flex-shrink:0">' + signed(pnl) + ' $</b></div>';
       }).join('')
@@ -743,7 +808,7 @@ function groupRows(list, keyFn) {
   });
   const arr = [...m.entries()].sort((a, b) => b[1].pnl - a[1].pnl).slice(0, 12);
   return arr.map(([k, o]) =>
-    '<div class="lock-row"><div><b>' + esc(k) + '</b><div class="muted">' + o.n + ' сд. · WR ' + Math.round(o.w / o.n * 100) + '%</div></div>' +
+    '<div class="lock-row"><div><b>' + esc(k) + '</b><div class="muted">' + esc(o.n) + ' сд. · WR ' + Math.round(o.w / o.n * 100) + '%</div></div>' +
     '<b class="mono ' + (o.pnl >= 0 ? 'ok' : 'err') + '">' + signed(o.pnl) + ' $</b></div>'
   ).join('');
 }
@@ -862,7 +927,7 @@ function renderJournal() {
       '<td class="' + (t.side === 'Buy' ? 'side-long' : 'side-short') + '">' + (t.side === 'Buy' ? 'LONG' : 'SHORT') + '</td>' +
       '<td class="mono ' + (pnl >= 0 ? 'ok' : 'err') + '">' + (t.closedAt ? signed(pnl) + ' $' : 'OPEN') + '</td>' +
       '<td class="mono muted">' + esc(t.entry) + ' → ' + esc(t.exit ?? '—') + '</td>' +
-      '<td class="mono ' + cls + '">' + tm + '</td></tr>';
+      '<td class="mono ' + cls + '">' + esc(tm) + '</td></tr>';
   }).join('');
 }
 
@@ -872,11 +937,21 @@ function renderViewsSelect() {
 }
 
 function saveView() {
-  const name = prompt('Название вида (фильтры + сортировка):');
-  if (!name || !name.trim()) return;
-  savedViews.push({ name: name.trim(), q: journal.q, side: journal.side, mode: journal.mode, sort: journal.sort });
+  // Нативный prompt() заблокирован в Telegram WebView на iOS/Android — используем своё модальное окно.
+  el('viewNameInput').value = '';
+  show('viewNameModal');
+  updateMainButton();
+  setTimeout(() => el('viewNameInput').focus(), 50);
+}
+
+function commitView() {
+  const name = el('viewNameInput').value.trim();
+  if (!name) { el('viewNameInput').focus(); return; }
+  hide('viewNameModal');
+  savedViews.push({ name: name.slice(0, 40), q: journal.q, side: journal.side, mode: journal.mode, sort: journal.sort });
   localStorage.setItem('apex_views', JSON.stringify(savedViews));
   renderViewsSelect();
+  updateMainButton();
   toast('Вид сохранён');
   haptic('success');
 }
@@ -1008,7 +1083,7 @@ async function runBt() {
     ).join('') || '<div class="empty">Сетапов на отрезке не найдено</div>';
     const ranksTitle = ranks.length ? '<div class="muted" style="margin-top:8px">Качество рангов (все сетапы, без портфельных лимитов)</div>' : '';
     const bd = d.breakdown || {};
-    const bRow = (b) => '<div class="l"><span class="muted">' + esc(b.key) + ' · ' + b.trades + ' сд. · WR ' + Math.round(b.winRate) + '%</span><b class="mono ' + (b.totalR >= 0 ? 'ok' : 'err') + '">' + signed(b.totalR, 1) + ' R</b></div>';
+    const bRow = (b) => '<div class="l"><span class="muted">' + esc(b.key) + ' · ' + esc(b.trades) + ' сд. · WR ' + esc(Math.round(b.winRate)) + '%</span><b class="mono ' + (b.totalR >= 0 ? 'ok' : 'err') + '">' + signed(b.totalR, 1) + ' R</b></div>';
     const bBlock = (title, arr, n) => (arr && arr.length ? '<div class="muted" style="margin:12px 0 4px">' + title + '</div>' + arr.slice(0, n).map(bRow).join('') : '');
     const symsSorted = (bd.symbols || []).slice();
     const hoursBad = (bd.hours || []).filter(h => h.trades >= 5).sort((a, b) => a.totalR - b.totalR).slice(0, 4);
@@ -1326,6 +1401,21 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.querySelectorAll('#rankChips .chip').forEach((c) => c.onclick = () => setSetting({ minRank: c.dataset.r }, { minRank: state.minRank }, 'Ранг: ' + c.dataset.r));
   document.querySelectorAll('#filterChips .chip').forEach((c) => c.onclick = () => toggleFilter(c.dataset.key, !c.classList.contains('on')));
   ['calcRr', 'calcStop', 'calcFrac', 'calcPr'].forEach((id) => el(id).addEventListener('input', renderCalculator));
+  el('calcFrac').addEventListener('change', () => setSetting({ partialCloseFraction: Number(el('calcFrac').value) / 100 }, null, null));
+  el('calcPr').addEventListener('change', () => setSetting({ partialTakeProfitR: Number(el('calcPr').value) }, null, null));
+  el('riskUsdtSave').onclick = saveRisk;
+  el('riskUsdtInp').addEventListener('keydown', (e) => { if (e.key === 'Enter') saveRisk(); });
+  el('beOnBtn').onclick = () => setSetting({ moveStopToBeAfterPartial: true }, { moveStopToBeAfterPartial: false }, 'Безубыток после фиксации включён');
+  el('beOffBtn').onclick = () => setSetting({ moveStopToBeAfterPartial: false }, { moveStopToBeAfterPartial: true }, 'Безубыток после фиксации выключен');
+  el('viewNameOk').onclick = commitView;
+  el('viewNameCancel').onclick = () => { hide('viewNameModal'); updateMainButton(); };
+  el('viewNameInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') commitView(); });
+  el('rrPresetChips').onclick = (e) => {
+    const bt = e.target.closest('[data-rr]');
+    if (bt) setSetting({ mode: 'ZScore', targetRr: Number(bt.dataset.rr) }, null, 'Целевой R:R 1:' + bt.dataset.rr);
+  };
+  el('btSweepBtn').onclick = runBtSweep;
+  bindZParams();
   el('jSearch').oninput = (e) => { journal.q = e.target.value; renderJournal(); };
   el('jSide').onchange = (e) => { journal.side = e.target.value; renderJournal(); };
   el('jMode').onchange = (e) => { journal.mode = e.target.value; renderJournal(); };
@@ -1445,7 +1535,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 : 'Отправьте боту в Telegram команду:';
 show('tgLinkBox');
 if (tg && tg.openTelegramLink && data.bot) {
-try { tg.openTelegramLink('t.me' + data.bot.replace('@', '') + '?start=link_' + data.code); } catch {}
+try { tg.openTelegramLink('https://t.me/' + String(data.bot).replace('@', '') + '?start=link_' + data.code); } catch {}
 }
 };
 el('copyTgCode').onclick = async () => {
@@ -1456,7 +1546,7 @@ el('confirmOk').onclick = () => { const cb = confirmCb; confirmCb = null; if (cb
 el('confirmCancel').onclick = () => { confirmCb = null; hide('confirmModal'); updateMainButton(); };
 el('btnLogout').onclick = logout;
 document.addEventListener('keydown', (e) => {
-if (e.key === 'Escape') { closeDrawer(); closeBt(); hide('confirmModal'); hide('revealModal'); hide('editKeysModal'); }
+if (e.key === 'Escape') { closeDrawer(); closeBt(); hide('confirmModal'); hide('revealModal'); hide('editKeysModal'); hide('viewNameModal'); }
 });
 document.addEventListener('pointerdown', () => { if (soundOn && audioCtx && audioCtx.state === 'suspended') audioCtx.resume(); }, { once: true });
 renderCalculator();

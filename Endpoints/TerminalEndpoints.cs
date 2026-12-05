@@ -29,9 +29,9 @@ public static class TerminalEndpoints
         api.MapGet("/plans", GetPlansAsync);
 
         api.MapGet("/profile", GetProfileAsync);
-        api.MapPost("/profile/keys", SaveKeysAsync);
-        api.MapPost("/profile/keys/clear", ClearKeysAsync);
-        api.MapPost("/profile/reveal", RevealKeysAsync).RequireRateLimiting("auth");
+        api.MapPost("/profile/keys", SaveKeysAsync).RequireRateLimiting("keys");
+        api.MapPost("/profile/keys/clear", ClearKeysAsync).RequireRateLimiting("keys");
+        api.MapPost("/profile/reveal", RevealKeysAsync).RequireRateLimiting("keys");
         api.MapPost("/telegram/link-code", CreateTelegramLinkCodeAsync);
 
         api.MapPost("/backtest", RunBacktestAsync).RequireRateLimiting("backtest");
@@ -126,12 +126,14 @@ public static class TerminalEndpoints
             btcTrendMax = session.Filters.BtcTrendMax,
             betaAdjust = session.Filters.BetaAdjust,
             scan = new { lastUtc = session.LastScanUtc, symbols = session.LastScanSymbols, bestAbsZ = Math.Round(session.BestAbsZ, 2), bestSymbol = session.BestZSymbol, pause = session.PauseNote, blocked = session.BlockedSymbols.Where(x => x.Value > DateTime.UtcNow).Select(x => x.Key).ToArray() },
+            riskUsdt = session.RiskUsdt,
+            partialCloseFraction = session.Filters.PartialCloseFraction,
+            partialTakeProfitR = session.Filters.PartialTakeProfitR,
+            moveStopToBeAfterPartial = session.Filters.MoveStopToBeAfterPartial,
             filters = new
             {
                 orderBook = session.Filters.UseOrderBook,
-                sweep = session.Filters.UseLiquiditySweep,
-                rsi = session.Filters.UseRsi,
-                macd = session.Filters.UseMacd
+                rsi = session.Filters.UseRsi
             },
             pendingSignal = session.GetLatestPendingSignal(),
             positions
@@ -250,9 +252,10 @@ public static class TerminalEndpoints
         session.Filters = session.Filters with
         {
             UseOrderBook = req.OrderBook ?? session.Filters.UseOrderBook,
-            UseLiquiditySweep = req.Sweep ?? session.Filters.UseLiquiditySweep,
             UseRsi = req.Rsi ?? session.Filters.UseRsi,
-            UseMacd = req.Macd ?? session.Filters.UseMacd,
+            PartialCloseFraction = req.PartialCloseFraction is >= 0m and <= 0.9m ? req.PartialCloseFraction.Value : session.Filters.PartialCloseFraction,
+            PartialTakeProfitR = req.PartialTakeProfitR is >= 0.5m and <= 5m ? req.PartialTakeProfitR.Value : session.Filters.PartialTakeProfitR,
+            MoveStopToBeAfterPartial = req.MoveStopToBeAfterPartial ?? session.Filters.MoveStopToBeAfterPartial,
             Mode = AllowedModes.Contains(req.Mode ?? "") ? req.Mode! : session.Filters.Mode,
             ZEntry = req.ZEntry is >= 1.5m and <= 4m ? req.ZEntry.Value : session.Filters.ZEntry,
             ZWindow = req.ZWindow is >= QuantScalpStrategy.ZWindowMin and <= QuantScalpStrategy.ZWindowMax ? req.ZWindow.Value : session.Filters.ZWindow,
@@ -267,9 +270,14 @@ public static class TerminalEndpoints
         var zMaxWanted = req.ZMax is >= 3m and <= 7m ? req.ZMax.Value : session.Filters.ZMax;
         session.Filters = session.Filters with { ZMax = zMaxWanted >= session.Filters.ZEntry + 0.5m ? zMaxWanted : session.Filters.ZEntry + 0.5m };
 
+        var riskChanged = req.RiskUsdt is >= 0.5m and <= 10_000m;
+        if (riskChanged)
+            session.SetRiskUsdt(Math.Round(req.RiskUsdt!.Value, 2));
+
         var settings = await db.UserSettings.FirstOrDefaultAsync(s => s.UserId == userId, ct);
         if (settings is not null)
         {
+            if (riskChanged) settings.RiskPerTrade = session.RiskUsdt;
             settings.PrefsJson = session.ToPrefsJson();
             await db.SaveChangesAsync(ct);
         }
@@ -608,7 +616,7 @@ private static long GetUserId(ClaimsPrincipal p) =>
 long.TryParse(p.FindFirstValue(ClaimTypes.NameIdentifier) ?? p.FindFirstValue("sub"), out var id) ? id : 0;
 }
 public sealed record ControlRequest(bool? IsRunning, bool? IsAutoMode, bool? LiveMode, string? TradingMode = null);
-public sealed record SettingsRequest(string? TimeframePair, string? MinRank, decimal? TargetRr, bool? UseMakerEntry, bool? OrderBook, bool? Sweep, bool? Rsi, bool? Macd, string? Mode = null, decimal? ZEntry = null, decimal? ZMax = null, int? ZWindow = null, decimal? BtcMoveMax = null, decimal? RegimeMaxPhi = null, decimal? BtcTrendMax = null, bool? BetaAdjust = null);
+public sealed record SettingsRequest(string? TimeframePair, string? MinRank, decimal? TargetRr, bool? UseMakerEntry, bool? OrderBook, bool? Rsi, string? Mode = null, decimal? ZEntry = null, decimal? ZMax = null, int? ZWindow = null, decimal? BtcMoveMax = null, decimal? RegimeMaxPhi = null, decimal? BtcTrendMax = null, bool? BetaAdjust = null, decimal? RiskUsdt = null, decimal? PartialCloseFraction = null, decimal? PartialTakeProfitR = null, bool? MoveStopToBeAfterPartial = null);
 public sealed record SaveKeysRequest(string? BybitApiKey, string? BybitApiSecret, string? Kind = null);
 public sealed record ClearKeysRequest(string? Kind = null);
 public sealed record RevealRequest(string Password);
