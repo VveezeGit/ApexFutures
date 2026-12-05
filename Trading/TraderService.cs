@@ -35,7 +35,7 @@ public sealed record SessionPrefs(
     decimal RiskBudgetUsdt = 20m,
     decimal BaseRiskPct = 5m,
     DateTime? BudgetStartUtc = null,
-    bool DailyLossLimitOn = true);
+    bool DailyLossLimitOn = false);
 
 public sealed record ZCandidate(string Symbol, double ZScore, double AbsZ, double ProgressPct);
 
@@ -141,7 +141,7 @@ public sealed class TraderService
     public decimal RiskBudgetUsdt { get; set; } = 20m;
     public decimal BaseRiskPct { get; set; } = 5m;
     public DateTime? BudgetStartUtc { get; set; }
-    public bool DailyLossLimitOn { get; set; } = true;
+    public bool DailyLossLimitOn { get; set; } = false;
 
     /// <summary>Размер 1R в USDT: в авто-режиме — доля бюджета, в ручном — фиксированный риск.</summary>
     public decimal BaseRiskForR => AutoRiskMode ? Math.Max(0.1m, RiskBudgetUsdt * BaseRiskPct / 100m) : (RiskUsdt > 0 ? RiskUsdt : 10m);

@@ -654,7 +654,7 @@ function syncZParams() {
 }
 
 function renderAutoRisk() {
-  setSeg('dllOnBtn', 'dllOffBtn', state.dailyLossLimitOn !== false, 'green');
+  setSeg('dllOnBtn', 'dllOffBtn', state.dailyLossLimitOn === true, 'green');
   const auto = state.autoRiskMode !== false;
   setSeg('autoRiskOnBtn', 'autoRiskOffBtn', auto, 'green');
   el('autoRiskBox').classList.toggle('hidden', !auto);
