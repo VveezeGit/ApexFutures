@@ -228,7 +228,7 @@ public sealed class TelegramBotService(
         await SendToUserAsync(userId, text, ct, executions: false, markup);
     }
 
-    private async Task SendToUserAsync(long userId, string text, CancellationToken ct, bool executions, Telegram.Bot.Types.ReplyMarkups.ReplyMarkup? markup = null)
+    private async Task SendToUserAsync(long userId, string text, CancellationToken ct, bool executions, Telegram.Bot.Types.ReplyMarkups.InlineKeyboardMarkup? markup = null)
     {
         try
         {
