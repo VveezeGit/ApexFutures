@@ -1562,16 +1562,27 @@ if (token) showTerminal();
 else await tryTelegramAuth();
 });
 
-/* === Правка нижней панели и названия APEX FUTURES === */
 (function fixBottomBarAndBrand() {
-  const applyFixes = () => {
-    // 1. Заменяем APEX QUANT на APEX FUTURES во всех текстовых узлах
-    document.title = document.title.replace(/APEX QUANT/gi, 'APEX FUTURES');
-    document.querySelectorAll('.auth-box, .sidebar').forEach(el => {
-      el.innerHTML = el.innerHTML.replace(/APEX QUANT/gi, 'APEX FUTURES');
-    });
+  const style = document.createElement('style');
+  style.textContent = `
+    body.mob-mode .sidebar-brand,
+    body.mob-mode .sidebar > div:first-child { display: none !important; }
+    body.mob-mode #bottomDock,
+    body.mob-mode .nav-list { width: 100% !important; display: flex !important; justify-content: space-between !important; gap: 0 !important; }
+    body.mob-mode #bottomDock button { flex: 1 1 0 !important; min-width: 0 !important; padding: 7px 1px 6px !important; overflow: hidden !important; }
+    body.mob-mode #bottomDock button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+  `;
+  document.head.appendChild(style);
 
-    // 2. Скрываем блок бренда в мобильном режиме, чтобы влезли все 6 вкладок
+  const applyFixes = () => {
+    document.title = document.title.replace(/APEX QUANT/gi, 'APEX FUTURES');
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      if (node.nodeValue && node.nodeValue.includes('APEX QUANT')) {
+        node.nodeValue = node.nodeValue.replace(/APEX QUANT/gi, 'APEX FUTURES');
+      }
+    }
     const sidebar = document.querySelector('.sidebar');
     if (sidebar) {
       const brand = sidebar.querySelector('.sidebar-brand') || sidebar.firstElementChild;
@@ -1582,11 +1593,8 @@ else await tryTelegramAuth();
     }
   };
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', applyFixes);
-  } else {
-    applyFixes();
-  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', applyFixes);
+  else applyFixes();
   window.addEventListener('resize', applyFixes);
   setTimeout(applyFixes, 300);
 })();
