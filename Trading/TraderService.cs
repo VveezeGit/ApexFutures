@@ -34,8 +34,11 @@ public sealed record SessionPrefs(
     decimal RiskBudgetUsdt = 20m,
     decimal BaseRiskPct = 5m,
     DateTime? BudgetStartUtc = null);
+<<<<<<< HEAD
 
 public sealed record ZCandidate(string Symbol, double ZScore, double AbsZ, double ProgressPct);
+=======
+>>>>>>> 2bc39647ba9faf102277b23db88dad2a8649efc1
 
 public sealed class TraderService
 {
