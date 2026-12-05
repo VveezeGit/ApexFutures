@@ -21,7 +21,11 @@ public sealed record SessionPrefs(
     bool Sweep = true,
     bool Rsi = true,
     bool Macd = true,
-    string Mode = "ZScore");
+        string Mode = "ZScore",
+    decimal ZEntry = 2.5m,
+    decimal ZMax = 4.5m,
+    int ZWindow = 48,
+    decimal BtcMoveMax = 0.012m);
 
 public sealed class TraderService
 {
@@ -65,6 +69,12 @@ public sealed class TraderService
     public bool HasLiveClient => _liveClient is not null;
     public bool HasDemoClient => _demoClient is not null;
     public bool IsScannerActive { get; set; }
+
+    public string? PauseNote { get; private set; }
+    public DateTime? LastScanUtc { get; private set; }
+    public int LastScanSymbols { get; private set; }
+    public double BestAbsZ { get; private set; }
+    public string? BestZSymbol { get; private set; }
 
     public bool NeedsAttention => IsScannerActive || !_positions.IsEmpty || Volatile.Read(ref _needsLiveSync) == 1;
     public bool IsAutoMode { get; set; } = true;
@@ -186,7 +196,11 @@ public sealed class TraderService
         Sweep: Filters.UseLiquiditySweep,
         Rsi: Filters.UseRsi,
         Macd: Filters.UseMacd,
-        Mode: Filters.Mode));
+                Mode: Filters.Mode,
+        ZEntry: Filters.ZEntry,
+        ZMax: Filters.ZMax,
+        ZWindow: Filters.ZWindow,
+        BtcMoveMax: Filters.BtcMoveMax));
 
     public void ApplyPrefsJson(string? json)
     {
@@ -211,7 +225,11 @@ public sealed class TraderService
                 UseLiquiditySweep = p.Sweep,
                 UseRsi = p.Rsi,
                 UseMacd = p.Macd,
-                Mode = string.IsNullOrWhiteSpace(p.Mode) ? Filters.Mode : p.Mode,
+                                Mode = string.IsNullOrWhiteSpace(p.Mode) ? Filters.Mode : p.Mode,
+                ZEntry = p.ZEntry is >= 1.5m and <= 4m ? p.ZEntry : Filters.ZEntry,
+                ZMax = p.ZMax is >= 3m and <= 7m && p.ZMax > p.ZEntry ? p.ZMax : Filters.ZMax,
+                ZWindow = p.ZWindow is >= QuantScalpStrategy.ZWindowMin and <= QuantScalpStrategy.ZWindowMax ? p.ZWindow : Filters.ZWindow,
+                BtcMoveMax = p.BtcMoveMax is >= 0.003m and <= 0.05m ? p.BtcMoveMax : Filters.BtcMoveMax,
                 RiskRewardRatio = TargetRr,
                 MinRank = MinRank
             };
@@ -327,15 +345,17 @@ public sealed class TraderService
         RollDayIfNeeded();
         if (!CanOpenNewTrade(out var pauseReason))
         {
-            if (pauseReason is not null)
-            {
-                _logger.LogWarning("User {UserId}: сканер остановлен — {Reason}", UserId, pauseReason);
-                IsScannerActive = false;
-                await PersistScannerStateAsync(false, ct);
-            }
+            // Не выключаем сканер насовсем: лимиты сбрасываются в 00:00 UTC, и сканирование продолжится само.
+            if (pauseReason is not null && PauseNote != pauseReason)
+                _logger.LogWarning("User {UserId}: новые входы на паузе до следующего дня — {Reason}", UserId, pauseReason);
+            PauseNote = pauseReason ?? $"Лимит сделок в день ({_options.MaxTradesPerDay}) исчерпан — пауза до 00:00 UTC";
             return;
         }
 
+        PauseNote = null;
+        LastScanUtc = DateTime.UtcNow;
+        var scannedNow = 0;
+        double bestZ = 0; string? bestZSym = null;
         var (higherTf, lowerTf) = Timeframes.Split(TimeframePair);
         var htfBybit = Timeframes.ToBybit(higherTf);
         var ltfBybit = Timeframes.ToBybit(lowerTf);
@@ -359,7 +379,6 @@ public sealed class TraderService
                 var barCloseUtc = lastClosedCandle.Timestamp + ltfDur;
                 if (_lastScannedBarClose.TryGetValue(symbol, out var prevScanned) && prevScanned >= barCloseUtc)
                     continue;
-                _lastScannedBarClose[symbol] = barCloseUtc;
 
                 if (IsNearFundingClearing(DateTime.UtcNow))
                     continue;
@@ -380,7 +399,17 @@ public sealed class TraderService
                     if (symbol.Equals("BTCUSDT", StringComparison.OrdinalIgnoreCase)) continue;
                     btcCandles = await _market.GetCandlesAsync("BTCUSDT", ltfBybit, QuantScalpStrategy.LtfWindow + 5, ltfTtl, ct);
                     if (btcCandles.Length < 3) continue;
+                    // Если кэш BTC отстал на свечу — принудительно обновляем, иначе Z-Score молча вернёт null.
+                    if (btcCandles[^1].Timestamp < ltf[^1].Timestamp)
+                    {
+                        btcCandles = await _market.GetCandlesAsync("BTCUSDT", ltfBybit, QuantScalpStrategy.LtfWindow + 5, TimeSpan.Zero, ct);
+                        if (btcCandles.Length < 3 || btcCandles[^1].Timestamp < ltf[^1].Timestamp) continue; // повторим на следующем тике
+                    }
+                    if (QuantScalpStrategy.TryGetCurrentZScore(ltf.AsSpan(0, ltf.Length - 1), btcCandles.AsSpan(0, btcCandles.Length - 1), out var zDiag, Filters.ZWindow)
+                        && Math.Abs(zDiag) > Math.Abs(bestZ)) { bestZ = zDiag; bestZSym = symbol; }
                 }
+                _lastScannedBarClose[symbol] = barCloseUtc;
+                scannedNow++;
 
                 var signal = _strategy.Analyze(
                     symbol,
@@ -423,6 +452,13 @@ public sealed class TraderService
             {
                 symLock.Release();
             }
+        }
+
+        if (scannedNow > 0)
+        {
+            LastScanSymbols = scannedNow;
+            BestAbsZ = Math.Abs(bestZ);
+            BestZSymbol = bestZSym;
         }
     }
 
@@ -588,7 +624,7 @@ public sealed class TraderService
                 {
                     var closedLtf = ltf.AsSpan(0, ltf.Length - 1);
                     var closedBtc = btcLtf.AsSpan(0, btcLtf.Length - 1);
-                    if (QuantScalpStrategy.TryGetCurrentZScore(closedLtf, closedBtc, out var zNow))
+                    if (QuantScalpStrategy.TryGetCurrentZScore(closedLtf, closedBtc, out var zNow, Filters.ZWindow))
                     {
                         var buy = string.Equals(pos.Side, "Buy", StringComparison.OrdinalIgnoreCase);
                         if (buy ? zNow >= -0.2 : zNow <= 0.2)
@@ -596,7 +632,7 @@ public sealed class TraderService
                             await CloseLockedAsync(pos, $"ZScore MeanRevert (Z={zNow:F2})", ct);
                             continue;
                         }
-                        if (buy ? zNow <= -4.2 : zNow >= 4.2)
+                        if (buy ? zNow <= -((double)Filters.ZMax - 0.3) : zNow >= ((double)Filters.ZMax - 0.3))
                         {
                             await CloseLockedAsync(pos, $"ZScore Break (Z={zNow:F2})", ct);
                             continue;

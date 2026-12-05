@@ -990,6 +990,10 @@ async function runBt() {
     if (d.minRank) extra.push(['Мин. ранг входа', String(d.minRank)]);
     if (d.rawSignals != null) extra.push(['Всех сетапов найдено', String(d.rawSignals)]);
     if (d.skippedByRules) extra.push(['Отсеяно лимитами/фильтрами', String(d.skippedByRules)]);
+    if (d.baseline && d.baseline.trades > 0) {
+      extra.push(['Случайные входы: WR / матожид.', d.baseline.winRate + '% · ' + signed(d.baseline.expectancyR, 3) + ' R']);
+      extra.push(['Преимущество над случайным', signed(d.baseline.edgeR, 3) + ' R/сд']);
+    }
     const extraHtml = extra.map(([k, v]) => '<div class="l"><span class="muted">' + esc(k) + '</span><b class="mono">' + esc(v) + '</b></div>').join('');
     let warn = days && days < 60
       ? '<div class="note warn">Короткая выборка (' + days + ' дн.): выводы ненадёжны, это один рыночный режим.</div>'

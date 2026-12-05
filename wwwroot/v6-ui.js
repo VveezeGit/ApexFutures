@@ -46,8 +46,44 @@
       };
     }
   }
+  function zBind() {
+    const map = { zEntrySel: 'zEntry', zMaxSel: 'zMax', zWindowSel: 'zWindow', btcMoveSel: 'btcMoveMax' };
+    Object.entries(map).forEach(([id, key]) => {
+      const e = document.getElementById(id);
+      if (e && !e.dataset.bound) {
+        e.dataset.bound = '1';
+        e.onchange = () => { if (typeof setSetting === 'function') setSetting({ [key]: Number(e.value) }, null, 'Z-Score: ' + key + ' = ' + e.value); };
+      }
+    });
+  }
+  function zSync() {
+    if (typeof state === 'undefined' || !state) return;
+    zBind();
+    const map = { zEntrySel: state.zEntry, zMaxSel: state.zMax, zWindowSel: state.zWindow, btcMoveSel: state.btcMoveMax };
+    Object.entries(map).forEach(([id, v]) => {
+      const e = document.getElementById(id);
+      if (!e || v == null || document.activeElement === e) return;
+      const want = String(Number(v));
+      const opt = Array.from(e.options).find(o => String(Number(o.value)) === want);
+      if (opt) e.value = opt.value;
+    });
+    const d = document.getElementById('scanDiag');
+    const sc = state.scan;
+    if (d && sc) {
+      let t = '';
+      if (sc.pause) t = '⏸ ' + sc.pause;
+      else if (!state.isRunning) t = 'Сканер выключен';
+      else if (!sc.lastUtc) t = 'Ждём закрытия свечи…';
+      else {
+        const ago = Math.max(0, Math.round((Date.now() - new Date(sc.lastUtc + (String(sc.lastUtc).endsWith('Z') ? '' : 'Z')).getTime()) / 60000));
+        t = 'Проверка ' + ago + ' мин назад · пар: ' + sc.symbols + (sc.bestSymbol ? ' · ближе всех к входу: ' + sc.bestSymbol + ' (|Z| ' + sc.bestAbsZ + ')' : '');
+      }
+      d.textContent = t;
+    }
+  }
   setInterval(() => {
     if (typeof state !== 'undefined' && state) {
+      zSync();
       document.querySelectorAll('#rrPresetChips .chip').forEach(x => x.classList.toggle('on', Number(x.dataset.rr) === Number(state.targetRr)));
     }
   }, 600);

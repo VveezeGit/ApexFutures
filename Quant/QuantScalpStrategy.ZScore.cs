@@ -8,20 +8,20 @@ namespace ApexFutures.Quant;
 /// </summary>
 public sealed partial class QuantScalpStrategy
 {
-    private const int ZWindow = 48;
-    private const double ZEntry = 2.5;
-    private const double ZMax = 4.5;
+        public const int ZWindowMin = 24;
+    public const int ZWindowMax = 60;
 
-    public static bool TryGetCurrentZScore(ReadOnlySpan<Candle> ltf, ReadOnlySpan<Candle> btcLtf, out double zNow)
+    public static bool TryGetCurrentZScore(ReadOnlySpan<Candle> ltf, ReadOnlySpan<Candle> btcLtf, out double zNow, int window = 48)
     {
         zNow = double.NaN;
-        if (btcLtf.IsEmpty || ltf.Length < ZWindow) return false;
+        var zw = Math.Clamp(window, ZWindowMin, ZWindowMax);
+        if (btcLtf.IsEmpty || ltf.Length < zw) return false;
 
-        Span<double> ratio = stackalloc double[ZWindow];
+        Span<double> ratio = stackalloc double[zw];
         var j = btcLtf.Length - 1;
-        for (var k = ZWindow - 1; k >= 0; k--)
+        for (var k = zw - 1; k >= 0; k--)
         {
-            var alt = ltf[ltf.Length - 1 - (ZWindow - 1 - k)];
+            var alt = ltf[ltf.Length - 1 - (zw - 1 - k)];
             while (j >= 0 && btcLtf[j].Timestamp > alt.Timestamp) j--;
             if (j < 0 || btcLtf[j].Timestamp != alt.Timestamp || btcLtf[j].Close <= 0 || alt.Close <= 0)
                 return false;
@@ -41,33 +41,36 @@ public sealed partial class QuantScalpStrategy
         bool useMakerEntry)
     {
         if (btcLtf.IsEmpty || symbol.Equals("BTCUSDT", StringComparison.OrdinalIgnoreCase)) return null;
-        if (ltf.Length < ZWindow + 2) return null;
+                var zw = Math.Clamp(cfg.ZWindow, ZWindowMin, ZWindowMax);
+        var zEntry = (double)cfg.ZEntry;
+        var zMax = (double)cfg.ZMax;
+        if (ltf.Length < zw + 2) return null;
 
         var hist = ltf;
         var curr = hist[^1];
 
-        // Синхронизация по времени: отношение alt/BTC для последних ZWindow+1 свечей.
-        Span<double> ratio = stackalloc double[ZWindow + 1];
+        // Синхронизация по времени: отношение alt/BTC для последних zw+1 свечей.
+        Span<double> ratio = stackalloc double[zw + 1];
         var j = btcLtf.Length - 1;
-        for (var k = ZWindow; k >= 0; k--)
+        for (var k = zw; k >= 0; k--)
         {
-            var alt = hist[hist.Length - 1 - (ZWindow - k)];
+            var alt = hist[hist.Length - 1 - (zw - k)];
             while (j >= 0 && btcLtf[j].Timestamp > alt.Timestamp) j--;
             if (j < 0 || btcLtf[j].Timestamp != alt.Timestamp || btcLtf[j].Close <= 0 || alt.Close <= 0) return null;
             ratio[k] = Math.Log((double)(alt.Close / btcLtf[j].Close));
         }
 
-        var zNow = ZScoreOf(ratio.Slice(1, ZWindow));
-        var zPrev = ZScoreOf(ratio.Slice(0, ZWindow));
+        var zNow = ZScoreOf(ratio.Slice(1, zw));
+        var zPrev = ZScoreOf(ratio.Slice(0, zw));
         if (double.IsNaN(zNow) || double.IsNaN(zPrev)) return null;
-        if (Math.Abs(zNow) > ZMax) return null;
+        if (Math.Abs(zNow) > zMax) return null;
         if ((double)Efficiency(btcLtf, 20) > 0.60) return null;
 
         // Защита от резкого импульса BTC за последние 3 свечи (чтобы не ловить перелив ликвидности)
         if (btcLtf.Length >= 4)
         {
             var btcMove3 = (btcLtf[^1].Close - btcLtf[^4].Close) / btcLtf[^4].Close;
-            if (Math.Abs(btcMove3) > 0.012m) return null;
+            if (Math.Abs(btcMove3) > cfg.BtcMoveMax) return null;
         }
 
         // Строгое подтверждение разворота: отскок Z-Score минимум на 0.15 + закрытие свечи в сторону сделки выше середины
@@ -76,8 +79,8 @@ public sealed partial class QuantScalpStrategy
         var bullCandle = curr.Close > curr.Open && curr.Close > (curr.High + curr.Low) / 2m;
         var bearCandle = curr.Close < curr.Open && curr.Close < (curr.High + curr.Low) / 2m;
 
-        var bull = zNow <= -ZEntry && zNow > zPrev && zBounce && bullCandle;
-        var bear = zNow >= ZEntry && zNow < zPrev && zBounce && bearCandle;
+        var bull = zNow <= -zEntry && zNow > zPrev && zBounce && bullCandle;
+        var bear = zNow >= zEntry && zNow < zPrev && zBounce && bearCandle;
         if (bull == bear) return null;
 
         var atr = Indicators.Atr(hist, 14);

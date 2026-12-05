@@ -117,7 +117,12 @@ public static class TerminalEndpoints
             isAutoMode = session.IsAutoMode,
             timeframePair = session.TimeframePair,
             minRank = session.MinRank,
-            targetRr = session.TargetRr, strategyMode = session.Filters.Mode,
+                        targetRr = session.TargetRr, strategyMode = session.Filters.Mode,
+            zEntry = session.Filters.ZEntry,
+            zMax = session.Filters.ZMax,
+            zWindow = session.Filters.ZWindow,
+            btcMoveMax = session.Filters.BtcMoveMax,
+            scan = new { lastUtc = session.LastScanUtc, symbols = session.LastScanSymbols, bestAbsZ = Math.Round(session.BestAbsZ, 2), bestSymbol = session.BestZSymbol, pause = session.PauseNote },
             filters = new
             {
                 orderBook = session.Filters.UseOrderBook,
@@ -246,9 +251,15 @@ public static class TerminalEndpoints
             UseRsi = req.Rsi ?? session.Filters.UseRsi,
             UseMacd = req.Macd ?? session.Filters.UseMacd,
             Mode = AllowedModes.Contains(req.Mode ?? "") ? req.Mode! : session.Filters.Mode,
+            ZEntry = req.ZEntry is >= 1.5m and <= 4m ? req.ZEntry.Value : session.Filters.ZEntry,
+            ZWindow = req.ZWindow is >= QuantScalpStrategy.ZWindowMin and <= QuantScalpStrategy.ZWindowMax ? req.ZWindow.Value : session.Filters.ZWindow,
+            BtcMoveMax = req.BtcMoveMax is >= 0.003m and <= 0.05m ? req.BtcMoveMax.Value : session.Filters.BtcMoveMax,
             RiskRewardRatio = session.TargetRr,
-            MinRank = session.MinRank
+                        MinRank = session.MinRank
         };
+        // ZMax проверяем после ZEntry: верхняя граница обязана быть выше порога входа хотя бы на 0.5
+        var zMaxWanted = req.ZMax is >= 3m and <= 7m ? req.ZMax.Value : session.Filters.ZMax;
+        session.Filters = session.Filters with { ZMax = zMaxWanted >= session.Filters.ZEntry + 0.5m ? zMaxWanted : session.Filters.ZEntry + 0.5m };
 
         var settings = await db.UserSettings.FirstOrDefaultAsync(s => s.UserId == userId, ct);
         if (settings is not null)
@@ -581,7 +592,7 @@ private static long GetUserId(ClaimsPrincipal p) =>
 long.TryParse(p.FindFirstValue(ClaimTypes.NameIdentifier) ?? p.FindFirstValue("sub"), out var id) ? id : 0;
 }
 public sealed record ControlRequest(bool? IsRunning, bool? IsAutoMode, bool? LiveMode, string? TradingMode = null);
-public sealed record SettingsRequest(string? TimeframePair, string? MinRank, decimal? TargetRr, bool? UseMakerEntry, bool? OrderBook, bool? Sweep, bool? Rsi, bool? Macd, string? Mode = null);
+public sealed record SettingsRequest(string? TimeframePair, string? MinRank, decimal? TargetRr, bool? UseMakerEntry, bool? OrderBook, bool? Sweep, bool? Rsi, bool? Macd, string? Mode = null, decimal? ZEntry = null, decimal? ZMax = null, int? ZWindow = null, decimal? BtcMoveMax = null);
 public sealed record SaveKeysRequest(string? BybitApiKey, string? BybitApiSecret, string? Kind = null);
 public sealed record ClearKeysRequest(string? Kind = null);
 public sealed record RevealRequest(string Password);

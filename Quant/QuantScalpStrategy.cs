@@ -34,7 +34,11 @@ public sealed record ScalpFilterSettings(
     decimal Session1From = 8.0m, decimal Session1To = 13.0m,
     decimal Session2From = 13.0m, decimal Session2To = 21.0m,
     decimal RsiBuyMin = 25m, decimal RsiBuyMax = 50m,
-    decimal RsiSellMin = 50m, decimal RsiSellMax = 75m);
+    decimal RsiSellMin = 50m, decimal RsiSellMax = 75m,
+    decimal ZEntry = 2.5m,
+    decimal ZMax = 4.5m,
+    int ZWindow = 48,
+    decimal BtcMoveMax = 0.012m);
 
 public sealed record DetailedSignal(
     TradingSignal Signal,
