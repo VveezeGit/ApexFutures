@@ -128,14 +128,17 @@ public sealed partial class QuantScalpStrategy
             if (Math.Abs(btcMove3) > cfg.BtcMoveMax) return null;
         }
 
-        // Строгое подтверждение разворота: отскок Z-Score минимум на 0.15 + закрытие свечи в сторону сделки выше середины
+        // Строгое подтверждение разворота: отскок Z-Score минимум на 0.08 (0.05 при глубоком отклонении) + закрытие свечи в сторону сделки выше середины
         var rsi = Indicators.Rsi(hist, 14);
-        var zBounce = Math.Abs(zPrev - zNow) >= 0.15;
-        var bullCandle = curr.Close > curr.Open && curr.Close > (curr.High + curr.Low) / 2m;
+        var zDelta = Math.Abs(zPrev - zNow);
+                var bullCandle = curr.Close > curr.Open && curr.Close > (curr.High + curr.Low) / 2m;
         var bearCandle = curr.Close < curr.Open && curr.Close < (curr.High + curr.Low) / 2m;
 
-        var bull = zNow <= -zEntry && zNow > zPrev && zBounce && bullCandle;
-        var bear = zNow >= zEntry && zNow < zPrev && zBounce && bearCandle;
+        var deepPrev = Math.Abs(zPrev) >= zEntry + 0.3;
+        var bullBounce = zDelta >= 0.08 || (deepPrev && zNow > zPrev && zDelta >= 0.05);
+        var bearBounce = zDelta >= 0.08 || (deepPrev && zNow < zPrev && zDelta >= 0.05);
+        var bull = zNow <= -zEntry && zNow > zPrev && bullBounce && bullCandle;
+        var bear = zNow >= zEntry && zNow < zPrev && bearBounce && bearCandle;
         if (bull == bear) return null;
 
         var atr = Indicators.Atr(hist, 14);
@@ -146,15 +149,18 @@ public sealed partial class QuantScalpStrategy
         // Для Mean Reversion ограничиваем RR до 1.2 (возврат к среднему), чтобы тейк был достижимым
         var zCfg = cfg with { RiskRewardRatio = Math.Min(cfg.RiskRewardRatio, 1.2m) };
 
-        var minStopDist = Math.Max(2.0m * atr, curr.Close * 0.015m);
         var roundTripFeePct = useMakerEntry
             ? (TradingCosts.MakerFee + TradingCosts.TakerFee)
             : (TradingCosts.TakerFee * 2m);
+        var minPctFloor = Math.Max(0.008m, roundTripFeePct * 6m);
+        var minStopDist = Math.Max(2.2m * atr, curr.Close * minPctFloor);
         if (minStopDist * zCfg.RiskRewardRatio / curr.Close < roundTripFeePct * TradingCosts.MinTpFeeCoverage)
             return null;
 
-        // Согласованность цели и стопа: если спред в среднем проходит до среднего меньше, чем стоп, сделка невыгодна по построению.
-        if (cfg.MinReversionToRisk > 0m && revPct / (double)(minStopDist / curr.Close) < (double)cfg.MinReversionToRisk) return null;
+        // Фактический стоп (структурный, не уже минимального) считаем ДО проверки MinReversionToRisk.
+        var structSl = bull ? curr.Low - atr * 0.3m : curr.High + atr * 0.3m;
+        var actualStopDist = Math.Max(minStopDist, Math.Abs(curr.Close - structSl));
+        if (cfg.MinReversionToRisk > 0m && revPct / (double)(actualStopDist / curr.Close) < (double)cfg.MinReversionToRisk) return null;
 
         var reasons = new List<string> { bull ? "Z-Score Long" : "Z-Score Short", $"Z={zNow:F2}" };
         // Скоринг (диапазон 60..87): без стакана (бэктест) максимум 82 — ранги A и S+ достижимы, SS только вживую при сильном стакане.
@@ -191,7 +197,6 @@ public sealed partial class QuantScalpStrategy
             }
         }
 
-        var structSl = bull ? curr.Low - atr * 0.3m : curr.High + atr * 0.3m;
         var sig = BuildSignal(symbol, bull, curr.Close, structSl, minStopDist, atr, zCfg, score, reasons);
         return sig is null ? null : new DetailedSignal(sig, "ZScore", false, false);
     }

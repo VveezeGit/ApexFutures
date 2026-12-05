@@ -522,7 +522,31 @@ function syncZParams() {
   });
 }
 
+function renderAutoRisk() {
+  const auto = state.autoRiskMode !== false;
+  setSeg('autoRiskOnBtn', 'autoRiskOffBtn', auto, 'green');
+  el('autoRiskBox').classList.toggle('hidden', !auto);
+  el('manualRiskBox').classList.toggle('hidden', auto);
+  const bud = el('riskBudgetInp');
+  if (bud && state.riskBudgetUsdt != null && document.activeElement !== bud) bud.value = Number(state.riskBudgetUsdt);
+  const pct = Number(state.baseRiskPct || 5);
+  document.querySelectorAll('#paceChips .chip').forEach((c) => c.classList.toggle('active', Number(c.dataset.pct) === pct));
+  const budget = Number(state.riskBudgetUsdt || 0);
+  const R = budget * pct / 100;
+  el('rankStakes').textContent = 'Ставка по рангам: B = ' + fmt(R * 0.5, 2) + '$ · A = ' + fmt(R, 2) + '$ · S+ = ' + fmt(R * 1.25, 2) + '$ · SS = ' + fmt(R * 1.5, 2) + '$. Стоп сканера при -' + fmt(budget, 2) + '$';
+  const pnl = Number(state.budgetPnl || 0);
+  const pb = el('paperBalance');
+  const isPaper = (state.tradingMode || 'PAPER') === 'PAPER';
+  if (pb) {
+    pb.classList.toggle('hidden', !(auto && isPaper));
+    if (auto && isPaper) pb.textContent = 'Виртуальный баланс: ' + fmt(budget + pnl, 2) + '$ (' + (budget > 0 ? (pnl / budget * 100 >= 0 ? '+' : '') + fmt(pnl / budget * 100, 1) : '0.0') + '% к бюджету)';
+  }
+  const bi = el('budgetInfo');
+  if (bi) bi.textContent = auto ? 'Бюджет ' + fmt(budget, 2) + '$ · PnL с момента сброса ' + fmt(pnl, 2) + '$' : 'Авто-риск выключен (ручной режим).';
+}
+
 function syncRiskControls() {
+  renderAutoRisk();
   const risk = el('riskUsdtInp');
   if (risk && state.riskUsdt != null && document.activeElement !== risk) risk.value = Number(state.riskUsdt);
   if (state.moveStopToBeAfterPartial != null) setSeg('beOnBtn', 'beOffBtn', !!state.moveStopToBeAfterPartial, 'green');
@@ -547,6 +571,12 @@ function renderScanDiag() {
   }
   if (sc.blocked && sc.blocked.length) t += ' · отключены на 24ч: ' + sc.blocked.join(', ');
   d.textContent = t;
+}
+
+function saveBudget() {
+  const v = Number(String(el('riskBudgetInp').value).replace(',', '.'));
+  if (!(v >= 1 && v <= 1000000)) { toast('Бюджет: от 1 до 1 000 000 USDT'); return; }
+  setSetting({ riskBudgetUsdt: v }, { riskBudgetUsdt: state.riskBudgetUsdt }, 'Бюджет риска: ' + fmt(v, 2) + ' USDT');
 }
 
 function saveRisk() {
@@ -1146,11 +1176,14 @@ function renderCalculator() {
   const rr = Number(el('calcRr').value);
   const stopPct = Number(el('calcStop').value);
   const frac = Number(el('calcFrac').value) / 100;
+  const prMax = Math.max(0.5, Math.min(3, rr - 0.1));
+  el('calcPr').max = String(prMax);
+  if (Number(el('calcPr').value) > prMax) el('calcPr').value = String(prMax);
   const pr = Number(el('calcPr').value);
   el('calcRrV').textContent = fmt(rr, 1);
   el('calcStopV').textContent = fmt(stopPct, 2) + '%';
   el('calcFracV').textContent = Math.round(frac * 100) + '%';
-  el('calcPrV').textContent = fmt(pr, 1) + 'R';
+  el('calcPrV').textContent = fmt(pr, 2) + 'R';
   const entryFee = state.useMakerEntry ? MAKER_FEE : TAKER_FEE + SLIP;
   const exitFee = TAKER_FEE + SLIP;
   const costPct = (entryFee + exitFee) * 100;
@@ -1411,6 +1444,18 @@ document.addEventListener('DOMContentLoaded', async () => {
   el('calcFrac').addEventListener('change', () => setSetting({ partialCloseFraction: Number(el('calcFrac').value) / 100 }, null, null));
   el('calcPr').addEventListener('change', () => setSetting({ partialTakeProfitR: Number(el('calcPr').value) }, null, null));
   el('riskUsdtSave').onclick = saveRisk;
+  el('autoRiskOnBtn').onclick = () => setSetting({ autoRiskMode: true }, { autoRiskMode: false }, null);
+  el('autoRiskOffBtn').onclick = () => setSetting({ autoRiskMode: false }, { autoRiskMode: true }, null);
+  el('riskBudgetSave').onclick = saveBudget;
+  el('riskBudgetInp').addEventListener('keydown', (e) => { if (e.key === 'Enter') saveBudget(); });
+  document.querySelectorAll('#paceChips .chip').forEach((c) => { c.onclick = () => setSetting({ baseRiskPct: Number(c.dataset.pct) }, null, null); });
+  el('btnResetBudget').onclick = async () => {
+    const { ok, data } = await apiJson('/api/budget/reset', {});
+    if (!ok) { toast((data && data.error) || 'Не удалось сбросить'); return; }
+    state = { ...state, budgetPnl: 0 };
+    renderAutoRisk();
+    toast('Виртуальный баланс сброшен');
+  };
   el('riskUsdtInp').addEventListener('keydown', (e) => { if (e.key === 'Enter') saveRisk(); });
   el('beOnBtn').onclick = () => setSetting({ moveStopToBeAfterPartial: true }, { moveStopToBeAfterPartial: false }, 'Безубыток после фиксации включён');
   el('beOffBtn').onclick = () => setSetting({ moveStopToBeAfterPartial: false }, { moveStopToBeAfterPartial: true }, 'Безубыток после фиксации выключен');

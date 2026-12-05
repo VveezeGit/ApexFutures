@@ -27,9 +27,13 @@ public sealed record SessionPrefs(
     decimal RegimeMaxPhi = 0m,
     decimal BtcTrendMax = 0m,
     bool BetaAdjust = false,
-    decimal PartialCloseFraction = 0m,
-    decimal PartialTakeProfitR = 1.6m,
-    bool MoveStopToBeAfterPartial = false);
+    decimal PartialCloseFraction = 0.5m,
+    decimal PartialTakeProfitR = 0.75m,
+    bool MoveStopToBeAfterPartial = true,
+    bool AutoRiskMode = true,
+    decimal RiskBudgetUsdt = 20m,
+    decimal BaseRiskPct = 5m,
+    DateTime? BudgetStartUtc = null);
 
 public sealed class TraderService
 {
@@ -37,7 +41,14 @@ public sealed class TraderService
     public const int MaxSameDirectionPositions = 2;
     public const double DailyMaxLossR = -3.0;
     private static readonly TimeSpan ReconcileInterval = TimeSpan.FromSeconds(12);
-    private static readonly TimeSpan PendingSignalTtl = TimeSpan.FromMinutes(3);
+    private TimeSpan PendingSignalTtl
+    {
+        get
+        {
+            var (_, low) = Timeframes.Split(TimeframePair);
+            return TimeSpan.FromMinutes(Math.Clamp(Timeframes.Duration(low).TotalMinutes * 0.8, 3, 15));
+        }
+    }
 
     private readonly MarketDataCache _market;
     private readonly BybitOptions _options;
@@ -98,6 +109,58 @@ public sealed class TraderService
     public string MinRank { get; set; } = "B";
     public decimal TargetRr { get; set; }
     public decimal RiskUsdt { get; private set; }
+    public bool AutoRiskMode { get; set; } = true;
+    public decimal RiskBudgetUsdt { get; set; } = 20m;
+    public decimal BaseRiskPct { get; set; } = 5m;
+    public DateTime? BudgetStartUtc { get; set; }
+
+    /// <summary>Размер 1R в USDT: в авто-режиме — доля бюджета, в ручном — фиксированный риск.</summary>
+    public decimal BaseRiskForR => AutoRiskMode ? Math.Max(0.1m, RiskBudgetUsdt * BaseRiskPct / 100m) : (RiskUsdt > 0 ? RiskUsdt : 10m);
+
+    /// <summary>Выключает сканер и сохраняет это в БД; снимает суточные блокировки при ручном запуске.</summary>
+    public void OnScannerStartedByUser()
+    {
+        _symBlockedUntil.Clear();
+        _symLossStreak.Clear();
+    }
+
+    /// <summary>Совокупный PnL текущего режима (Paper или Live/Demo) с момента начала бюджета.</summary>
+    public async Task<decimal> GetBudgetPnlAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var paper = Mode == TradingMode.Paper;
+            if (BudgetStartUtc is null)
+            {
+                // Старая история сделок не должна съедать новый бюджет: отсчёт начинается с первого обращения.
+                BudgetStartUtc = DateTime.UtcNow;
+                var st = await db.UserSettings.FirstOrDefaultAsync(x => x.UserId == UserId, ct);
+                if (st is not null)
+                {
+                    st.PrefsJson = ToPrefsJson();
+                    await db.SaveChangesAsync(ct);
+                }
+                return 0m;
+            }
+            var from = BudgetStartUtc.Value;
+            var list = await db.Trades.AsNoTracking()
+                .Where(t => t.UserId == UserId && t.IsPaper == paper && t.ClosedAt != null && t.ClosedAt >= from && t.Pnl != null)
+                .Select(t => t.Pnl!.Value).ToListAsync(ct);
+            return list.Sum();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning("User {UserId}: не удалось посчитать PnL бюджета: {Msg}", UserId, ex.Message);
+            return 0m;
+        }
+    }
+
+    public void ResetBudget()
+    {
+        BudgetStartUtc = DateTime.UtcNow;
+    }
 
     public void SetRiskUsdt(decimal value)
     {
@@ -242,7 +305,11 @@ public sealed class TraderService
         BetaAdjust: Filters.BetaAdjust,
         PartialCloseFraction: Filters.PartialCloseFraction,
         PartialTakeProfitR: Filters.PartialTakeProfitR,
-        MoveStopToBeAfterPartial: Filters.MoveStopToBeAfterPartial));
+        MoveStopToBeAfterPartial: Filters.MoveStopToBeAfterPartial,
+        AutoRiskMode: AutoRiskMode,
+        RiskBudgetUsdt: RiskBudgetUsdt,
+        BaseRiskPct: BaseRiskPct,
+        BudgetStartUtc: BudgetStartUtc));
 
     public void ApplyPrefsJson(string? json)
     {
@@ -260,6 +327,11 @@ public sealed class TraderService
                 MinRank = p.MinRank.Trim().ToUpperInvariant();
             if (p.TargetRr is > 0 and <= 10)
                 TargetRr = p.TargetRr;
+
+            AutoRiskMode = p.AutoRiskMode;
+            if (p.RiskBudgetUsdt is >= 1m and <= 1_000_000m) RiskBudgetUsdt = p.RiskBudgetUsdt;
+            if (p.BaseRiskPct is >= 0.5m and <= 25m) BaseRiskPct = p.BaseRiskPct;
+            BudgetStartUtc = p.BudgetStartUtc;
 
             Filters = Filters with
             {
@@ -338,7 +410,10 @@ public sealed class TraderService
 
             var currentR = buy ? (price - pos.EntryPrice) / riskDist : (pos.EntryPrice - price) / riskDist;
 
-            if (!pos.PartialTaken && Filters.PartialCloseFraction > 0 && currentR >= Filters.PartialTakeProfitR)
+            // Частичная фиксация не может быть дальше финального тейка: берём не больше (R до TP − 0.1).
+            var tpR = Math.Abs(pos.TakeProfit - pos.EntryPrice) / riskDist;
+            var partialR = tpR > 0.6m ? Math.Min(Filters.PartialTakeProfitR, tpR - 0.1m) : Filters.PartialTakeProfitR;
+            if (!pos.PartialTaken && Filters.PartialCloseFraction > 0 && currentR >= partialR)
             {
                 await ExecutePartialTakeProfitAsync(pos, price, ct);
             }
@@ -608,7 +683,7 @@ public sealed class TraderService
                 else if (p > 0) break;
             }
 
-            var risk = RiskUsdt > 0 ? RiskUsdt : 10m;
+            var risk = BaseRiskForR;
             lock (_riskLock)
             {
                 _currentDay = DateOnly.FromDateTime(DateTime.UtcNow);
@@ -740,7 +815,9 @@ public sealed class TraderService
             if (buy ? entryTarget <= sl || tp <= entryTarget : entryTarget >= sl || tp >= entryTarget)
                 return false;
 
-            var effectiveRiskUsdt = GetEffectiveRiskUsdt(signal.Side);
+            var effectiveRiskUsdt = await GetEffectiveRiskUsdtAsync(signal.Side, signal.Rank, ct);
+            if (effectiveRiskUsdt <= 0m)
+                return false;
             var rawQty = TradingCosts.CalcQty(effectiveRiskUsdt, entryTarget, sl, UseMakerEntry);
             var qty = spec.FloorQty(rawQty);
             if (qty <= 0)
@@ -944,7 +1021,7 @@ public sealed class TraderService
         var buy = string.Equals(pos.Side, "Buy", StringComparison.OrdinalIgnoreCase);
         var spec = await _market.Rest.GetInstrumentSpecAsync(pos.Symbol, ct);
         decimal desiredSl = pos.StopLoss;
-        if (pos.PartialTaken && currentR >= 1.3m)
+        if (pos.PartialTaken)
         {
             var feeBuffer = pos.EntryPrice * (TradingCosts.MakerFee + TradingCosts.TakerFee);
             desiredSl = spec.RoundPrice(buy ? pos.EntryPrice + feeBuffer : pos.EntryPrice - feeBuffer);
@@ -1146,10 +1223,32 @@ public sealed class TraderService
         }
     }
 
-    private decimal GetEffectiveRiskUsdt(string side)
+    private static decimal RankMultiplier(string? rank) => (rank ?? "").Trim().ToUpperInvariant() switch
     {
-        var baseRisk = RiskUsdt > 0 ? RiskUsdt : _options.RiskUsdt;
-        var mult = 1.0m;
+        "SS" => 1.5m,
+        "S+" => 1.25m,
+        "A" => 1.0m,
+        "B" => 0.5m,
+        _ => 0m
+    };
+
+    private decimal RiskFloor => Mode == TradingMode.Paper ? 0.1m : 1m;
+
+    /// <summary>Ставка без проверки бюджета (для превью в Telegram/UI).</summary>
+    public decimal PreviewRiskUsdt(string side, string rank)
+    {
+        decimal mult;
+        decimal baseRisk;
+        if (AutoRiskMode)
+        {
+            baseRisk = RiskBudgetUsdt * (BaseRiskPct / 100m);
+            mult = RankMultiplier(rank);
+        }
+        else
+        {
+            baseRisk = RiskUsdt > 0 ? RiskUsdt : _options.RiskUsdt;
+            mult = 1.0m;
+        }
         if (_options.UseCorrelationGuard && _positions.Values.Any(p => string.Equals(p.Side, side, StringComparison.OrdinalIgnoreCase)))
             mult *= 0.5m;
         lock (_riskLock)
@@ -1157,7 +1256,27 @@ public sealed class TraderService
             if (_consecutiveLosses >= 3)
                 mult *= 0.5m;
         }
-        return Math.Max(1m, baseRisk * mult);
+        return Math.Max(AutoRiskMode ? RiskFloor : 1m, baseRisk * mult);
+    }
+
+    /// <summary>Возвращает ставку 1R в USDT; 0 — вход запрещён (исчерпан бюджет риска, сканер остановлен).</summary>
+    private async Task<decimal> GetEffectiveRiskUsdtAsync(string side, string rank, CancellationToken ct)
+    {
+        var risk = PreviewRiskUsdt(side, rank);
+        if (!AutoRiskMode) return risk;
+
+        var pnl = await GetBudgetPnlAsync(ct);
+        if (pnl <= -RiskBudgetUsdt || RiskBudgetUsdt + pnl < risk)
+        {
+            if (IsScannerActive)
+            {
+                IsScannerActive = false;
+                await PersistScannerStateAsync(false, CancellationToken.None);
+                Notice($"🛑 Достигнут лимит бюджета риска (-{RiskBudgetUsdt:F2}$). Сканер остановлен.");
+            }
+            return 0m;
+        }
+        return risk;
     }
 
     private bool CanOpenNewTrade(out string? stopReason)
@@ -1214,7 +1333,7 @@ public sealed class TraderService
 
     private void RecordClosedPnlR(decimal pnlUsdt)
     {
-        var risk = RiskUsdt > 0 ? RiskUsdt : 10m;
+        var risk = BaseRiskForR;
         var r = (double)(pnlUsdt / risk);
         lock (_riskLock)
         {
