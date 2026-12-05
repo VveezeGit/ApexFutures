@@ -405,14 +405,21 @@ var planTitle = isAdmin
 : user.HasActiveSubscription
 ? $"{user.Plan?.PlanName} (до {user.PlanExpiresAt:dd.MM})"
 : hasAccess ? "DEV ACCESS" : "НЕТ ПОДПИСКИ";
-var pnls = await db.Trades.AsNoTracking()
-.Where(t => t.UserId == userId && t.ClosedAt != null)
-.Select(t => t.Pnl ?? 0m)
+// Только закрытые сделки текущего режима с известным результатом; частичные закрытия и остаток
+// одной позиции (одинаковые Symbol/Side/OpenedAt) складываются в одну сделку.
+var curMode = session.Mode;
+var rows = await db.Trades.AsNoTracking()
+.Where(t => t.UserId == userId && t.ClosedAt != null && t.Pnl != null && t.TradingMode == curMode)
+.Select(t => new { t.Symbol, t.Side, t.OpenedAt, Pnl = t.Pnl!.Value })
 .ToListAsync(ct);
+var pnls = rows
+.GroupBy(t => new { t.Symbol, t.Side, t.OpenedAt })
+.Select(g => g.Sum(x => x.Pnl))
+.ToList();
 var total = pnls.Count;
 var wins = pnls.Count(p => p > 0);
 var winRate = total > 0 ? Math.Round(100.0 * wins / total, 1) : 0.0;
-var risk = session.RiskUsdt > 0 ? session.RiskUsdt : 10m;
+var risk = session.BaseRiskForR;
 var netRr = total > 0 ? Math.Round((double)(pnls.Sum() / risk), 1) : 0.0;
 return Results.Ok(new
 {
