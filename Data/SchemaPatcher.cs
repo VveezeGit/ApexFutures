@@ -75,6 +75,33 @@ public static class SchemaPatcher
                 CREATE INDEX IF NOT EXISTS "IX_AuditLogs_TargetUserId" ON "AuditLogs" ("TargetUserId");
                 """);
         }
+
+        ApplyPriceMigration(db);
+    }
+
+    /// <summary>
+    /// Перевод цен тарифов на новую сетку (÷2.5 от старой). Идемпотентно: каждое правило срабатывает
+    /// только если цена тарифа равна ЗНАЧАНИЮ СТАРОЙ сетки, поэтому ручные изменения цен админом не затираются,
+    /// а повторный запуск сервера ничего не меняет.
+    /// </summary>
+    private static void ApplyPriceMigration(AppDbContext db)
+    {
+        // (PlanName, старая цена, новая цена)
+        var rules = new (string Plan, decimal Old, decimal New)[]
+        {
+            ("START", 149m, 59m),
+            ("PRO", 449m, 179m),
+            ("QUARTER", 1090m, 449m),
+            ("HALF-YEAR", 1990m, 790m),
+            ("YEAR", 3490m, 1390m),
+            ("TWO-YEAR", 5990m, 2290m),
+            ("PRIVATE LIFETIME", 7990m, 2990m)
+        };
+        foreach (var (plan, oldPrice, newPrice) in rules)
+        {
+            Exec(db, "UPDATE \"SubscriptionPlans\" SET \"PriceRUB\" = " + newPrice.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                + " WHERE \"PlanName\" = '" + plan + "' AND \"PriceRUB\" = " + oldPrice.ToString(System.Globalization.CultureInfo.InvariantCulture) + ";");
+        }
     }
 
     private static void Exec(AppDbContext db, string sql)

@@ -22,6 +22,8 @@ public static class TerminalEndpoints
         api.MapGet("/state", GetStateAsync);
         api.MapPost("/control", UpdateControlAsync);
         api.MapPost("/settings", UpdateSettingsAsync);
+        api.MapGet("/logs", GetLogsAsync);
+        api.MapPost("/logs/clear", ClearLogsAsync);
         api.MapPost("/budget/reset", ResetBudgetAsync);
         api.MapPost("/paper/test-signal", TestPaperSignalAsync);
         api.MapPost("/signals/{id}/accept", AcceptSignalAsync);
@@ -54,10 +56,24 @@ public static class TerminalEndpoints
         if (userId <= 0) return Results.Unauthorized();
 
         var session = await registry.GetAsync(userId, ct);
-        var hasAccess = await subs.HasAccessAsync(userId, ct);
+        var tier = await subs.GetTierAsync(userId, ct);
+        var hasAccess = tier >= SubscriptionService.TierStart;
         var isAdmin = await subs.IsAdminUserAsync(userId, ct);
         var tgBound = await db.UserSettings.AsNoTracking()
             .AnyAsync(s => s.UserId == userId && s.TelegramChatId != null && s.TelegramChatId != "", ct);
+
+        // Страховка тиров: подписка понижена/истекла — возвращаем DEMO/LIVE в PAPER и сохраняем.
+        if (tier < SubscriptionService.TierPro && session.Mode != TradingMode.Paper)
+        {
+            session.SetTradingMode(TradingMode.Paper);
+            var stHeal = await db.UserSettings.FirstOrDefaultAsync(s => s.UserId == userId, ct);
+            if (stHeal is not null && stHeal.TradingMode != TradingMode.Paper)
+            {
+                stHeal.TradingMode = TradingMode.Paper;
+                stHeal.IsPaperTrading = true;
+                await db.SaveChangesAsync(ct);
+            }
+        }
 
         var lastTickSec = feed.LastTickAt == default ? -1 : (int)(DateTime.UtcNow - feed.LastTickAt).TotalSeconds;
 
@@ -108,6 +124,7 @@ public static class TerminalEndpoints
             tgBound,
             isAdmin,
             hasAccess,
+            tier,
             mode = session.Mode.ToString().ToUpperInvariant(),
             tradingMode = session.Mode.ToString().ToUpperInvariant(),
             liveMode = session.IsLive,
@@ -127,6 +144,7 @@ public static class TerminalEndpoints
             regimeMaxPhi = session.Filters.RegimeMaxPhi,
             btcTrendMax = session.Filters.BtcTrendMax,
             betaAdjust = session.Filters.BetaAdjust,
+            scanLog = session.ScanLogSnapshot().Select(x => new { t = x.T, text = x.Text }).ToArray(),
             scan = new { lastUtc = session.LastScanUtc, symbols = session.LastScanSymbols, bestAbsZ = Math.Round(session.BestAbsZ, 2), bestSymbol = session.BestZSymbol, topCandidates = session.TopCandidates, pause = session.PauseNote, blocked = session.BlockedSymbols.Where(x => x.Value > DateTime.UtcNow).Select(x => x.Key).ToArray() },
             riskUsdt = session.RiskUsdt,
             autoRiskMode = session.AutoRiskMode,
@@ -159,9 +177,10 @@ public static class TerminalEndpoints
         if (userId <= 0) return Results.Unauthorized();
 
         var session = await registry.GetAsync(userId, ct);
+        var tier = await subs.GetTierAsync(userId, ct);
 
-        if (req.IsRunning == true && !await subs.HasAccessAsync(userId, ct))
-            return Results.Json(new { error = "Нужна активная подписка (вкладка «Профиль»)" }, statusCode: StatusCodes.Status403Forbidden);
+        if (req.IsRunning == true && tier < SubscriptionService.TierStart)
+            return Results.Json(new { error = "Сканер и paper-симуляция доступны с тарифа START (вкладка «Профиль»)" }, statusCode: StatusCodes.Status403Forbidden);
 
         var settings = await db.UserSettings.FirstOrDefaultAsync(s => s.UserId == userId, ct);
         var needSave = false;
@@ -180,6 +199,8 @@ public static class TerminalEndpoints
 
         if (requested is { } mode)
         {
+            if (mode != TradingMode.Paper && tier < SubscriptionService.TierPro)
+                return Results.Json(new { error = "Доступно с тарифа PRO" }, statusCode: StatusCodes.Status403Forbidden);
             if (mode != TradingMode.Paper && !options.TradingEnabled)
                 return Results.BadRequest(new { error = "Торговля на бирже отключена на сервере (TRADING_ENABLED=false)" });
             if (mode == TradingMode.Live && !session.HasLiveClient)
@@ -322,10 +343,13 @@ public static class TerminalEndpoints
         return Results.Ok(new { ok = true });
     }
 
-    private static async Task<IResult> AcceptSignalAsync(string id, ClaimsPrincipal principal, AppDbContext db, TraderRegistry registry, CancellationToken ct)
+    private static async Task<IResult> AcceptSignalAsync(string id, ClaimsPrincipal principal, AppDbContext db, TraderRegistry registry, SubscriptionService subs, CancellationToken ct)
     {
         var userId = await ValidateUserIdAsync(principal, db, ct);
         if (userId <= 0) return Results.Unauthorized();
+
+        if (await subs.GetTierAsync(userId, ct) < SubscriptionService.TierStart)
+            return Results.Json(new { error = "Принятие сигналов доступно с тарифа START (вкладка «Профиль»)" }, statusCode: StatusCodes.Status403Forbidden);
 
         var session = await registry.GetAsync(userId, ct);
         var (ok, message) = await session.AcceptPendingSignalAsync(id, ct);
@@ -340,6 +364,55 @@ public static class TerminalEndpoints
         var session = await registry.GetAsync(userId, ct);
         session.SkipPendingSignal(id);
         return Results.Ok(new { message = "Сигнал пропущен" });
+    }
+
+    // ---------- Журнал сканера (общий кольцевой буфер на сервере) ----------
+
+    private static async Task<IResult> GetLogsAsync(
+        ClaimsPrincipal principal,
+        AppDbContext db,
+        ScannerLogService logs,
+        string? category,
+        string? symbol,
+        int limit = 200,
+        CancellationToken ct = default)
+    {
+        var userId = await ValidateUserIdAsync(principal, db, ct);
+        if (userId <= 0) return Results.Unauthorized();
+
+        ScannerLogCategory? cat = (category ?? "ALL").Trim().ToUpperInvariant() switch
+        {
+            "ERROR" => ScannerLogCategory.Error,
+            "ACTION" => ScannerLogCategory.Action,
+            "SCANNER" => ScannerLogCategory.Scanner,
+            _ => null // ALL
+        };
+
+        var entries = logs.Query(cat, symbol, limit);
+        return Results.Ok(new
+        {
+            total = logs.Count,
+            entries = entries.Select(e => new
+            {
+                e.Id,
+                timestamp = e.Timestamp,
+                category = e.Category.ToString(),
+                e.Symbol,
+                e.Message
+            }).ToArray()
+        });
+    }
+
+    private static async Task<IResult> ClearLogsAsync(
+        ClaimsPrincipal principal,
+        AppDbContext db,
+        ScannerLogService logs,
+        CancellationToken ct)
+    {
+        var userId = await ValidateUserIdAsync(principal, db, ct);
+        if (userId <= 0) return Results.Unauthorized();
+        logs.Clear();
+        return Results.Ok(new { ok = true, message = "Журнал очищен" });
     }
 
     private static async Task<IResult> ClosePositionAsync(string symbol, ClaimsPrincipal principal, AppDbContext db, TraderRegistry registry, CancellationToken ct)
@@ -408,7 +481,8 @@ if (user is null) return Results.Unauthorized();
 var session = await registry.GetAsync(userId, ct);
 var role = subs.EffectiveRole(user);
 var isAdmin = role >= UserRole.Admin;
-var hasAccess = await subs.HasAccessAsync(userId, ct);
+var tier = await subs.GetTierAsync(userId, ct);
+var hasAccess = tier >= SubscriptionService.TierStart;
 var planTitle = isAdmin
 ? (role == UserRole.SuperAdmin ? "APEX SUPERADMIN" : "APEX ADMIN")
 : user.IsLifetime
@@ -438,6 +512,7 @@ username = user.Username,
 isAdmin,
 plan = planTitle,
 hasAccess,
+tier,
 winRate,
 tradesCount = total,
 netRr,

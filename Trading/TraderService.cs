@@ -7,6 +7,7 @@ using ApexFutures.Data.Models;
 using ApexFutures.Exchange;
 using ApexFutures.Models;
 using ApexFutures.Quant;
+using ApexFutures.Services;
 using Microsoft.EntityFrameworkCore;
 
 namespace ApexFutures.Trading;
@@ -57,6 +58,7 @@ public sealed class TraderService
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<TraderService> _logger;
     private readonly QuantScalpStrategy _strategy;
+    private readonly ScannerLogService _scannerLog;
 
     private readonly ConcurrentDictionary<string, Position> _positions = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, decimal> _lastPrice = new(StringComparer.OrdinalIgnoreCase);
@@ -104,6 +106,28 @@ public sealed class TraderService
     public double BestAbsZ { get; private set; }
     public IReadOnlyList<ZCandidate> TopCandidates { get; private set; } = [];
     public string? BestZSymbol { get; private set; }
+
+    // Журнал сканера: только последние 5 строк (при работе 24/7 история не копится). Подряд идущие одинаковые строки не дублируются.
+    // Параллельно пишется в общий серверный кольцевой буфер (страница «Логи сканера»).
+    private const int ScanLogMax = 5;
+    private readonly object _scanLogLock = new();
+    private readonly List<(DateTime T, string Text)> _scanLog = new();
+
+    private void ScanLogAdd(string text, ScannerLogCategory category = ScannerLogCategory.Scanner, string symbol = "")
+    {
+        lock (_scanLogLock)
+        {
+            if (_scanLog.Count > 0 && _scanLog[^1].Text == text) return;
+            _scanLog.Add((DateTime.UtcNow, text));
+            if (_scanLog.Count > ScanLogMax) _scanLog.RemoveAt(0);
+        }
+        try { _scannerLog.Add(category, symbol, text); } catch { }
+    }
+
+    public (DateTime T, string Text)[] ScanLogSnapshot()
+    {
+        lock (_scanLogLock) return _scanLog.ToArray();
+    }
 
     public bool NeedsAttention => IsScannerActive || !_positions.IsEmpty || Volatile.Read(ref _needsLiveSync) == 1;
     public bool IsAutoMode { get; set; } = true;
@@ -194,13 +218,15 @@ public sealed class TraderService
         MarketDataCache market,
         BybitOptions options,
         IServiceScopeFactory scopeFactory,
-        ILogger<TraderService> logger)
+        ILogger<TraderService> logger,
+        ScannerLogService scannerLog)
     {
         UserId = userId;
         _market = market;
         _options = options;
         _scopeFactory = scopeFactory;
         _logger = logger;
+        _scannerLog = scannerLog;
 
         _strategy = new QuantScalpStrategy(options.MaxTradesPerDay);
         TimeframePair = Timeframes.IsAllowed(options.TimeframePair) ? options.TimeframePair : Timeframes.DefaultPair;
@@ -387,6 +413,7 @@ public sealed class TraderService
         var signal = new TradingSignal(symbol, "Buy", price, price - stopDist, price + stopDist * rr, score, rank,
             "Z-Score Long [TEST] · Z=-2.65", DateTime.UtcNow);
 
+        ScanLogAdd($"🧪 Тестовый сигнал {symbol}, ранг {rank}", ScannerLogCategory.Action, symbol);
         if (IsAutoMode)
         {
             var opened = await OpenPositionFromSignalAsync(signal, ct);
@@ -424,6 +451,10 @@ public sealed class TraderService
             return (false, $"По {item.Signal.Symbol} уже есть открытая позиция");
 
         var opened = await OpenPositionFromSignalAsync(item.Signal, ct);
+        ScanLogAdd(opened
+            ? $"✅ {item.Signal.Symbol} {item.Signal.Side}: позиция открыта по принятому сигналу"
+            : $"⚠️ {item.Signal.Symbol}: принятый сигнал не привёл к открытию позиции (лимиты/баланс)",
+            opened ? ScannerLogCategory.Action : ScannerLogCategory.Error, item.Signal.Symbol);
         return opened
             ? (true, $"Ордер по {item.Signal.Symbol} ({item.Signal.Side}) исполнен")
             : (false, $"Не удалось открыть позицию по {item.Signal.Symbol} (проверьте лимиты/баланс)");
@@ -454,12 +485,17 @@ public sealed class TraderService
 
             var currentR = buy ? (price - pos.EntryPrice) / riskDist : (pos.EntryPrice - price) / riskDist;
 
-            // Частичная фиксация не может быть дальше финального тейка: берём не больше (R до TP − 0.1).
-            var tpR = Math.Abs(pos.TakeProfit - pos.EntryPrice) / riskDist;
-            var partialR = tpR > 0.6m ? Math.Min(Filters.PartialTakeProfitR, tpR - 0.1m) : Filters.PartialTakeProfitR;
-            if (!pos.PartialTaken && Filters.PartialCloseFraction > 0 && currentR >= partialR)
+            if (!pos.PartialTaken && Filters.PartialCloseFraction > 0)
             {
-                await ExecutePartialTakeProfitAsync(pos, price, ct);
+                // Уровень частичной фиксации не может лежать за тейком: в режиме ZScore R:R ограничен сверху (1.2),
+                // и при PartialTakeProfitR выше цели позиция закрывалась бы по TP, не дойдя до фикса.
+                // Clamp: не выше 75% пути к TP — остатку остаётся запас на дойдение до цели.
+                var posRr = pos.InitialRiskDistance > 0
+                    ? Math.Abs(pos.TakeProfit - pos.EntryPrice) / pos.InitialRiskDistance
+                    : 99m;
+                var triggerR = Math.Min(Filters.PartialTakeProfitR, posRr * 0.75m);
+                if (currentR >= triggerR)
+                    await ExecutePartialTakeProfitAsync(pos, price, ct);
             }
 
             if (Filters.MoveStopToBeAfterPartial)
@@ -515,6 +551,7 @@ public sealed class TraderService
             if (pauseReason is not null && PauseNote != pauseReason)
                 _logger.LogWarning("User {UserId}: новые входы на паузе до следующего дня — {Reason}", UserId, pauseReason);
             PauseNote = pauseReason ?? $"Лимит сделок в день ({_options.MaxTradesPerDay}) исчерпан — пауза до 00:00 UTC";
+            ScanLogAdd("⏸ Пауза входов: " + PauseNote);
             if (_pauseNotified != PauseNote)
             {
                 _pauseNotified = PauseNote;
@@ -531,6 +568,7 @@ public sealed class TraderService
         {
             _stallNotified = true;
             Notice("⚠️ Сканер не обработал ни одной новой свечи уже 30+ минут. Возможна проблема с данными биржи — проверьте терминал.");
+            ScanLogAdd("⚠️ Сканер не обработал ни одной новой свечи уже 30+ минут — возможна проблема с данными биржи", ScannerLogCategory.Error, "");
         }
         var scannedNow = 0;
         double bestZ = 0; string? bestZSym = null;
@@ -564,7 +602,10 @@ public sealed class TraderService
                     continue;
 
                 if (IsNearFundingClearing(DateTime.UtcNow))
+                {
+                    ScanLogAdd("⏳ Окно клиринга фандинга: новые входы временно не открываются");
                     continue;
+                }
                 if (!CanOpenNewTrade(out _))
                     break;
 
@@ -574,6 +615,7 @@ public sealed class TraderService
 
                 var effectiveCfg = Filters with { RiskRewardRatio = TargetRr, MinRank = MinRank };
                 Candle[]? btcCandles = null;
+                var zSym = double.NaN;
                 if (string.Equals(effectiveCfg.Mode, "ZScore", StringComparison.OrdinalIgnoreCase))
                 {
                     if (symbol.Equals("BTCUSDT", StringComparison.OrdinalIgnoreCase)) continue;
@@ -587,6 +629,7 @@ public sealed class TraderService
                     }
                     if (QuantScalpStrategy.TryGetCurrentZScore(ltf.AsSpan(0, ltf.Length - 1), btcCandles.AsSpan(0, btcCandles.Length - 1), out var zDiag, Filters.ZWindow, Filters.BetaAdjust))
                     {
+                        zSym = zDiag;
                         var entryZ = (double)Filters.ZEntry;
                         var progress = entryZ > 0 ? Math.Min(100.0, Math.Round(Math.Abs(zDiag) / entryZ * 100.0, 0)) : 0.0;
                         cands.Add(new ZCandidate(symbol, Math.Round(zDiag, 2), Math.Round(Math.Abs(zDiag), 2), progress));
@@ -598,7 +641,7 @@ public sealed class TraderService
 
                 decimal? fundingRate = null;
                 try { fundingRate = await _market.GetFundingRateAsync(symbol, ct); }
-                catch (Exception ex) when (ex is not OperationCanceledException) { }
+                catch (Exception ex) when (ex is not OperationCanceledException) { ScanLogAdd($"⚠️ {symbol}: фандинг недоступен — {ex.Message}", ScannerLogCategory.Error, symbol); }
 
                 var signal = _strategy.Analyze(
                     symbol,
@@ -612,21 +655,39 @@ public sealed class TraderService
                     btcLtf: btcCandles is null ? default : btcCandles.AsSpan(0, btcCandles.Length - 1),
                     fundingRate: fundingRate);
 
-                if (signal is null) continue;
+                if (signal is null)
+                {
+                    // Z дошёл до порога входа, но сетап не прошёл: разворот свечи, режим BTC, стоп/комиссии или ранг.
+                    if (!double.IsNaN(zSym) && Math.Abs(zSym) >= (double)Filters.ZEntry)
+                        ScanLogAdd($"❌ {symbol}: |Z|={Math.Abs(zSym):F2} достиг порога, но вход отклонён фильтрами (разворот, режим BTC, стоп/комиссии или ранг ниже {MinRank})", ScannerLogCategory.Scanner, symbol);
+                    continue;
+                }
+
+                var sideName = string.Equals(signal.Side, "Buy", StringComparison.OrdinalIgnoreCase) ? "Long" : "Short";
+                ScanLogAdd($"🎯 Сигнал {symbol} {sideName}, ранг {signal.Rank} (score {signal.Confidence})", ScannerLogCategory.Action, symbol);
 
                 if (_options.UseCorrelationGuard)
                 {
                     var sameDirCount = _positions.Values.Count(p => string.Equals(p.Side, signal.Side, StringComparison.OrdinalIgnoreCase));
                     if (sameDirCount >= MaxSameDirectionPositions)
+                    {
+                        ScanLogAdd($"❌ {symbol} {sideName}: отклонён, уже {sameDirCount} поз. в эту сторону (лимит {MaxSameDirectionPositions})", ScannerLogCategory.Scanner, symbol);
                         continue;
+                    }
                 }
 
                 if (IsAutoMode)
                 {
-                    await OpenPositionFromSignalAsync(signal, ct);
+                    ScanLogAdd($"📤 {symbol} {sideName}: выставляю {(UseMakerEntry ? "лимитный ордер (maker)" : "рыночный ордер")}", ScannerLogCategory.Action, symbol);
+                    var openedNow = await OpenPositionFromSignalAsync(signal, ct);
+                    if (openedNow)
+                        ScanLogAdd($"✅ {symbol} {sideName}: позиция открыта", ScannerLogCategory.Action, symbol);
+                    else
+                        ScanLogAdd($"⚠️ {symbol} {sideName}: ордер не исполнен или отклонён", ScannerLogCategory.Error, symbol);
                 }
                 else
                 {
+                    ScanLogAdd($"📨 {symbol} {sideName}: сигнал ждёт подтверждения", ScannerLogCategory.Action, symbol);
                     var item = new PendingSignalItem(Guid.NewGuid().ToString("N")[..12], signal, DateTime.UtcNow);
                     _pendingSignals[item.Id] = item;
                     OnSignalQueued?.Invoke(UserId, item);
@@ -636,11 +697,25 @@ public sealed class TraderService
             catch (Exception ex)
             {
                 _logger.LogWarning("User {UserId}: ошибка анализа {Symbol}: {Message}", UserId, symbol, ex.Message);
+                ScanLogAdd($"❌ {symbol}: ошибка анализа — {ex.Message}", ScannerLogCategory.Error, symbol);
             }
             finally
             {
                 symLock.Release();
             }
+        }
+
+        if (scannedNow > 0)
+        {
+            ScanLogAdd($"🔍 Свеча {DateTime.UtcNow:HH:mm}: проверено пар {scannedNow}"
+                + (bestZSym is not null ? $", ближе всех {bestZSym} |Z|={Math.Abs(bestZ):F2} (порог {Filters.ZEntry})" : "")
+                + (cands.Count > 1 ? " · топ-3: " + string.Join(", ", cands.OrderByDescending(c => c.AbsZ).Take(3).Select(c => $"{c.Symbol} {c.ZScore:+0.00;-0.00} ({c.ProgressPct:F0}%)")) : ""));
+        }
+        else if (IsScannerActive)
+        {
+            var nowU = DateTime.UtcNow;
+            var nextBar = new DateTime((nowU.Ticks / ltfDur.Ticks + 1) * ltfDur.Ticks, DateTimeKind.Utc);
+            ScanLogAdd($"⏱ Ждёт закрытия свечи {lowerTf}, следующая в {nextBar:HH:mm} UTC");
         }
 
         if (scannedNow > 0)
@@ -859,7 +934,10 @@ public sealed class TraderService
     private async Task<bool> OpenPositionFromSignalAsync(TradingSignal signal, CancellationToken ct)
     {
         if (!TryReserveTradeSlot())
+        {
+            ScanLogAdd($"❌ {signal.Symbol}: вход пропущен — дневной лимит сделок или дневной лимит убытка", ScannerLogCategory.Error, signal.Symbol);
             return false;
+        }
         var reserved = true;
         try
         {
@@ -869,7 +947,10 @@ public sealed class TraderService
             var sl = spec.RoundPrice(signal.StopLoss);
             var tp = spec.RoundPrice(signal.TakeProfit);
             if (buy ? entryTarget <= sl || tp <= entryTarget : entryTarget >= sl || tp >= entryTarget)
+            {
+                ScanLogAdd($"❌ {signal.Symbol}: уровни SL/TP не согласованы с входом после округления тиксэйза — вход пропущен", ScannerLogCategory.Error, signal.Symbol);
                 return false;
+            }
 
             var effectiveRiskUsdt = await GetEffectiveRiskUsdtAsync(signal.Side, signal.Rank, ct);
             if (effectiveRiskUsdt <= 0m)
@@ -877,7 +958,10 @@ public sealed class TraderService
             var rawQty = TradingCosts.CalcQty(effectiveRiskUsdt, entryTarget, sl, UseMakerEntry);
             var qty = spec.FloorQty(rawQty);
             if (qty <= 0)
+            {
+                ScanLogAdd($"❌ {signal.Symbol}: расчётный объём меньше минимального лота (шаг {spec.QtyStep}, минимум {spec.MinOrderQty}) — вход пропущен", ScannerLogCategory.Error, signal.Symbol);
                 return false;
+            }
 
             var tradeMode = Mode;
             var isPaper = tradeMode == TradingMode.Paper || _tradeClient is null;
@@ -892,6 +976,7 @@ public sealed class TraderService
                     {
                         _logger.LogWarning("User {UserId} [{Mode}]: нет свободной маржи для {Symbol} (доступно {Avail:F2} USDT, плечо x{Lev})",
                             UserId, tradeMode, signal.Symbol, available, leverage);
+                        ScanLogAdd($"❌ {signal.Symbol}: недостаточно свободной маржи (доступно {available:F2} USDT) — вход пропущен", ScannerLogCategory.Error, signal.Symbol);
                         return false;
                     }
                     if (qty > maxQty)
@@ -903,6 +988,7 @@ public sealed class TraderService
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     _logger.LogWarning("User {UserId} [{Mode}]: не удалось проверить маржу {Symbol}: {Msg}", UserId, tradeMode, signal.Symbol, ex.Message);
+                    ScanLogAdd($"❌ {signal.Symbol}: ошибка проверки маржи — {ex.Message}", ScannerLogCategory.Error, signal.Symbol);
                     return false;
                 }
             }
@@ -918,7 +1004,10 @@ public sealed class TraderService
                         signal.Symbol, signal.Side, qty, entryTarget, sl, tp, postOnly: true, ct);
                     var filled = await WaitForMakerFillAsync(signal.Symbol, orderId, ct);
                     if (filled.CumQty <= 0)
+                    {
+                        ScanLogAdd($"❌ {signal.Symbol}: лимитный ордер не исполнен за {MakerTimeoutSeconds}с и отменён — входа нет", ScannerLogCategory.Error, signal.Symbol);
                         return false;
+                    }
                     actualQty = spec.FloorQty(filled.CumQty);
                     if (actualQty <= 0) return false;
                     if (filled.AvgPrice > 0) actualEntry = filled.AvgPrice;
@@ -968,7 +1057,8 @@ public sealed class TraderService
                 OpenedAt = DateTime.UtcNow,
                 IsPaper = isPaper,
                 InitialRiskDistance = riskDist,
-                PartialTaken = false
+                PartialTaken = false,
+                MakerEntry = UseMakerEntry
             };
             AddPosition(pos);
             reserved = false;
@@ -979,6 +1069,7 @@ public sealed class TraderService
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogWarning("User {UserId}: не удалось открыть {Symbol}: {Message}", UserId, signal.Symbol, ex.Message);
+            ScanLogAdd($"❌ {signal.Symbol}: ошибка выставления ордера — {ex.Message}", ScannerLogCategory.Error, signal.Symbol);
             return false;
         }
         finally
@@ -1062,14 +1153,19 @@ public sealed class TraderService
         pos.Quantity = remQty;
         pos.PartialTaken = true;
         var buy = string.Equals(pos.Side, "Buy", StringComparison.OrdinalIgnoreCase);
-        var partialPnl = (buy ? currentPrice - pos.EntryPrice : pos.EntryPrice - currentPrice) * closeQty;
-        var fee = (pos.EntryPrice + currentPrice) * closeQty * TradingCosts.TakerFee;
-        partialPnl -= fee;
+        var partialGross = (buy ? currentPrice - pos.EntryPrice : pos.EntryPrice - currentPrice) * closeQty;
+        // Честные издержки закрытой части: входная нога по ставке входа (maker/taker + слипиц для taker),
+        // выходная — всегда рыночная (taker + слипиц).
+        var entryFeeRate = pos.MakerEntry ? TradingCosts.MakerFee : TradingCosts.TakerFee;
+        var fee = pos.EntryPrice * closeQty * (entryFeeRate + (pos.MakerEntry ? 0m : TradingCosts.TakerSlippagePct))
+            + currentPrice * closeQty * (TradingCosts.TakerFee + TradingCosts.TakerSlippagePct);
+        var partialPnl = partialGross - fee;
         await SaveTradeRecordAsync(
             pos.Symbol, pos.Side, closeQty, pos.EntryPrice, currentPrice, partialPnl,
             pos.OpenedAt, DateTime.UtcNow, $"{pos.Reason} [Partial +{Filters.PartialTakeProfitR:0.0}R]", pos.IsPaper, pos.IsPaper ? TradingMode.Paper : Mode, ct);
                 RecordClosedPnlR(partialPnl);
         await UpdateOpenTradeRecordAsync(pos, ct);
+        ScanLogAdd($"✂️ {pos.Symbol}: частичная фиксация {Filters.PartialCloseFraction * 100m:F0}% объёма по {currentPrice}, PnL {partialPnl:F2}$ (остаток {remQty})", ScannerLogCategory.Action, pos.Symbol);
     }
 
     private async Task UpdateAdaptiveStopLossAsync(Position pos, decimal price, decimal currentR, decimal riskDist, CancellationToken ct)
@@ -1079,8 +1175,20 @@ public sealed class TraderService
         decimal desiredSl = pos.StopLoss;
         if (pos.PartialTaken)
         {
-            var feeBuffer = pos.EntryPrice * (TradingCosts.MakerFee + TradingCosts.TakerFee);
-            desiredSl = spec.RoundPrice(buy ? pos.EntryPrice + feeBuffer : pos.EntryPrice - feeBuffer);
+            // Безубыток после частичной фиксации:
+            // 1) триггер = уровень фикса + подушка 0.2R (раньше было жёсткое 1.3R: при PartialTakeProfitR=0.5
+            //    цена отрабатывала 0.8R обратно к старому стопу — главный источник Max DD после фикса);
+            // 2) буфер комиссий считает обе ноги честно: ставка входа (maker/taker) + taker-выход + слипиц,
+            //    с делением на (1 − costRate), чтобы стоп гарантированно покрывал издержки остатка.
+            var posRr = riskDist > 0 ? Math.Abs(pos.TakeProfit - pos.EntryPrice) / riskDist : 99m;
+            var triggerR = Math.Min(Filters.PartialTakeProfitR, posRr * 0.75m) + 0.2m;
+            if (currentR >= triggerR)
+            {
+                var entryFeeRate = pos.MakerEntry ? TradingCosts.MakerFee : TradingCosts.TakerFee;
+                var costRate = entryFeeRate + TradingCosts.TakerFee + TradingCosts.TakerSlippagePct;
+                var feeBuffer = pos.EntryPrice * costRate / (1m - costRate);
+                desiredSl = spec.RoundPrice(buy ? pos.EntryPrice + feeBuffer : pos.EntryPrice - feeBuffer);
+            }
         }
         var improvesSl = buy ? desiredSl > pos.StopLoss : desiredSl < pos.StopLoss;
         if (!improvesSl) return;
@@ -1099,6 +1207,7 @@ public sealed class TraderService
         }
                 pos.StopLoss = desiredSl;
         await UpdateOpenTradeRecordAsync(pos, ct);
+        ScanLogAdd($"🛡 {pos.Symbol}: стоп перенесён на {desiredSl} (безубыток с буфером комиссий, R={currentR:F2})", ScannerLogCategory.Action, pos.Symbol);
     }
 
     private async Task CheckTimeStopAsync(Position pos, Candle[] ltf, TimeSpan ltfDur, CancellationToken ct)
@@ -1169,7 +1278,11 @@ public sealed class TraderService
 
         var buy = string.Equals(pos.Side, "Buy", StringComparison.OrdinalIgnoreCase);
         var gross = (buy ? exitPrice - pos.EntryPrice : pos.EntryPrice - exitPrice) * pos.Quantity;
-        var fees = (pos.EntryPrice + exitPrice) * pos.Quantity * TradingCosts.TakerFee;
+        // Издержки по обеим ногам: вход — maker/taker по факту входа (+ слипиц только для taker),
+        // выход всегда рыночный (taker + слипиц). Раньше обе ноги считались тейкерскими даже при maker-входе.
+        var entryFeeRate = pos.MakerEntry ? TradingCosts.MakerFee : TradingCosts.TakerFee;
+        var fees = pos.EntryPrice * pos.Quantity * (entryFeeRate + (pos.MakerEntry ? 0m : TradingCosts.TakerSlippagePct))
+            + exitPrice * pos.Quantity * (TradingCosts.TakerFee + TradingCosts.TakerSlippagePct);
         var netPnl = gross - fees;
         if (!pos.IsPaper && realPnl is null && _tradeClient is not null)
         {
@@ -1192,6 +1305,7 @@ public sealed class TraderService
         await CloseOrInsertTradeRecordAsync(pos, exitPrice, netPnl, fullReason, pos.IsPaper ? TradingMode.Paper : Mode, ct);
         RecordClosedPnlR(netPnl);
         TrackSymbolStreak(pos.Symbol, netPnl);
+        ScanLogAdd($"{(netPnl >= 0 ? "🟢" : "🔴")} {pos.Symbol}: закрытие «{closeReason}» по {exitPrice}, PnL {netPnl:F2}$ ({(pos.IsPaper ? "PAPER" : Mode)})", ScannerLogCategory.Action, pos.Symbol);
         OnPositionClosed?.Invoke(UserId, pos);
     }
     private async Task ReconcileLivePositionsAsync(bool restoreMissing, CancellationToken ct)
@@ -1272,6 +1386,7 @@ public sealed class TraderService
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogWarning("User {UserId} [{Mode}]: ошибка сверки позиций: {Message}", UserId, Mode, ex.Message);
+            ScanLogAdd($"❌ Сверка: ошибка сверки позиций с биржей — {ex.Message}", ScannerLogCategory.Error, "");
         }
         finally
         {
@@ -1324,6 +1439,7 @@ public sealed class TraderService
         var pnl = await GetBudgetPnlAsync(ct);
         if (pnl <= -RiskBudgetUsdt || RiskBudgetUsdt + pnl < risk)
         {
+            ScanLogAdd($"🛑 Вход отклонён: бюджет риска исчерпан (PnL {pnl:F2}$ при бюджете {RiskBudgetUsdt:F2}$, ставка {risk:F2}$)", ScannerLogCategory.Error);
             if (IsScannerActive)
             {
                 IsScannerActive = false;

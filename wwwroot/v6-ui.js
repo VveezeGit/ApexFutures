@@ -10,11 +10,6 @@
   }
   function boot() {
     document.querySelectorAll('#bottomDock button').forEach(btn => { btn.onclick = () => activateTab(btn.dataset.tab); });
-    const isMob = document.body.classList.contains('mob-mode');
-    const brand = document.querySelector('.sidebar-brand') || document.querySelector('.sidebar > div:first-child');
-    if (brand && !brand.classList.contains('nav-list')) {
-      brand.style.display = isMob ? 'none' : '';
-    }
     const tfCard = document.querySelector('#tfChips')?.closest('.card');
     if (tfCard && !document.getElementById('modeChipsCard')) {
       const c = document.createElement('div');
@@ -29,8 +24,7 @@
         const b = e.target.closest('[data-rr]');
         if (b && typeof setSetting === 'function') setSetting({ mode: 'ZScore', targetRr: Number(b.dataset.rr) }, null, 'Целевой R:R 1:' + b.dataset.rr);
       };
-    }
-    const runBtn = document.getElementById('btRunBtn');
+    }    const runBtn = document.getElementById('btRunBtn');
     if (runBtn && !document.getElementById('btSweepBtn')) {
       const sw = document.createElement('button');
       sw.id = 'btSweepBtn'; sw.type = 'button'; sw.className = 'btn';

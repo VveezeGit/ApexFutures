@@ -4,9 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#0d121b">
-<title>APEX FUTURES · Terminal</title>
+<title>APEX QUANT · Terminal</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://w3.org' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230b0f17'/%3E%3Cpath d='M32 10L52 50H41L32 31L23 50H12L32 10Z' fill='%2300f5a0'/%3E%3C/svg%3E">
-<script src="https://telegram.org"></script>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
 :root{color-scheme:dark;--bg:#070a0f;--bg2:#0d121b;--card:#111723;--card2:#161e2e;--brd:rgba(255,255,255,.09);--brd2:rgba(255,255,255,.16);--txt:#eef2f8;--mut:#7f8ea3;--grn:#00f5a0;--grn2:rgba(0,245,160,.12);--cyn:#00d9f5;--red:#ff4d6d;--red2:rgba(255,77,109,.14);--gld:#f5b700;--gld2:rgba(245,183,0,.14);--mono:Consolas,monospace;--sans:'Segoe UI',sans-serif}
 *{box-sizing:border-box;margin:0;padding:0}body{background:var(--bg);color:var(--txt);font-family:var(--sans);font-size:14px;min-height:100vh}
@@ -55,17 +55,15 @@ button,.chip,.btn,select,summary,.cbx{touch-action:manipulation}
 body.mob-mode{min-height:100dvh;overscroll-behavior-y:none}
 body.mob-mode .app-shell{flex-direction:column;min-height:100dvh}
 body.mob-mode .sidebar{position:fixed;top:auto;bottom:0;left:0;right:0;width:100%;height:auto;flex-direction:row;padding:0 0 env(safe-area-inset-bottom);border-right:none;border-top:1px solid var(--brd2);z-index:35;background:rgba(13,18,27,.96);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
-body.mob-mode .sidebar-brand,
-body.mob-mode .sidebar>div:first-child{display:none!important}
+body.mob-mode .sidebar>div:first-child{display:none}
 body.mob-mode .nav-list{flex-direction:row;margin:0;gap:0;width:100%;flex:1}
-body.mob-mode .nav-list button{flex:1 1 0;min-width:0;flex-direction:column;justify-content:center;gap:3px;padding:7px 1px 6px;border-radius:0;border:none;font-size:10px;line-height:1.1;text-align:center;min-height:56px;position:relative;overflow:hidden}
-body.mob-mode .nav-list button span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
-body.mob-mode .nav-list button i{font-size:18px;line-height:1}
+body.mob-mode .nav-list button{flex:1;min-width:0;flex-direction:column;justify-content:center;gap:2px;padding:8px 2px 7px;border-radius:0;border:none;font-size:10px;text-align:center;min-height:56px;position:relative}
+body.mob-mode .nav-list button i{font-size:19px;line-height:1}
 body.mob-mode .nav-list button.active{background:transparent;color:var(--grn)}
 body.mob-mode .nav-list button.active::before{content:"";position:absolute;top:0;left:22%;right:22%;height:2px;border-radius:0 0 3px 3px;background:var(--grn)}
-body.mob-mode .nav-list .lg,body.mob-mode .nav-list .pill{display:none!important}
-body.mob-mode .nav-list .sh{display:block!important}
-body.mob-mode .nav-list .nav-badge{position:absolute;top:4px;left:calc(50% + 7px);margin:0;font-size:9px;padding:0 4px;line-height:1.3}
+body.mob-mode .nav-list .lg,body.mob-mode .nav-list .pill{display:none}
+body.mob-mode .nav-list .sh{display:inline}
+body.mob-mode .nav-list .nav-badge{position:absolute;top:3px;left:calc(50% + 6px);margin:0;font-size:9px;padding:0 5px}
 body.mob-mode .main-area{margin-left:0}
 body.mob-mode .topbar{height:auto;padding:calc(8px + env(safe-area-inset-top)) 12px 8px;flex-direction:column;align-items:stretch;gap:8px}
 body.mob-mode .topbar-right{order:-1;display:flex;gap:8px;width:100%;flex-wrap:nowrap}
@@ -108,10 +106,85 @@ body.mob-mode .modal-center{align-items:flex-end;padding:0}
 body.mob-mode .modal-center .card{max-width:none;margin:0;border-radius:18px 18px 0 0;padding-bottom:calc(18px + env(safe-area-inset-bottom))}
 body.mob-mode #toast{left:12px;right:12px;bottom:calc(72px + env(safe-area-inset-bottom))}
 body.mob-mode.kb .sidebar{display:none}body.mob-mode.kb .workspace{padding-bottom:16px}
+
+
+/* ===== Оформление (тема из дизайн-макета) ===== */
+.btn-acc{background:var(--acc-soft);color:var(--acc);border-color:var(--acc-line)}
+.btn-acc:hover{background:var(--acc-soft);border-color:var(--acc);box-shadow:0 0 18px rgba(0,0,0,.3),0 0 14px var(--acc-soft)}
+.btn.big{padding:11px 20px;font-size:13px;letter-spacing:.04em}
+.card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px}
+.card-head h2{font-size:12.5px;font-weight:700;letter-spacing:.18em;text-transform:uppercase}
+.card-head h2.big{font-size:15px;letter-spacing:.02em;text-transform:none}
+.note{font-size:11.5px;color:var(--mut);line-height:1.5}
+/* ---------- стратегия / оформление ---------- */
+  .theme-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;margin-top:12px}
+.theme-card{
+    position:relative;display:flex;flex-direction:column;gap:7px;align-items:flex-start;
+    border:1px solid var(--line);border-radius:13px;background:rgba(255,255,255,.02);
+    padding:13px 14px;cursor:pointer;font-family:inherit;text-align:left;
+    transition:border-color .3s,background .3s,transform .25s;
+  }
+.theme-card:hover{transform:translateY(-2px);border-color:var(--line-hi)}
+.theme-card.active{border-color:var(--acc-line);background:var(--acc-soft)}
+.tc-dots{display:flex;gap:6px}
+.tc-dots i{width:16px;height:16px;border-radius:50%;display:block}
+.tc-name{font-size:12.5px;font-weight:700;color:var(--text)}
+.tc-desc{font-size:10.5px;color:var(--mut);line-height:1.4}
+.tc-check{
+    position:absolute;top:9px;right:10px;width:18px;height:18px;border-radius:50%;
+    background:var(--acc);color:#04110b;font-size:11px;font-weight:900;
+    display:none;align-items:center;justify-content:center;
+  }
+.theme-card.active .tc-check{display:flex;animation:rise .3s both}
+.custom-box{border-top:1px solid var(--line);margin-top:16px}
+.pick-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(158px,1fr));gap:9px}
+.pick{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:11px;
+    padding:7px 10px;background:rgba(255,255,255,.02);cursor:pointer;transition:border-color .25s}
+.pick:hover{border-color:var(--line-hi)}
+.pick span{font-size:10px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);flex:none}
+.pick input[type=color]{width:26px;height:26px;border:none;border-radius:7px;background:none;cursor:pointer;padding:0;flex:none}
+.pick input[type=color]::-webkit-color-swatch-wrapper{padding:2px}
+.pick input[type=color]::-webkit-color-swatch{border:1px solid var(--line-hi);border-radius:5px}
+.pick b{font-size:10.5px;color:var(--mut);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.theme-fade,.theme-fade *{transition:background-color .4s ease,border-color .4s ease,color .4s ease!important}
+</style>
+<style>
+/* ===== Логи сканера ===== */
+.logs-list{display:flex;flex-direction:column;gap:4px;max-height:62vh;overflow-y:auto;font-family:var(--mono);font-size:12px}
+.log-row{display:flex;gap:8px;align-items:baseline;padding:6px 9px;border-radius:8px;background:rgba(255,255,255,.02);border-left:3px solid var(--brd2)}
+.log-row .lt{color:var(--mut);flex:none}
+.log-row .lsym{flex:none;font-weight:700;color:var(--cyn)}
+.log-row .lmsg{word-break:break-word;min-width:0}
+.log-row.err{border-left-color:var(--red);background:rgba(255,77,109,.07)}
+.log-row.err .lmsg{color:#ff9db0}
+.log-row.act{border-left-color:var(--grn);background:rgba(0,245,160,.05)}
+.log-row.act .lmsg{color:#8ff5cf}
+.seg button.tier-locked::after{content:" 🔒";font-size:10px;opacity:.85}
+
+/* ===== Новый UI (Beta): изолированные стили под body[data-ui="v2"] ===== */
+body[data-ui="v2"]{--bg:#060b12;--bg2:#0a1522;--card:rgba(56,189,248,.05);--card2:rgba(56,189,248,.09);--brd:rgba(56,189,248,.12);--brd2:rgba(56,189,248,.25);--txt:#e6f1fa;--mut:#7e93a8;--grn:#2dd4bf;--grn2:rgba(45,212,191,.12);--cyn:#38bdf8;--red:#ff5d73;--red2:rgba(255,93,115,.14);--gld:#fbbf24;--gld2:rgba(251,191,36,.14)}
+body[data-ui="v2"] #v2Wave{display:block}
+body[data-ui="v2"] .app-shell,body[data-ui="v2"] .auth-wrap{position:relative;z-index:1}
+body[data-ui="v2"] .card{background:linear-gradient(160deg,rgba(56,189,248,.07),rgba(10,21,34,.62));border-radius:18px;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 10px 34px rgba(2,8,18,.45)}
+body[data-ui="v2"] .sidebar{background:rgba(6,11,18,.82);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
+body[data-ui="v2"].mob-mode .sidebar{background:rgba(6,11,18,.92)}
+body[data-ui="v2"] .topbar{background:rgba(6,11,18,.72);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+body[data-ui="v2"] .btn{border-radius:12px;background:rgba(56,189,248,.07)}
+body[data-ui="v2"] .btn-primary{background:linear-gradient(135deg,#2dd4bf,#38bdf8);color:#04130d}
+body[data-ui="v2"] .chip{border-radius:99px}
+body[data-ui="v2"] .chip.on{background:rgba(45,212,191,.14);border-color:rgba(45,212,191,.5)}
+body[data-ui="v2"] .pill{background:rgba(56,189,248,.08)}
+body[data-ui="v2"] .kpi{background:rgba(56,189,248,.05);border-radius:14px}
+body[data-ui="v2"] .nav-list button.active{background:rgba(45,212,191,.1);border-color:rgba(45,212,191,.3)}
+body[data-ui="v2"] .inp{background:rgba(6,11,18,.6);border-radius:12px}
+body[data-ui="v2"] .modal,body[data-ui="v2"] .drawer,body[data-ui="v2"] .modal-center .card{background:rgba(10,21,34,.94);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border-radius:20px}
+body[data-ui="v2"] .lock-row{background:rgba(56,189,248,.05)}
+body[data-ui="v2"] .log-row{background:rgba(56,189,248,.04)}
+#v2Wave{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;display:none}
 </style>
 </head>
-<body><div id="authScreen" class="auth-wrap"><div class="auth-box">
-  <div style="font-size:18px;font-weight:800;margin-bottom:16px">▲ APEX FUTURES <span class="pill green">0.8 beta</span></div>
+<body><canvas id="v2Wave" aria-hidden="true"></canvas><div id="authScreen" class="auth-wrap"><div class="auth-box">
+  <div style="font-size:18px;font-weight:800;margin-bottom:16px">▲ APEX QUANT <span class="pill green">0.8 beta</span></div>
   <div id="tgAutoAuthStatus" class="note hidden">Авторизация через Telegram...</div>
   <div class="seg" style="margin-bottom:14px"><button id="tabLogin" class="active green" type="button">Вход</button><button id="tabReg" type="button">Регистрация</button></div>
   <input id="authUser" class="inp" placeholder="Логин"><input id="authPass" class="inp" type="password" placeholder="Пароль"><input id="authRecKey" class="inp hidden" placeholder="Ключ восстановления">
@@ -123,23 +196,27 @@ body.mob-mode.kb .sidebar{display:none}body.mob-mode.kb .workspace{padding-botto
 
 <div id="mainScreen" class="app-shell hidden">
   <aside class="sidebar">
-    <div class="sidebar-brand" style="display:flex;align-items:center;gap:10px;padding:4px 6px">
+    <div style="display:flex;align-items:center;gap:10px;padding:4px 6px">
       <div style="width:36px;height:36px;border-radius:10px;background:var(--grn2);border:1px solid rgba(0,245,160,.35);display:flex;align-items:center;justify-content:center;color:var(--grn);font-weight:900">▲</div>
-      <div><div style="font-weight:800;font-size:15px">APEX FUTURES</div><div id="wsMeta" class="muted" style="font-size:11px">Bybit V5</div></div>
+      <div><div style="font-weight:800;font-size:15px">APEX QUANT</div><div id="wsMeta" class="muted" style="font-size:11px">Bybit V5</div></div>
     </div>
     <nav id="bottomDock" class="nav-list">
       <button data-tab="terminal" class="active" type="button"><i>⚡</i><span>Терминал</span></button>
       <button data-tab="analytics" type="button"><i>📈</i><span class="lg">Аналитика и тест</span><span class="sh">Аналитика</span></button>
       <button data-tab="journal" type="button"><i>📒</i><span>Журнал</span><span id="dockJournalCnt" class="nav-badge hidden">0</span></button>
+      <button data-tab="logs" type="button"><i>🧾</i><span class="lg">Логи сканера</span><span class="sh">Логи</span></button>
       <button data-tab="settings" type="button"><i>⚙</i><span>Стратегия</span></button>
+      <button data-tab="style" type="button"><i>🎨</i><span class="lg">Оформление</span><span class="sh">Стиль</span></button>
       <button data-tab="changelog" type="button"><i>📜</i><span class="lg">Обновления</span><span class="sh">Обновл.</span><span class="pill green">0.8 beta</span></button>
       <button data-tab="profile" type="button"><i>👤</i><span class="lg">Профиль и API</span><span class="sh">Профиль</span></button>
     </nav>
     <div id="dockActions" class="dock-actions" style="border-top:1px solid var(--brd);padding-top:12px;display:flex;gap:8px">
       <button id="soundBtn" class="btn" style="flex:1" type="button">🔊</button>
+      <button id="uiModeBtn" class="btn" style="flex:1" type="button" title="Сменить оформление: Классический / Новый UI (Beta)">🎨</button>
       <button id="killBtn" class="btn btn-danger" style="flex:2" type="button">🛑 PANIC</button>
     </div>
   </aside>
+
   <div class="main-area">
     <header class="topbar">
       <div class="topbar-left">
@@ -156,6 +233,7 @@ body.mob-mode.kb .sidebar{display:none}body.mob-mode.kb .workspace{padding-botto
         <div id="termKpis" class="grid g4" style="margin-bottom:16px"></div>
         <div class="term-grid">
           <div>
+            <div id="scanLogCard" class="card"><b style="display:block;margin-bottom:8px">Что делает сканер</b><div id="scanLogList" class="muted" style="font-size:12px;line-height:1.5">—</div></div>
             <div id="signalCard" class="card hidden">
               <div class="row" style="margin-bottom:10px"><div><span id="sigSide" class="side-long">LONG</span> <b id="sigSymbol">BTCUSDT</b> <span id="sigRank" class="rank-badge">A</span></div><div class="chips"><button id="btnAccept" class="btn btn-primary" type="button">✅ Принять</button><button id="btnSkip" class="btn" type="button">⏭ Пропустить</button></div></div>
               <div class="grid g4"><div class="lock-row"><span class="muted">Вход</span><b id="sigEntry" class="mono">—</b></div><div class="lock-row"><span class="muted">SL</span><b id="sigSl" class="mono err">—</b></div><div class="lock-row"><span class="muted">TP</span><b id="sigTp" class="mono ok">—</b></div></div>
@@ -168,7 +246,8 @@ body.mob-mode.kb .sidebar{display:none}body.mob-mode.kb .workspace{padding-botto
             <div class="card">
               <b style="display:block;margin-bottom:10px">Пульт исполнения</b>
               <div style="margin-bottom:10px"><div class="seg"><button id="modeAutoBtn" class="active green" type="button">⚡ АВТО</button><button id="modeSemiBtn" type="button">🎯 РУЧНОЙ</button></div><div id="modeHint" class="muted" style="font-size:12px;margin-top:4px"></div><div id="paperBalance" class="muted hidden" style="font-size:12px;margin-top:4px"></div></div>
-              <div style="margin-bottom:10px"><div class="seg"><button id="modePaperBtn" class="active green" type="button">📄 PAPER</button><button id="modeDemoBtn" type="button">🧪 DEMO</button><button id="modeLiveBtn" type="button">💰 LIVE</button></div><div id="liveHint" class="muted" style="font-size:12px;margin-top:4px"></div></div>
+              <div style="margin-bottom:10px"><div class="seg"><button id="modePaperBtn" class="active green" type="button">📄 PAPER</button><button id="modeDemoBtn" type="button">🧪 DEMO</button><button id="modeLiveBtn" type="button">💰 LIVE</button></div><div id="liveHint" class="muted" style="font-size:12px;margin-top:4px"></div>
+              <div id="modeLockPlate" class="note warn hidden" style="margin-top:8px">🔒 DEMO и LIVE доступны с тарифа PRO. <button id="modeLockGo" class="chip" type="button">Открыть «Профиль»</button></div></div>
               <div><div class="seg"><button id="makerOffBtn" class="active green" type="button">⚡ MARKET</button><button id="makerOnBtn" type="button">🧊 MAKER</button></div><div id="makerHint" class="muted" style="font-size:12px;margin-top:4px"></div></div>
             </div>
             <div class="card"><div class="row" style="margin-bottom:10px"><b>Последние сделки</b><span id="tradesCountBadge" class="pill">0</span></div><div id="tradesPreview"><div class="empty">Сделок пока нет</div></div></div>
@@ -181,13 +260,22 @@ body.mob-mode.kb .sidebar{display:none}body.mob-mode.kb .workspace{padding-botto
         <div class="card"><div class="row"><div><b>Исторический бэктест и Train / Test</b><div class="muted" style="font-size:12px">Проверка Z-Score за 90 дней на свечах Bybit</div></div><button id="openBt" class="btn btn-primary big" type="button">📊 Открыть бэктест</button></div></div>
         <div class="card"><div class="row"><b>Кривая доходности</b><span id="eqRange" class="muted mono"></span></div><div class="eq-box"><canvas id="eqCanvas"></canvas><div id="eqTip"></div></div></div>
         <div class="grid g2"><div class="card"><b>По монетам</b><div id="bySymbol"></div></div><div class="card"><b>По причинам</b><div id="byReason"></div></div></div>
-      </section>
-      <section id="pageJournal" class="page"><div class="card">
+      </section>      <section id="pageJournal" class="page"><div class="card">
         <div class="row" style="margin-bottom:10px"><div><b>Журнал сделок</b> <span id="journalSub" class="muted"></span></div><div class="chips"><button id="jSaveView" class="chip" type="button">💾 Вид</button><button id="jExport" class="chip" type="button">⬇ CSV</button></div></div>
         <div class="grid g4" style="margin-bottom:10px"><input id="jSearch" class="inp" style="margin:0" placeholder="Поиск..."><select id="jSide" class="inp" style="margin:0"><option value="all">Все</option><option value="Buy">Long</option><option value="Sell">Short</option></select><select id="jMode" class="inp" style="margin:0"><option value="all">Live+Paper</option><option value="live">Live</option><option value="paper">Paper</option></select><select id="jSort" class="inp" style="margin:0"><option value="date_desc">Новые</option><option value="pnl_desc">PnL ↓</option></select></div>
         <div class="row"><div class="chips"><select id="jViews" class="chip"></select><button id="jSelAll" class="chip" type="button">Все</button><button id="jSelNone" class="chip" type="button">Снять</button><button id="jExportSel" class="chip" type="button">⬇ Выбранные</button></div><span id="jSelCnt" class="muted"></span></div>
         <div class="tbl-wrap"><table class="tbl"><thead><tr><th></th><th class="s" data-sort="date">Дата</th><th class="s" data-sort="symbol">Пара</th><th>Сторона</th><th class="s" data-sort="pnl">PnL</th><th>Вход → Выход</th><th>Режим</th></tr></thead><tbody id="jBody"></tbody></table></div>
         <div id="jEmpty" class="empty">Сделок нет</div>
+      </div></section>
+
+      <section id="pageLogs" class="page"><div class="card">
+        <div class="row" style="margin-bottom:10px"><div><b>Логи сканера</b> <span id="logsSub" class="muted"></span></div>
+          <div class="chips"><button id="logsAuto" class="chip" type="button">⟳ Авто: выкл</button><button id="logsRefresh" class="chip" type="button">Обновить</button><button id="logsClear" class="chip" type="button">🗑 Очистить</button></div></div>
+        <div class="row" style="margin-bottom:10px;gap:8px;flex-wrap:wrap">
+          <div class="chips" id="logsCats"><button class="chip on" data-cat="ALL" type="button">Все</button><button class="chip" data-cat="ERROR" type="button">Ошибки</button><button class="chip" data-cat="ACTION" type="button">Действия</button><button class="chip" data-cat="SCANNER" type="button">Сканер</button></div>
+          <input id="logsSearch" class="inp" style="margin:0;max-width:230px" placeholder="Поиск по паре (BTC, ETH…)">
+        </div>
+        <div id="logsList" class="logs-list"><div class="empty">Журнал пуст — запустите сканер</div></div>
       </div></section>
 
       <section id="pageSettings" class="page"><div class="grid g2">
@@ -224,14 +312,40 @@ body.mob-mode.kb .sidebar{display:none}body.mob-mode.kb .workspace{padding-botto
         </div>
       </div></section>
 
+      <section id="pageStyle" class="page">
+      <div class="card">
+        <div class="card-head" style="margin-bottom:4px">
+          <h2 class="big">Оформление</h2>
+          <span class="pill green">5 тем + своя</span>
+        </div>
+        <div class="note">Выберите тему интерфейса или соберите свою палитру. Выбор хранится в этом браузере.</div>
+        <div class="theme-grid" id="themeGrid"></div>
+
+        <div class="custom-box">
+          <div class="label" style="margin:16px 0 10px">Своя палитра — собери под свой вкус</div>
+          <div class="pick-grid">
+            <label class="pick"><span>Фон</span><input type="color" id="cBg" value="#070a10"><b class="mono" id="cBgV">#070a10</b></label>
+            <label class="pick"><span>Акцент</span><input type="color" id="cAcc" value="#00f5a0"><b class="mono" id="cAccV">#00f5a0</b></label>
+            <label class="pick"><span>Акцент 2</span><input type="color" id="cAcc2" value="#ffb020"><b class="mono" id="cAcc2V">#ffb020</b></label>
+            <label class="pick"><span>Текст</span><input type="color" id="cText" value="#e8ecf4"><b class="mono" id="cTextV">#e8ecf4</b></label>
+            <label class="pick"><span>Приглуш.</span><input type="color" id="cMut" value="#8a93a6"><b class="mono" id="cMutV">#8a93a6</b></label>
+          </div>
+          <div class="row" style="margin-top:12px">
+            <button class="btn" id="btnRandom" type="button">🎲 Случайная палитра</button>
+            <button class="btn" id="btnApplyCustom" type="button">✨ Применить</button>
+            <button class="btn btn-acc" id="btnSaveCustom" type="button">💾 Сохранить под себя</button>
+          </div>
+          <div class="note" style="margin-top:10px">«Применить» — сразу перекрасить интерфейс в свою палитру. «Сохранить» — запомнит её в браузере: при следующем открытии появится отдельная карточка «Своя тема».</div>
+        </div>
+      </div>
+    </section>
       <section id="pageChangelog" class="page"><div class="card">
         <div class="row" style="margin-bottom:18px"><div><b style="font-size:18px">История обновлений · Путь к закрытому релизу</b><div class="muted" style="font-size:12px">Хронология развития терминала, инфраструктуры и торговой математики</div></div><span class="pill green">Текущая версия: 0.8 beta</span></div>
         <div class="ver-card latest"><div class="row"><b>0.8 beta — Математическое ядро Z-Score и десктопный терминал</b><span class="pill green">Актуальная · Финал перед ЗБТ</span></div><ul class="ver-list"><li>Модель парного возврата к средней <b>Z-Score (Alt / BTC)</b> по 12 ликвидным парам Bybit.</li><li>Подтверждённый статистический перевес на 90 днях истории (<b>+45.5 R, PF 1.30</b>) и валидация <b>Train / Test</b>.</li><li>Десктопный интерфейс терминала: боковая панель навигации, глубокая аналитика сессий и монет.</li><li><b>Статус:</b> осталось пару итераций до первого закрытого релиза (1.0 Closed Release).</li></ul></div>
         <div class="ver-card"><div class="row"><b>0.4 – 0.7 beta — Переработка математики, свечные модели и бэктестер</b><span class="pill">Пройдено</span></div><ul class="ver-list"><li>Проверка свечных паттернов Нисона, зон FVG, снятия суточной ликвидности и честный симулятор комиссий Bybit.</li></ul></div>
         <div class="ver-card"><div class="row"><b>0.3 beta — Система подписок, админ-панель и права доступа</b><span class="pill">Пройдено</span></div><ul class="ver-list"><li>Тарифы и подписки, панель администратора, аудит действий и права суперпользователей.</li></ul></div>
         <div class="ver-card"><div class="row"><b>0.2 beta — Переход с тиков на свечи, локальная БД и коннект</b><span class="pill">Пройдено</span></div><ul class="ver-list"><li>Перевод сканера на закрытие свечей, локальная БД SQLite, стабильное соединение с Bybit V5 и Telegram.</li></ul></div>
-      </div></section>
-      <section id="pageProfile" class="page"><div class="grid g2">
+      </div></section>      <section id="pageProfile" class="page"><div class="grid g2">
         <div>
           <div class="card"><div class="row" style="margin-bottom:10px"><div><b id="profName">—</b><div id="profSubStatus" class="muted" style="font-size:12px"></div></div><span id="profPlanBadge" class="pill green">—</span></div><div class="grid g2"><div class="lock-row"><span class="muted">Win Rate</span><b id="profWr" class="mono">0%</b></div><div class="lock-row"><span class="muted">Сделок</span><b id="profTrades" class="mono">0</b></div><div class="lock-row"><span class="muted">Результат</span><b id="profRr" class="mono">+0 R</b></div></div></div>
           <div class="card" id="budgetCard"><b style="display:block;margin-bottom:8px">Бюджет риска</b><div id="budgetInfo" class="muted" style="font-size:12px;margin-bottom:8px"></div><button id="btnResetBudget" class="btn" type="button">Сбросить виртуальный баланс</button> <button id="btnTestSignal" class="btn hidden" type="button">🧪 Тестовый сигнал PAPER</button></div>
@@ -239,6 +353,11 @@ body.mob-mode.kb .sidebar{display:none}body.mob-mode.kb .workspace{padding-botto
           <button id="btnLogout" class="btn btn-danger" style="width:100%" type="button">Выйти</button>
         </div>
         <div>
+          <div class="card"><b style="display:block;margin-bottom:8px">Оформление интерфейса</b>
+            <div class="seg" id="uiModeSeg"><button id="uiClassicBtn" class="active green" type="button">Классический UI</button><button id="uiV2Btn" type="button">Новый UI (Beta)</button></div>
+            <div class="chips" id="uiAccentChips" style="margin-top:8px"><button class="chip on" data-acc="cyan" type="button">💠 Сапфир</button><button class="chip" data-acc="indigo" type="button">🔮 Индиго</button><button class="chip" data-acc="emerald" type="button">🟢 Изумруд</button><button class="chip" data-acc="crimson" type="button">🔴 Багрянец</button></div>
+            <div class="muted" style="font-size:12px;margin-top:6px">Новый UI — экспериментальный дизайн с волновым фоном. Все функции и кнопки работают одинаково в обоих режимах; акценты применяются в новом UI.</div>
+          </div>
           <div class="card"><b>Тарифы</b><div id="plansList"></div></div>
           <div id="adminCard" class="card hidden"><div class="row" style="margin-bottom:8px"><b>Админка</b><span id="admRole" class="pill gold">ADMIN</span></div><select id="admPlan" class="inp"></select><input id="admTarget" class="inp" placeholder="Логин"><button id="btnAdmGrant" class="btn btn-primary" style="width:100%;margin-bottom:8px" type="button">Выдать</button><input id="admSearch" class="inp" placeholder="Поиск..."><div id="admUsers"></div><div id="admMsg"></div></div>
           <div id="adminAuditCard" class="card hidden"><div class="row" style="margin-bottom:8px"><b>Аудит</b><button id="btnAudit" class="chip" type="button">Обновить</button></div><div id="admAudit"></div></div>
@@ -255,6 +374,9 @@ body.mob-mode.kb .sidebar{display:none}body.mob-mode.kb .workspace{padding-botto
 <div id="viewNameModal" class="modal-center hidden"><div class="card"><b>Сохранить вид</b><div class="muted" style="margin:6px 0">Название (фильтры + сортировка)</div><input id="viewNameInput" class="inp" maxlength="40" autocomplete="off"><div class="row"><button id="viewNameOk" class="btn btn-primary" type="button">Сохранить</button><button id="viewNameCancel" class="btn" type="button">Отмена</button></div></div></div>
 <div id="confirmModal" class="modal-center hidden"><div class="card"><b id="confirmTitle">Подтвердите</b><div id="confirmText" class="muted" style="margin:8px 0"></div><div class="row"><button id="confirmOk" class="btn btn-danger" type="button">Да</button><button id="confirmCancel" class="btn" type="button">Нет</button></div></div></div>
 <div id="toast"><span id="toastMsg"></span><button id="toastAction" class="chip hidden" type="button"></button></div>
-<script src="app.js?v=2"></script>
+<script src="app.js"></script>
+<script src="v2-ui.js"></script>
+<script src="theme-ui.js"></script>
+
 </body>
 </html>

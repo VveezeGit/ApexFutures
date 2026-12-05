@@ -20,6 +20,12 @@ public sealed record BacktestBreakdown(
     IReadOnlyList<BacktestKiller> Killers,
     int MinReliableTrades);
 
+/// <summary>Статистическая проверка результата: отличается ли матожидание от нуля и какой просадки ждать на самом деле.</summary>
+public sealed record BacktestStats(
+    double TStat, double ExpectancyCiLow, double ExpectancyCiHigh,
+    double AvgWinR, double AvgLossR, double BreakevenWinRate,
+    double McDrawdownP50, double McDrawdownP95, double ProbProfit);
+
 public sealed record BacktestBaseline(int Trades, double WinRate, double ExpectancyR, double ProfitFactor, double EdgeR);
 
 public sealed record BacktestReport(
@@ -42,7 +48,8 @@ public sealed record BacktestReport(
     int SkippedByRules = 0,
     int RawSignals = 0,
     BacktestBreakdown? Breakdown = null,
-    BacktestBaseline? Baseline = null);
+    BacktestBaseline? Baseline = null,
+    BacktestStats? Stats = null);
 
 public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy strategy, BybitOptions options)
 {
@@ -237,10 +244,61 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
                 Math.Round(expectancy - rExp, 3));
         }
 
+        var stats = ComputeStats(accepted);
+
         return new BacktestReport(
             cfg.RiskRewardRatio, timeframePair, n, totalR, winRate, avgR, Math.Round(maxDd, 1), pf, expectancy,
             maxLoss, openAtEnd, fromUtc, toUtc, WithOrderBook: false, rows,
-            MinRank: userCfg.MinRank, SkippedByRules: skipped, RawSignals: rawTrades.Count, Breakdown: breakdown, Baseline: baseline);
+            MinRank: userCfg.MinRank, SkippedByRules: skipped, RawSignals: rawTrades.Count, Breakdown: breakdown, Baseline: baseline, Stats: stats);
+    }
+
+    /// <summary>
+    /// 95% доверительный интервал матожидания (нормальное приближение), безубыточный WR при фактических средних выигрыше и проигрыше,
+    /// и bootstrap по порядку сделок (1000 перемешиваний с возвращением): реалистичная просадка P50/P95 и доля прогонов с плюсом.
+    /// Фиксированный seed: один и тот же набор сделок даёт одинаковый отчёт.
+    /// </summary>
+    private static BacktestStats? ComputeStats(List<TradeStat> trades)
+    {
+        var n = trades.Count;
+        if (n < 10) return null;
+        var rs = trades.Select(t => t.R).ToArray();
+        var mean = rs.Average();
+        var variance = rs.Sum(x => (x - mean) * (x - mean)) / (n - 1);
+        var se = Math.Sqrt(variance / n);
+        var wins = rs.Where(x => x > 0).ToArray();
+        var losses = rs.Where(x => x <= 0).ToArray();
+        var avgWin = wins.Length > 0 ? wins.Average() : 0.0;
+        var avgLoss = losses.Length > 0 ? -losses.Average() : 0.0;
+        var be = avgWin + avgLoss > 0 ? 100.0 * avgLoss / (avgWin + avgLoss) : 0.0;
+
+        const int iters = 1000;
+        var rnd = new Random(20260101);
+        var dds = new double[iters];
+        var positive = 0;
+        for (var it = 0; it < iters; it++)
+        {
+            double eq = 0, peak = 0, dd = 0;
+            for (var k = 0; k < n; k++)
+            {
+                eq += rs[rnd.Next(n)];
+                if (eq > peak) peak = eq;
+                if (peak - eq > dd) dd = peak - eq;
+            }
+            dds[it] = dd;
+            if (eq > 0) positive++;
+        }
+        Array.Sort(dds);
+
+        return new BacktestStats(
+            TStat: se > 0 ? Math.Round(mean / se, 2) : 0,
+            ExpectancyCiLow: Math.Round(mean - 1.96 * se, 3),
+            ExpectancyCiHigh: Math.Round(mean + 1.96 * se, 3),
+            AvgWinR: Math.Round(avgWin, 2),
+            AvgLossR: Math.Round(avgLoss, 2),
+            BreakevenWinRate: Math.Round(be, 1),
+            McDrawdownP50: Math.Round(dds[iters / 2], 1),
+            McDrawdownP95: Math.Round(dds[(int)(0.95 * (iters - 1))], 1),
+            ProbProfit: Math.Round(100.0 * positive / iters, 1));
     }
 
     private static readonly string[] SessionNames = ["Азия 00–08", "Европа 08–13", "США 13–21", "Ночь 21–24"];

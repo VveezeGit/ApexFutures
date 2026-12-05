@@ -13,6 +13,7 @@ public sealed class TraderRegistry(
     BybitOptions options,
     EncryptionService crypto,
     SubscriptionService subscriptions,
+    ScannerLogService scannerLog,
     IServiceScopeFactory scopeFactory,
     ILoggerFactory loggerFactory)
 {
@@ -58,7 +59,7 @@ public sealed class TraderRegistry(
             if (_sessions.TryGetValue(userId, out existing))
                 return existing;
 
-            var session = new TraderService(userId, market, options, scopeFactory, loggerFactory.CreateLogger<TraderService>());
+            var session = new TraderService(userId, market, options, scopeFactory, loggerFactory.CreateLogger<TraderService>(), scannerLog);
             session.OnPositionIndexChanged = OnPositionIndexChanged;
             session.OnPositionOpened += (u, p) => OnPositionOpened?.Invoke(u, p);
             session.OnPositionClosed += (u, p) => OnPositionClosed?.Invoke(u, p);

@@ -34,6 +34,7 @@ let state = {
   isRunning: false, isAutoMode: true, liveMode: false, tradingMode: 'PAPER', useMakerEntry: false,
   timeframePair: '15m + 5m', minRank: 'B', targetRr: 2.0,
   wsConnected: false, lastTickSec: -1, mode: 'PAPER', hasKeys: false, hasLiveKeys: false, hasDemoKeys: false,
+  tier: null, // 0 = нет подписки, 1 = START, 2 = PRO и выше (приходит из /api/state и /api/profile)
   filters: { orderBook: true, sweep: true, rsi: true, macd: true },
   positions: [], pendingSignal: null
 };
@@ -299,7 +300,7 @@ function logout() {
 
 function switchTab(tab) {
   activeTab = tab;
-  ['terminal', 'analytics', 'journal', 'settings', 'changelog', 'profile'].forEach((t) => {
+  ['terminal', 'analytics', 'journal', 'logs', 'settings', 'style', 'changelog', 'profile'].forEach((t) => {
     const p = el('page' + t.charAt(0).toUpperCase() + t.slice(1));
     if (p) p.classList.toggle('on', t === tab);
   });
@@ -311,6 +312,8 @@ function switchTab(tab) {
     }
   });
   if (tab === 'profile') { loadProfile(); loadPlans(); }
+  if (tab === 'logs') { renderLogs(); startLogsAuto(); }
+  else stopLogsAuto();
   if (tab === 'analytics' || tab === 'journal') {
     refreshTrades().then(() => {
       if (activeTab === 'analytics') renderAnalytics();
@@ -398,6 +401,132 @@ async function refreshTrades() {
 
 function rankClass(r) { return 'rank-badge rank-' + String(r || 'C').replace('+', 'plus'); }
 
+// ===== Логи сканера (страница «Логи сканера») =====
+const logsState = {
+  cat: 'ALL',
+  symbol: '',
+  auto: localStorage.getItem('apex_logs_auto') === '1',
+  timer: null,
+  lastIds: new Set()
+};
+
+function renderLogsAutoBtn() {
+  const b = el('logsAuto');
+  if (!b) return;
+  b.textContent = logsState.auto ? '⟳ Авто: 3с' : '⟳ Авто: выкл';
+  b.classList.toggle('on', logsState.auto);
+}
+
+async function renderLogs() {
+  const box = el('logsList');
+  if (!box) return;
+  try {
+    const qs = '?category=' + encodeURIComponent(logsState.cat)
+      + '&limit=30'
+      + (logsState.symbol ? '&symbol=' + encodeURIComponent(logsState.symbol) : '');
+    const res = await apiFetch('/api/logs' + qs);
+    if (!res.ok) { box.innerHTML = '<div class="empty">Журнал недоступен</div>'; return; }
+    const data = await res.json();
+    const entries = (data && data.entries) || [];
+    el('logsSub').textContent = '· всего в буфере: ' + ((data && data.total) || 0);
+    if (!entries.length) {
+      box.innerHTML = '<div class="empty">Записей нет — запустите сканер или снимите фильтры</div>';
+      return;
+    }
+    const cls = (c) => c === 'ERROR' ? 'err' : c === 'ACTION' ? 'act' : 'scan';
+    box.innerHTML = entries.map((e) => {
+      const time = new Date(e.timestamp + (String(e.timestamp).endsWith('Z') ? '' : 'Z'))
+        .toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      return '<div class="log-row ' + cls(e.category) + '">'
+        + '<span class="lt">' + esc(time) + '</span>'
+        + (e.symbol ? '<span class="lsym">' + esc(e.symbol) + '</span>' : '')
+        + '<span class="lmsg">' + esc(e.message) + '</span></div>';
+    }).join('');
+  } catch {
+    box.innerHTML = '<div class="empty">Ошибка загрузки журнала</div>';
+  }
+}
+
+function startLogsAuto() {
+  renderLogsAutoBtn();
+  if (logsState.timer) return;
+  if (!logsState.auto) return;
+  logsState.timer = setInterval(() => { if (activeTab === 'logs' && !document.hidden) renderLogs(); }, 3000);
+}
+function stopLogsAuto() {
+  if (logsState.timer) { clearInterval(logsState.timer); logsState.timer = null; }
+}
+
+// ===== Тиры доступа и оформление =====
+function applyTierUi() {
+  const tier = state.tier;
+  if (tier === null || tier === undefined) return; // ещё не загрузились — ничего не прячем
+  const noSub = tier === 0;
+  document.querySelectorAll('#bottomDock button').forEach((b) => {
+    const t = b.dataset.tab;
+    const allowed = !noSub || t === 'profile' || t === 'changelog';
+    b.classList.toggle('hidden', !allowed);
+  });
+  if (noSub && activeTab !== 'profile' && activeTab !== 'changelog') switchTab('profile');
+  // Кнопка запуска сканера: без подписки — заблокирована.
+  const b = el('startStopBtn');
+  if (noSub) {
+    b.disabled = true;
+    b.textContent = '🔒 НУЖНА ПОДПИСКА';
+    b.className = 'btn big';
+  }
+  // DEMO/LIVE: замок для тарифов ниже PRO.
+  const locked = tier < 2;
+  el('modeDemoBtn').classList.toggle('tier-locked', locked);
+  el('modeLiveBtn').classList.toggle('tier-locked', locked);
+  el('modeDemoBtn').title = locked ? 'Доступно с тарифа PRO' : '';
+  el('modeLiveBtn').title = locked ? 'Доступно с тарифа PRO' : '';
+  if (locked) show('modeLockPlate'); else hide('modeLockPlate');
+}
+
+function applyUiMode(mode) {
+  const v2 = mode === 'v2';
+  document.body.dataset.ui = v2 ? 'v2' : 'classic';
+  try { localStorage.setItem('apex_ui', v2 ? 'v2' : 'classic'); } catch { /* приватный режим */ }
+  const cb = el('uiClassicBtn'), vb = el('uiV2Btn');
+  if (cb) cb.className = v2 ? '' : 'active green';
+  if (vb) vb.className = v2 ? 'active green' : '';
+  if (window.ApexV2) {
+    if (v2) {
+      let saved = 'cyan';
+      try { saved = localStorage.getItem('apex_ui_accent') || 'cyan'; } catch { /* приватный режим */ }
+      window.ApexV2.applyAccent(saved);
+      window.ApexV2.setActive(true);
+    } else {
+      window.ApexV2.clearAccent();
+      window.ApexV2.setActive(false);
+    }
+  }
+  document.querySelectorAll('#uiAccentChips .chip').forEach((c) => {
+    let saved = 'cyan';
+    try { saved = localStorage.getItem('apex_ui_accent') || 'cyan'; } catch { /* приватный режим */ }
+    c.classList.toggle('on', v2 && c.dataset.acc === saved);
+  });
+}
+
+// Переключение DEMO/LIVE с учётом тарифа: ниже PRO — плашка «Доступно с тарифа PRO» (сервер тоже вернёт 403).
+function tryExchangeMode(mode) {
+  if (state.tier !== null && state.tier !== undefined && state.tier < 2) {
+    show('modeLockPlate');
+    toast('🔒 Доступно с тарифа PRO');
+    haptic('error');
+    return;
+  }
+  if (mode === 'LIVE') {
+    confirmDialog('Включить LIVE?', 'Ордера будут выставляться на реальный счёт https://bybit.com.', () => {
+      hide('confirmModal');
+      control({ tradingMode: 'LIVE', liveMode: true }, { tradingMode: 'PAPER', liveMode: false });
+    });
+  } else {
+    control({ tradingMode: 'DEMO', liveMode: true });
+  }
+}
+
 function kpi(lbl, val, cls, sub) {
   return '<div class="kpi ' + (cls || '') + '">' +
     '<div class="k-lbl">' + esc(lbl) + '</div>' +
@@ -454,6 +583,8 @@ function renderState() {
   syncZParams();
   syncRiskControls();
   renderScanDiag();
+  renderScanLog();
+  applyTierUi();
 
   const ps = state.pendingSignal;
   if (ps && ps.signal) {
@@ -590,6 +721,18 @@ function renderScanDiag() {
   }
   if (sc.blocked && sc.blocked.length) t += ' · отключены на 24ч: ' + sc.blocked.join(', ');
   d.textContent = t;
+}
+
+function renderScanLog() {
+  const box = el('scanLogList');
+  if (!box) return;
+  const items = Array.isArray(state.scanLog) ? state.scanLog.slice().reverse() : [];
+  if (!items.length) { box.textContent = state.isRunning ? 'Ждём первой проверки…' : 'Сканер выключен'; return; }
+  box.innerHTML = items.map((x) => {
+    const iso = String(x.t); const dt = new Date(iso.endsWith('Z') ? iso : iso + 'Z');
+    const tm = isNaN(dt) ? '' : dt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    return '<div><span class="mono" style="opacity:.6">' + esc(tm) + '</span> ' + esc(x.text) + '</div>';
+  }).join('');
 }
 
 function saveBudget() {
@@ -1118,10 +1261,19 @@ async function runBt() {
       extra.push(['Случайные входы (без Z-выходов): WR / матожид.', d.baseline.winRate + '% · ' + signed(d.baseline.expectancyR, 3) + ' R']);
       extra.push(['Преимущество над случайным', signed(d.baseline.edgeR, 3) + ' R/сд']);
     }
+    const st = d.stats;
+    if (st) {
+      extra.push(['WR / безубыточный WR', (d.winRate ?? 0) + '% / ' + st.breakevenWinRate + '% (ср. плюс ' + signed(st.avgWinR, 2) + ' R, ср. минус -' + fmt(st.avgLossR, 2) + ' R)']);
+      extra.push(['Матожидание, 95% ДИ', '[' + signed(st.expectancyCiLow, 3) + '; ' + signed(st.expectancyCiHigh, 3) + '] R · t=' + st.tStat]);
+      extra.push(['Просадка Monte-Carlo (P50 / P95)', '-' + fmt(st.mcDrawdownP50, 1) + ' / -' + fmt(st.mcDrawdownP95, 1) + ' R']);
+      extra.push(['Прогонов в плюс (bootstrap)', st.probProfit + '%']);
+    }
     const extraHtml = extra.map(([k, v]) => '<div class="l"><span class="muted">' + esc(k) + '</span><b class="mono">' + esc(v) + '</b></div>').join('');
     let warn = days && days < 60
       ? '<div class="note warn">Короткая выборка (' + days + ' дн.): выводы ненадёжны, это один рыночный режим.</div>'
       : '';
+    if (st && st.expectancyCiLow <= 0 && st.expectancyCiHigh >= 0)
+      warn += '<div class="note warn">Матожидание статистически не отличается от нуля (95% ДИ включает 0): плюс может быть случайностью.</div>';
     if ((d.totalTrades ?? 0) < 100)
       warn += '<div class="note warn">Мало сделок (' + (d.totalTrades ?? 0) + '): результат сильно зависит от случая, нужно хотя бы 100.</div>';
 
@@ -1227,7 +1379,11 @@ async function loadProfile() {
   const p = await res.json();
   el('profName').textContent = p.username;
   el('profPlanBadge').textContent = p.plan;
-  el('profSubStatus').textContent = p.hasAccess ? 'Доступ к торговле открыт' : 'Требуется подписка';
+  if (p.tier !== undefined && p.tier !== null) { state.tier = p.tier; applyTierUi(); }
+  el('profSubStatus').textContent =
+    p.tier >= 2 ? 'Полный доступ: DEMO и LIVE, все функции' :
+    p.tier === 1 ? 'Тариф START: сканер, paper-симуляция и бэктест' :
+    'Требуется подписка — выберите тариф ниже';
   el('profWr').textContent = p.winRate + '%';
   el('profTrades').textContent = p.tradesCount;
   el('profRr').textContent = (p.netRr >= 0 ? '+' : '') + p.netRr + ' R';
@@ -1410,6 +1566,48 @@ document.addEventListener('DOMContentLoaded', async () => {
     toast(soundOn ? 'Звук включён' : 'Звук выключен');
   };
 
+  // Страница «Логи сканера»: фильтры, поиск, очистка, автообновление.
+  let logsSearchTimer = null;
+  document.querySelectorAll('#logsCats .chip').forEach((c) => c.onclick = () => {
+    logsState.cat = c.dataset.cat;
+    document.querySelectorAll('#logsCats .chip').forEach((x) => x.classList.toggle('on', x === c));
+    renderLogs();
+  });
+  el('logsSearch').oninput = (e) => {
+    clearTimeout(logsSearchTimer);
+    logsSearchTimer = setTimeout(() => { logsState.symbol = e.target.value.trim(); renderLogs(); }, 350);
+  };
+  el('logsRefresh').onclick = () => renderLogs();
+  el('logsAuto').onclick = () => {
+    logsState.auto = !logsState.auto;
+    try { localStorage.setItem('apex_logs_auto', logsState.auto ? '1' : '0'); } catch { /* приватный режим */ }
+    renderLogsAutoBtn();
+    if (logsState.auto && activeTab === 'logs') { renderLogs(); startLogsAuto(); }
+    else stopLogsAuto();
+  };
+  el('logsClear').onclick = () => confirmDialog('Очистить журнал?', 'Все записи журнала сканера будут удалены.', async () => {
+    hide('confirmModal');
+    await apiJson('/api/logs/clear', {});
+    toast('Журнал очищен');
+    renderLogs();
+  });
+
+  // Оформление: Классический UI / Новый UI (Beta) + акценты.
+  el('uiClassicBtn').onclick = () => { applyUiMode('classic'); toast('Классический UI'); };
+  el('uiV2Btn').onclick = () => { applyUiMode('v2'); toast('✨ Новый UI (Beta)'); };
+  el('uiModeBtn').onclick = () => {
+    const next = document.body.dataset.ui === 'v2' ? 'classic' : 'v2';
+    applyUiMode(next);
+    toast(next === 'v2' ? '✨ Новый UI (Beta)' : 'Классический UI');
+  };
+  document.querySelectorAll('#uiAccentChips .chip').forEach((c) => c.onclick = () => {
+    if (window.ApexV2) window.ApexV2.applyAccent(c.dataset.acc);
+    try { localStorage.setItem('apex_ui_accent', c.dataset.acc); } catch { /* приватный режим */ }
+    document.querySelectorAll('#uiAccentChips .chip').forEach((x) => x.classList.toggle('on', x === c));
+    if (document.body.dataset.ui !== 'v2') toast('Акцент применится в новом UI');
+  });
+  applyUiMode(localStorage.getItem('apex_ui') === 'v2' ? 'v2' : 'classic');
+
   el('killBtn').onclick = () => confirmDialog('PANIC', 'Остановить сканер и закрыть все открытые позиции по рынку?', async () => {
     hide('confirmModal');
     const symbols = (state.positions || []).map((p) => p.symbol);
@@ -1425,11 +1623,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   el('modeSemiBtn').onclick = () => control({ isAutoMode: false }, { isAutoMode: true });
 
   el('modePaperBtn').onclick = () => control({ tradingMode: 'PAPER', liveMode: false });
-  el('modeDemoBtn').onclick = () => control({ tradingMode: 'DEMO', liveMode: true });
-  el('modeLiveBtn').onclick = () => confirmDialog('Включить LIVE?', 'Ордера будут выставляться на реальный счёт https://bybit.com.', () => {
-    hide('confirmModal');
-    control({ tradingMode: 'LIVE', liveMode: true }, { tradingMode: 'PAPER', liveMode: false });
-  });
+  el('modeDemoBtn').onclick = () => tryExchangeMode('DEMO');
+  el('modeLiveBtn').onclick = () => tryExchangeMode('LIVE');
+  el('modeLockGo').onclick = () => { hide('modeLockPlate'); switchTab('profile'); };
 
   el('makerOnBtn').onclick = () => setSetting({ useMakerEntry: true }, { useMakerEntry: false }, 'Maker-вход включён');
   el('makerOffBtn').onclick = () => setSetting({ useMakerEntry: false }, { useMakerEntry: true }, 'Market-вход включён');
@@ -1631,40 +1827,3 @@ renderViewsSelect();
 if (token) showTerminal();
 else await tryTelegramAuth();
 });
-
-(function fixBottomBarAndBrand() {
-  const style = document.createElement('style');
-  style.textContent = `
-    body.mob-mode .sidebar-brand,
-    body.mob-mode .sidebar > div:first-child { display: none !important; }
-    body.mob-mode #bottomDock,
-    body.mob-mode .nav-list { width: 100% !important; display: flex !important; justify-content: space-between !important; gap: 0 !important; }
-    body.mob-mode #bottomDock button { flex: 1 1 0 !important; min-width: 0 !important; padding: 7px 1px 6px !important; overflow: hidden !important; }
-    body.mob-mode #bottomDock button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
-  `;
-  document.head.appendChild(style);
-
-  const applyFixes = () => {
-    document.title = document.title.replace(/APEX QUANT/gi, 'APEX FUTURES');
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    let node;
-    while ((node = walker.nextNode())) {
-      if (node.nodeValue && node.nodeValue.includes('APEX QUANT')) {
-        node.nodeValue = node.nodeValue.replace(/APEX QUANT/gi, 'APEX FUTURES');
-      }
-    }
-    const sidebar = document.querySelector('.sidebar');
-    if (sidebar) {
-      const brand = sidebar.querySelector('.sidebar-brand') || sidebar.firstElementChild;
-      const isMob = document.body.classList.contains('mob-mode') || window.innerWidth <= 900;
-      if (brand && !brand.classList.contains('nav-list')) {
-        brand.style.setProperty('display', isMob ? 'none' : 'flex', 'important');
-      }
-    }
-  };
-
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', applyFixes);
-  else applyFixes();
-  window.addEventListener('resize', applyFixes);
-  setTimeout(applyFixes, 300);
-})();

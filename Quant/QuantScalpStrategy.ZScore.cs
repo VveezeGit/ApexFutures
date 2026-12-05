@@ -122,13 +122,6 @@ public sealed partial class QuantScalpStrategy
             if (Math.Abs(trend) > cfg.BtcTrendMax) return null;
         }
 
-        // Защита от резкого импульса BTC за последние 3 свечи (чтобы не ловить перелив ликвидности)
-        if (btcLtf.Length >= 4)
-        {
-            var btcMove3 = (btcLtf[^1].Close - btcLtf[^4].Close) / btcLtf[^4].Close;
-            if (Math.Abs(btcMove3) > cfg.BtcMoveMax) return null;
-        }
-
         // Строгое подтверждение разворота: отскок Z-Score минимум на 0.08 (0.05 при глубоком отклонении) + закрытие свечи в сторону сделки выше середины
         var rsi = Indicators.Rsi(hist, 14);
         var zDelta = Math.Abs(zPrev - zNow);
@@ -142,6 +135,22 @@ public sealed partial class QuantScalpStrategy
         var bear = zNow >= zEntry && zNow < zPrev && bearBounce && bearCandle;
         if (bull == bear) return null;
 
+        // Защита от импульса BTC за последние 3 свечи — теперь НАПРАВЛЕННАЯ. Mean reversion торгует против
+        // момента BTC: лонг альта (низкий Z) возникает, когда BTC резко растёт — если импульс продолжится,
+        // расхождение усилится и лонг будет ловлей падающего ножа. Поэтому лонг блокируется сильным РОСТОМ BTC,
+        // шорт — сильным падением; экстремум (2× лимита) блокирует обе стороны (риск ликвидационного каскада).
+        // Лимит масштабируется ATR% BTC: в бурный день фильтр слабеет вместе с рынком, а не против него.
+        if (cfg.BtcMoveMax > 0m && btcLtf.Length >= 4 && btcLtf[^4].Close > 0)
+        {
+            var btcMove3 = (btcLtf[^1].Close - btcLtf[^4].Close) / btcLtf[^4].Close;
+            var btcAtrPct = btcLtf.Length >= 15 && btcLtf[^1].Close > 0
+                ? Indicators.Atr(btcLtf, 14) / btcLtf[^1].Close
+                : 0m;
+            var moveLimit = Math.Max(cfg.BtcMoveMax, 1.5m * btcAtrPct);
+            var extreme = Math.Abs(btcMove3) > moveLimit * 2m;
+            if (extreme || (bull && btcMove3 > moveLimit) || (bear && btcMove3 < -moveLimit)) return null;
+        }
+
         var atr = Indicators.Atr(hist, 14);
         if (atr <= 0 || curr.Close <= 0) return null;
         // Ожидаемый ход к среднему (в долях цены): (|Z| − порог выхода) × σ спреда. Сравнивается со стопом ниже.
@@ -153,6 +162,13 @@ public sealed partial class QuantScalpStrategy
         var roundTripFeePct = useMakerEntry
             ? (TradingCosts.MakerFee + TradingCosts.TakerFee)
             : (TradingCosts.TakerFee * 2m);
+        // Спред стакана — такие же реальные издержки, как комиссии: maker-вход стоит половину спреда
+        // (исполнение на лимитной стороне), taker-вход и любой taker-выход — по половине за каждую ногу.
+        if (book is { BestBid: > 0m, BestAsk: > 0m } && curr.Close > 0m && book.BestAsk >= book.BestBid)
+        {
+            var halfSpreadPct = (book.BestAsk - book.BestBid) / (2m * curr.Close);
+            roundTripFeePct += useMakerEntry ? halfSpreadPct : 2m * halfSpreadPct;
+        }
         var minPctFloor = Math.Max(0.008m, roundTripFeePct * 6m);
         var minStopDist = Math.Max(2.2m * atr, curr.Close * minPctFloor);
         if (minStopDist * zCfg.RiskRewardRatio / curr.Close < roundTripFeePct * TradingCosts.MinTpFeeCoverage)
@@ -198,6 +214,19 @@ public sealed partial class QuantScalpStrategy
             }
         }
 
+        // Свечной анализ (Нисон) + SMC-контекст на сигнальной (последней закрытой) свече:
+        //   разворотный паттерн в сторону сделки: +3
+        //   FVG (дисбаланс честной цены) в сторону сделки: +2
+        //   снятие ликвидности (тень за экстремум 10 свечей с закрытием обратно): +2
+        // Всё считается по закрытым свечам — look-ahead нет.
+        var pattern = CandlePatterns.DetectReversal(hist, bull);
+        var hasPattern = pattern != CandlePatterns.Kind.None;
+        if (hasPattern) { score += 3; reasons.Add(CandlePatterns.Label(pattern)); }
+        var hasFvg = bull ? CandlePatterns.BullishFvg(hist) : CandlePatterns.BearishFvg(hist);
+        if (hasFvg) { score += 2; reasons.Add(bull ? "FVG↑" : "FVG↓"); }
+        var hasSweep = bull ? CandlePatterns.SweepLow(hist) : CandlePatterns.SweepHigh(hist);
+        if (hasSweep) { score += 2; reasons.Add(bull ? "Sweep Low" : "Sweep High"); }
+
         // Funding Rate Edge: попутный фандинг — бонус, встречный аномальный — штраф. Нет данных (бэктест) — скоринг без изменений.
         if (fundingRate is { } fr)
         {
@@ -207,7 +236,10 @@ public sealed partial class QuantScalpStrategy
         }
 
         var sig = BuildSignal(symbol, bull, curr.Close, structSl, minStopDist, atr, zCfg, score, reasons);
-        return sig is null ? null : new DetailedSignal(sig, "ZScore", false, false);
+        if (sig is null) return null;
+        // PatternFamily попадает в отчёт бэктеста (секции «Паттерны» и «Контекст SMC»).
+        var family = hasPattern ? "ZScore·" + CandlePatterns.Label(pattern) : "ZScore";
+        return new DetailedSignal(sig, family, hasFvg, hasSweep);
     }
 
     private static double Ar1(ReadOnlySpan<double> w)
