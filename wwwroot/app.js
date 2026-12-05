@@ -684,7 +684,8 @@ async function skipSignal() {
 }
 
 function renderAnalytics() {
-  let list = trades.filter((t) => t.closedAt);
+  // Сделки, закрытые из-за перезапуска сервера, не являются торговым результатом — в статистику не входят.
+  let list = trades.filter((t) => t.closedAt && !String(t.reason || '').includes('прервана перезапуском'));
   if (analyticsModeFilter !== 'all') {
     list = list.filter((t) => (t.tradingMode || (t.isPaper ? 'PAPER' : 'LIVE')).toUpperCase() === analyticsModeFilter);
   }
