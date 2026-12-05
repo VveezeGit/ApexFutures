@@ -2,7 +2,8 @@
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#0d121b">
 <title>APEX QUANT · Terminal</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://w3.org' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230b0f17'/%3E%3Cpath d='M32 10L52 50H41L32 31L23 50H12L32 10Z' fill='%2300f5a0'/%3E%3C/svg%3E">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
@@ -31,6 +32,7 @@ select,input,textarea{color-scheme:dark}select option{background:var(--bg2);colo
 .grid{display:grid;gap:14px}.g2{grid-template-columns:repeat(2,1fr)}.g4{grid-template-columns:repeat(4,1fr)}.term-grid{display:grid;grid-template-columns:1.5fr 1fr;gap:18px}
 .kpi{background:var(--card);border:1px solid var(--brd);border-radius:12px;padding:14px 16px}.k-lbl{font-size:11px;text-transform:uppercase;color:var(--mut);font-weight:700}.k-val{font-size:20px;font-weight:800;font-family:var(--mono);margin-top:4px}
 .lock-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:10px;background:var(--bg2);border:1px solid var(--brd);margin-bottom:8px}.l{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--brd)}
+.bt-t{width:100%;border-collapse:collapse;font-size:12.5px;font-family:var(--mono)}.bt-t th{color:var(--mut);font-weight:500;text-align:right;padding:5px 4px}.bt-t td{text-align:right;padding:6px 4px;border-top:1px solid var(--brd)}.bt-t th:first-child,.bt-t td:first-child{text-align:left;font-family:inherit}.bt-t tr.dim td{opacity:.5}.bt-det{margin-top:8px}.bt-det summary{cursor:pointer;font-weight:600;padding:8px 0}
 .note{background:rgba(255,255,255,.04);border-left:3px solid var(--cyn);padding:9px 12px;border-radius:8px;font-size:12px;margin-top:8px}.note.warn{border-left-color:var(--gld);color:var(--gld)}.note.err{border-left-color:var(--red);color:var(--red)}.note.ok{border-left-color:var(--grn);color:var(--grn)}
 .empty{text-align:center;padding:24px;color:var(--mut);border:1px dashed var(--brd2);border-radius:10px}.pos-card{background:var(--bg2);border:1px solid var(--brd2);border-radius:10px;padding:12px;margin-bottom:8px}
 .geo{height:6px;background:rgba(255,255,255,.08);border-radius:99px;position:relative;margin-top:8px}.geo i{position:absolute;top:0;bottom:0;width:2px;background:#fff}.geo b{position:absolute;top:0;bottom:0;background:var(--grn)}
@@ -46,30 +48,64 @@ select,input,textarea{color-scheme:dark}select option{background:var(--bg2);colo
 .view-sw button.on{background:var(--card2);color:var(--txt);border:1px solid var(--brd2)}
 .mob-menu-btn{display:none;align-items:center;gap:6px;padding:8px 12px;border-radius:8px;background:var(--card2);border:1px solid var(--brd2);color:var(--txt);font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap}
 
-body.mob-mode .app-shell{flex-direction:column}
-body.mob-mode .sidebar{
-  position:fixed;top:auto;bottom:0;left:0;right:0;width:100%;height:auto;
-  flex-direction:row;align-items:center;justify-content:space-between;
-  padding:8px 10px;border-right:none;border-top:1px solid var(--brd2);z-index:35;gap:8px
-}
-body.mob-mode .brand{display:none!important}
-body.mob-mode .mob-menu-btn{display:inline-flex}
-body.mob-mode .nav-list{
-  display:none;position:fixed;bottom:54px;left:10px;width:max-content;min-width:160px;max-width:calc(100vw - 20px);
-  flex-direction:column;background:var(--card2);border:1px solid var(--brd2);border-radius:12px;
-  padding:6px;gap:4px;box-shadow:0 12px 32px rgba(0,0,0,.65);z-index:45;margin-top:0
-}
-body.mob-mode .nav-list.open{display:flex}
-body.mob-mode .nav-list button{width:100%;text-align:left;padding:9px 12px;font-size:13px;white-space:nowrap}
-body.mob-mode .sidebar > div:last-child{border-top:none;padding-top:0;flex-shrink:0}
+/* ===== Mobile mode ===== */
+*{-webkit-tap-highlight-color:transparent}html{-webkit-text-size-adjust:100%}
+button,.chip,.btn,select,summary,.cbx{touch-action:manipulation}
+.nav-list button{justify-content:flex-start;gap:8px}.nav-list button i{font-style:normal}.nav-list .nav-badge,.nav-list .pill{margin-left:auto}.nav-list .sh{display:none}
+body.mob-mode{min-height:100dvh;overscroll-behavior-y:none}
+body.mob-mode .app-shell{flex-direction:column;min-height:100dvh}
+body.mob-mode .sidebar{position:fixed;top:auto;bottom:0;left:0;right:0;width:100%;height:auto;flex-direction:row;padding:0 0 env(safe-area-inset-bottom);border-right:none;border-top:1px solid var(--brd2);z-index:35;background:rgba(13,18,27,.96);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+body.mob-mode .sidebar>div:first-child{display:none}
+body.mob-mode .nav-list{flex-direction:row;margin:0;gap:0;width:100%;flex:1}
+body.mob-mode .nav-list button{flex:1;min-width:0;flex-direction:column;justify-content:center;gap:2px;padding:8px 2px 7px;border-radius:0;border:none;font-size:10px;text-align:center;min-height:56px;position:relative}
+body.mob-mode .nav-list button i{font-size:19px;line-height:1}
+body.mob-mode .nav-list button.active{background:transparent;color:var(--grn)}
+body.mob-mode .nav-list button.active::before{content:"";position:absolute;top:0;left:22%;right:22%;height:2px;border-radius:0 0 3px 3px;background:var(--grn)}
+body.mob-mode .nav-list .lg,body.mob-mode .nav-list .pill{display:none}
+body.mob-mode .nav-list .sh{display:inline}
+body.mob-mode .nav-list .nav-badge{position:absolute;top:3px;left:calc(50% + 6px);margin:0;font-size:9px;padding:0 5px}
 body.mob-mode .main-area{margin-left:0}
-body.mob-mode .topbar{height:auto;padding:10px 12px;gap:8px;flex-wrap:wrap}
-body.mob-mode .topbar-right,body.mob-mode .topbar-right .btn{width:100%}
-body.mob-mode .workspace{padding:12px 12px 86px}
+body.mob-mode .topbar{height:auto;padding:calc(8px + env(safe-area-inset-top)) 12px 8px;flex-direction:column;align-items:stretch;gap:8px}
+body.mob-mode .topbar-right{order:-1;display:flex;gap:8px;width:100%;flex-wrap:nowrap}
+body.mob-mode .topbar-right #startStopBtn{flex:1;width:auto;min-height:44px;padding:10px 12px;font-size:13px}
+body.mob-mode .dock-actions{display:flex!important;gap:8px;border:none!important;padding:0!important}
+body.mob-mode .dock-actions .btn{flex:none!important;min-height:44px;padding:0 14px}
+body.mob-mode .topbar-left{flex-wrap:nowrap;overflow-x:auto;gap:6px;margin:0 -12px;padding:0 12px;scrollbar-width:none}
+body.mob-mode .topbar-left::-webkit-scrollbar{display:none}
+body.mob-mode .topbar-left>*{flex:none}
+body.mob-mode .workspace{padding:12px 12px calc(76px + env(safe-area-inset-bottom))}
 body.mob-mode .term-grid,body.mob-mode .g2{grid-template-columns:1fr}
 body.mob-mode .g4{grid-template-columns:repeat(2,1fr)}
-body.mob-mode .card{padding:14px 12px}
-
+body.mob-mode .grid,body.mob-mode .term-grid{gap:10px}
+body.mob-mode .card{padding:14px 12px;margin-bottom:12px;border-radius:12px}
+body.mob-mode .kpi{padding:10px 12px}body.mob-mode .k-val{font-size:17px}
+body.mob-mode .row{flex-wrap:wrap}
+body.mob-mode .btn{min-height:44px}
+body.mob-mode .chip{min-height:38px;display:inline-flex;align-items:center}
+body.mob-mode .seg button{min-height:38px}
+body.mob-mode .inp,body.mob-mode select,body.mob-mode textarea,body.mob-mode input:not([type=range]):not([type=checkbox]):not([type=radio]){font-size:16px!important}
+body.mob-mode .inp,body.mob-mode select.inp{min-height:44px}
+body.mob-mode #signalCard .g4{grid-template-columns:1fr}
+body.mob-mode #signalCard .chips{width:100%;flex-wrap:nowrap}body.mob-mode #signalCard .chips .btn{flex:1;min-height:48px}
+body.mob-mode .eq-box{height:180px}
+body.mob-mode .tbl-wrap{overflow:visible}
+body.mob-mode .tbl,body.mob-mode .tbl tbody,body.mob-mode .tbl tr,body.mob-mode .tbl td{display:block}
+body.mob-mode .tbl thead{display:none}
+body.mob-mode .tbl tr{display:grid;grid-template-columns:auto 1fr auto auto;grid-template-areas:"cb sym side pnl" "cb date date mode" "cb path path path";gap:3px 10px;padding:11px 6px;border-bottom:1px solid var(--brd);align-items:center}
+body.mob-mode .tbl tr.sel{background:var(--grn2)}
+body.mob-mode .tbl td{border:none;padding:0;font-size:12.5px}
+body.mob-mode .tbl td:nth-child(1){grid-area:cb;padding:6px}body.mob-mode .tbl td:nth-child(1) .cbx{width:22px;height:22px;font-size:14px}
+body.mob-mode .tbl td:nth-child(2){grid-area:date}body.mob-mode .tbl td:nth-child(3){grid-area:sym;font-size:14px}
+body.mob-mode .tbl td:nth-child(4){grid-area:side;font-size:11px}body.mob-mode .tbl td:nth-child(5){grid-area:pnl;font-size:14px;font-weight:700;text-align:right}
+body.mob-mode .tbl td:nth-child(6){grid-area:path}body.mob-mode .tbl td:nth-child(7){grid-area:mode;font-size:11px;text-align:right}
+body.mob-mode .modal{top:auto;bottom:0;left:0;right:0;transform:none;width:100%;max-height:92dvh;border-radius:18px 18px 0 0;padding:18px 14px calc(18px + env(safe-area-inset-bottom));animation:sheet .22s ease}
+body.mob-mode .modal::before{content:"";display:block;width:40px;height:4px;border-radius:4px;background:var(--brd2);margin:-6px auto 12px}
+@keyframes sheet{from{transform:translateY(40px);opacity:0}to{transform:none;opacity:1}}
+body.mob-mode .drawer{width:100%;right:-100%;border-left:none;padding-bottom:calc(20px + env(safe-area-inset-bottom))}body.mob-mode .drawer.on{right:0}
+body.mob-mode .modal-center{align-items:flex-end;padding:0}
+body.mob-mode .modal-center .card{max-width:none;margin:0;border-radius:18px 18px 0 0;padding-bottom:calc(18px + env(safe-area-inset-bottom))}
+body.mob-mode #toast{left:12px;right:12px;bottom:calc(72px + env(safe-area-inset-bottom))}
+body.mob-mode.kb .sidebar{display:none}body.mob-mode.kb .workspace{padding-bottom:16px}
 
 </style>
 </head>
@@ -91,14 +127,14 @@ body.mob-mode .card{padding:14px 12px}
       <div><div style="font-weight:800;font-size:15px">APEX QUANT</div><div id="wsMeta" class="muted" style="font-size:11px">Bybit V5</div></div>
     </div>
     <nav id="bottomDock" class="nav-list">
-      <button data-tab="terminal" class="active" type="button">⚡ Терминал</button>
-      <button data-tab="analytics" type="button">📈 Аналитика и тест</button>
-      <button data-tab="journal" type="button">📒 Журнал <span id="dockJournalCnt" class="nav-badge hidden">0</span></button>
-      <button data-tab="settings" type="button">⚙ Стратегия</button>
-      <button data-tab="changelog" type="button">📜 Обновления <span class="pill green">0.8 beta</span></button>
-      <button data-tab="profile" type="button">👤 Профиль и API</button>
+      <button data-tab="terminal" class="active" type="button"><i>⚡</i><span>Терминал</span></button>
+      <button data-tab="analytics" type="button"><i>📈</i><span class="lg">Аналитика и тест</span><span class="sh">Аналитика</span></button>
+      <button data-tab="journal" type="button"><i>📒</i><span>Журнал</span><span id="dockJournalCnt" class="nav-badge hidden">0</span></button>
+      <button data-tab="settings" type="button"><i>⚙</i><span>Стратегия</span></button>
+      <button data-tab="changelog" type="button"><i>📜</i><span class="lg">Обновления</span><span class="sh">Обновл.</span><span class="pill green">0.8 beta</span></button>
+      <button data-tab="profile" type="button"><i>👤</i><span class="lg">Профиль и API</span><span class="sh">Профиль</span></button>
     </nav>
-    <div style="border-top:1px solid var(--brd);padding-top:12px;display:flex;gap:8px">
+    <div id="dockActions" class="dock-actions" style="border-top:1px solid var(--brd);padding-top:12px;display:flex;gap:8px">
       <button id="soundBtn" class="btn" style="flex:1" type="button">🔊</button>
       <button id="killBtn" class="btn btn-danger" style="flex:2" type="button">🛑 PANIC</button>
     </div>

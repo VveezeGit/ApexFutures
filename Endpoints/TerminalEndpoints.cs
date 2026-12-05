@@ -580,17 +580,18 @@ var variants = new (string Label, ScalpFilterSettings F)[]
     ("β + режим 0.92", baseF with { BetaAdjust = true, RegimeMaxPhi = 0.92m }),
     ("β + тренд BTC 3%", baseF with { BetaAdjust = true, BtcTrendMax = 0.03m }),
     ("β + режим + тренд", baseF with { BetaAdjust = true, RegimeMaxPhi = 0.92m, BtcTrendMax = 0.03m }),
+    ("β + ход/стоп ≥ 0.8", baseF with { BetaAdjust = true, MinReversionToRisk = 0.8m }),
     ("β, вход |Z| ≥ 3.0", baseF with { BetaAdjust = true, ZEntry = 3.0m, ZMax = Math.Max(baseF.ZMax, 4.5m) }),
 };
 try
 {
 foreach (var (label, vf) in variants)
 {
-// Чистый SL/TP без частичных фиксаций и тайм-стопов (так считает бэктест), без сессионного фильтра, все ранги.
+// Без частичных фиксаций (бэктест их не моделирует), без сессионного фильтра, все ранги. Тайм-стоп и Z-выходы как в live.
 var cfg = vf with
 {
 Mode = "ZScore", RiskRewardRatio = rr, MinRank = "C", UseOrderBook = false, UseSessionFilter = false,
-PartialCloseFraction = 0m, MoveStopToBeAfterPartial = false, TimeStopBars = 0
+PartialCloseFraction = 0m, MoveStopToBeAfterPartial = false
 };
 var train = await engine.RunAsync(pair, cfg, ct, useMakerEntry: maker, periodToUtc: split);
 var test = await engine.RunAsync(pair, cfg, ct, useMakerEntry: maker, periodFromUtc: split);

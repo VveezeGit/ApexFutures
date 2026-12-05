@@ -688,12 +688,12 @@ public sealed class TraderService
                     if (QuantScalpStrategy.TryGetCurrentZScore(closedLtf, closedBtc, out var zNow, Filters.ZWindow, Filters.BetaAdjust))
                     {
                         var buy = string.Equals(pos.Side, "Buy", StringComparison.OrdinalIgnoreCase);
-                        if (buy ? zNow >= -0.2 : zNow <= 0.2)
+                        if (buy ? zNow >= -QuantScalpStrategy.ZExitBand : zNow <= QuantScalpStrategy.ZExitBand)
                         {
                             await CloseLockedAsync(pos, $"ZScore MeanRevert (Z={zNow:F2})", ct);
                             continue;
                         }
-                        if (buy ? zNow <= -((double)Filters.ZMax - 0.3) : zNow >= ((double)Filters.ZMax - 0.3))
+                        if (buy ? zNow <= -QuantScalpStrategy.ZBreakLevel(Filters.ZMax) : zNow >= QuantScalpStrategy.ZBreakLevel(Filters.ZMax))
                         {
                             await CloseLockedAsync(pos, $"ZScore Break (Z={zNow:F2})", ct);
                             continue;

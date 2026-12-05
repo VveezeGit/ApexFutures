@@ -24,7 +24,8 @@ public sealed record ScalpFilterSettings(
     decimal BtcMoveMax = 0.012m,
     decimal RegimeMaxPhi = 0m,
     decimal BtcTrendMax = 0m,
-    bool BetaAdjust = false);
+    bool BetaAdjust = false,
+    decimal MinReversionToRisk = 0m);
 
 public sealed record DetailedSignal(
     TradingSignal Signal,

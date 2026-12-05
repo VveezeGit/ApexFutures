@@ -1066,7 +1066,7 @@ async function runBt() {
     if (d.rawSignals != null) extra.push(['Всех сетапов найдено', String(d.rawSignals)]);
     if (d.skippedByRules) extra.push(['Отсеяно лимитами/фильтрами', String(d.skippedByRules)]);
     if (d.baseline && d.baseline.trades > 0) {
-      extra.push(['Случайные входы: WR / матожид.', d.baseline.winRate + '% · ' + signed(d.baseline.expectancyR, 3) + ' R']);
+      extra.push(['Случайные входы (без Z-выходов): WR / матожид.', d.baseline.winRate + '% · ' + signed(d.baseline.expectancyR, 3) + ' R']);
       extra.push(['Преимущество над случайным', signed(d.baseline.edgeR, 3) + ' R/сд']);
     }
     const extraHtml = extra.map(([k, v]) => '<div class="l"><span class="muted">' + esc(k) + '</span><b class="mono">' + esc(v) + '</b></div>').join('');
@@ -1083,11 +1083,28 @@ async function runBt() {
     ).join('') || '<div class="empty">Сетапов на отрезке не найдено</div>';
     const ranksTitle = ranks.length ? '<div class="muted" style="margin-top:8px">Качество рангов (все сетапы, без портфельных лимитов)</div>' : '';
     const bd = d.breakdown || {};
-    const bRow = (b) => '<div class="l"><span class="muted">' + esc(b.key) + ' · ' + esc(b.trades) + ' сд. · WR ' + esc(Math.round(b.winRate)) + '%</span><b class="mono ' + (b.totalR >= 0 ? 'ok' : 'err') + '">' + signed(b.totalR, 1) + ' R</b></div>';
-    const bBlock = (title, arr, n) => (arr && arr.length ? '<div class="muted" style="margin:12px 0 4px">' + title + '</div>' + arr.slice(0, n).map(bRow).join('') : '');
-    const symsSorted = (bd.symbols || []).slice();
-    const hoursBad = (bd.hours || []).filter(h => h.trades >= 5).sort((a, b) => a.totalR - b.totalR).slice(0, 4);
-    const bdHtml = bBlock('Лучшие пары', symsSorted, 4) + bBlock('Худшие пары', symsSorted.slice().reverse(), 4) + bBlock('Сессии', bd.sessions, 4) + bBlock('Худшие часы (UTC)', hoursBad, 4);
+    const minN = bd.minReliableTrades || 20;
+    const tbl = (sec) => {
+      const rows = sec.buckets.map((b) =>
+        '<tr class="' + (b.trades < minN ? 'dim' : '') + '"><td>' + esc(b.key) + '</td><td>' + esc(b.trades) + '</td><td>' +
+        esc(Math.round(b.winRate)) + '%</td><td class="' + (b.totalR >= 0 ? 'ok' : 'err') + '">' + signed(b.totalR, 2) +
+        '</td><td class="' + (b.avgR >= 0 ? 'ok' : 'err') + '">' + signed(b.avgR, 2) + '</td></tr>').join('');
+      return '<details class="bt-det"><summary>' + esc(sec.title) + '</summary>' +
+        '<table class="bt-t"><thead><tr><th></th><th>Сд.</th><th>WR</th><th>Σ R</th><th>ср. R</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+        (sec.hint ? '<div class="muted" style="font-size:11px;margin-top:4px">' + esc(sec.hint) + '</div>' : '') + '</details>';
+    };
+    const killers = bd.killers || [];
+    const killHtml = (bd.sections || []).length
+      ? '<div style="margin-top:14px"><b>Что убивает стратегию</b></div>' + (killers.length
+        ? killers.map((k) =>
+          '<div class="lock-row" style="margin-top:8px"><div><b>' + esc(k.bucket.key) + '</b><div class="muted" style="font-size:12px">' +
+          esc(k.dimension) + ' · ' + esc(k.bucket.trades) + ' сд. · WR ' + esc(Math.round(k.bucket.winRate)) + '% · t ' + signed(k.bucket.tStat, 1) +
+          '</div></div><div style="text-align:right"><b class="mono err">' + signed(k.bucket.totalR, 1) + ' R</b>' +
+          '<div class="muted" style="font-size:11px">без неё: ' + signed(k.totalWithout, 1) + ' R</div></div></div>').join('') +
+          '<div class="note warn">Срезов много, часть «убийц» случайна. Отключай группу только если она в минусе и на Train, и на Test (кнопка ниже). Приглушённые строки: меньше ' + minN + ' сделок.</div>'
+        : '<div class="note ok">Групп с минусом (от 15 сделок) нет.</div>')
+      : '';
+    const bdHtml = killHtml + (bd.sections || []).map(tbl).join('');
     el('btRanks').innerHTML = extraHtml + warn + ranksTitle + ranksHtml + bdHtml;
     haptic('success');
   } finally {
@@ -1274,6 +1291,8 @@ function initMobileMenu() {
   const sidebar = document.querySelector('.sidebar');
   const navList = document.querySelector('.nav-list');
   const topLeft = document.querySelector('.topbar-left') || document.querySelector('.topbar');
+  const topRight = document.querySelector('.topbar-right');
+  const actions = el('dockActions');
   if (!sidebar || !navList || !topLeft) return;
 
   const sw = document.createElement('div');
@@ -1281,21 +1300,17 @@ function initMobileMenu() {
   sw.innerHTML = '<button type="button" data-vm="pc">💻 ПК</button><button type="button" data-vm="mob">📱 Моб</button>';
   topLeft.appendChild(sw);
 
-  const menuBtn = document.createElement('button');
-  menuBtn.type = 'button';
-  menuBtn.className = 'mob-menu-btn';
-  menuBtn.innerHTML = '<span>▲</span> <span id="mobCurTab">Терминал</span>';
-  sidebar.insertBefore(menuBtn, navList);
-
   function setMode(mode) {
     const isMob = mode === 'mob';
     document.body.classList.toggle('mob-mode', isMob);
+    // В мобильном режиме PANIC и звук живут в шапке рядом с запуском, а не в нижней панели вкладок.
+    if (actions && topRight) (isMob ? topRight : sidebar).appendChild(actions);
     sw.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.vm === mode));
-    navList.classList.remove('open');
-    localStorage.setItem('apex_view_mode', mode);
+    try { localStorage.setItem('apex_view_mode', mode); } catch { /* приватный режим */ }
   }
 
-  const saved = localStorage.getItem('apex_view_mode');
+  let saved = null;
+  try { saved = localStorage.getItem('apex_view_mode'); } catch { /* приватный режим */ }
   setMode(saved || (window.innerWidth <= 900 ? 'mob' : 'pc'));
 
   sw.addEventListener('click', (e) => {
@@ -1303,23 +1318,15 @@ function initMobileMenu() {
     if (btn) setMode(btn.dataset.vm);
   });
 
-  menuBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const open = navList.classList.toggle('open');
-    menuBtn.firstElementChild.textContent = open ? '▼' : '▲';
+  // При смене вкладки возвращаемся наверх страницы.
+  navList.addEventListener('click', (e) => {
+    if (e.target.closest('button')) window.scrollTo({ top: 0 });
   });
 
-  navList.addEventListener('click', () => {
-    navList.classList.remove('open');
-    menuBtn.firstElementChild.textContent = '▲';
-  });
-
-  document.addEventListener('click', (e) => {
-    if (!navList.contains(e.target) && e.target !== menuBtn) {
-      navList.classList.remove('open');
-      menuBtn.firstElementChild.textContent = '▲';
-    }
-  });
+  // Пока открыта клавиатура, нижняя панель скрывается (иначе она перекрывает поле ввода).
+  const isField = (t) => t && t.matches && t.matches('input:not([type=checkbox]):not([type=radio]):not([type=range]),textarea,select');
+  document.addEventListener('focusin', (e) => { if (isField(e.target)) document.body.classList.add('kb'); });
+  document.addEventListener('focusout', () => document.body.classList.remove('kb'));
 }
 
 document.addEventListener('DOMContentLoaded', async () => {

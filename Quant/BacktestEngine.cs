@@ -7,14 +7,18 @@ namespace ApexFutures.Quant;
 
 public sealed record RankBacktestRow(string Rank, int Trades, int WinRate, double TotalR, double AvgR);
 
-public sealed record BacktestBucket(string Key, int Trades, int Wins, double WinRate, double TotalR, double AvgR);
+public sealed record BacktestBucket(string Key, int Trades, int Wins, double WinRate, double TotalR, double AvgR, double TStat = 0);
+
+/// <summary>Один срез отчёта (сторона, |Z|, час, пара...). CanFilter=false: срез описывает исход или время, по нему нельзя отфильтровать вход заранее.</summary>
+public sealed record BacktestSection(string Id, string Title, string Hint, bool CanFilter, IReadOnlyList<BacktestBucket> Buckets);
+
+/// <summary>Группа, которая тянет результат вниз; TotalWithout — ΣR всей стратегии, если бы этих сделок не было.</summary>
+public sealed record BacktestKiller(string Dimension, BacktestBucket Bucket, double TotalWithout);
 
 public sealed record BacktestBreakdown(
-    IReadOnlyList<BacktestBucket> Patterns,
-    IReadOnlyList<BacktestBucket> Context,
-    IReadOnlyList<BacktestBucket> Sessions,
-    IReadOnlyList<BacktestBucket> Hours,
-    IReadOnlyList<BacktestBucket> Symbols);
+    IReadOnlyList<BacktestSection> Sections,
+    IReadOnlyList<BacktestKiller> Killers,
+    int MinReliableTrades);
 
 public sealed record BacktestBaseline(int Trades, double WinRate, double ExpectancyR, double ProfitFactor, double EdgeR);
 
@@ -58,7 +62,12 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
     private sealed record TradeStat(
         string Symbol, string Side, string Rank, double R,
         DateTime SignalUtc, DateTime EntryUtc, DateTime ExitUtc,
-        string Pattern, bool HasFvg, bool HasSweep, int HourUtc);
+        string Pattern, bool HasFvg, bool HasSweep, int HourUtc,
+        double AbsZ = double.NaN, double Phi = double.NaN, double BtcTrend = double.NaN, double AtrPct = double.NaN, double RevToRisk = double.NaN,
+        string Exit = "", int HoldBars = 0);
+
+    /// <summary>Состояние рынка на момент сигнала (считается один раз на сделку, не на каждую свечу).</summary>
+    private sealed record SignalCtx(double AbsZ, double Phi, double BtcTrend, double AtrPct, double RevToRisk);
 
     private sealed record SimResult(IReadOnlyList<TradeStat> Trades, int OpenAtEnd, DateTime From, DateTime To);
 
@@ -244,45 +253,113 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
         _ => SessionNames[3]
     };
 
+    private const int MinReliableTrades = 20;
+    private const int MinKillerTrades = 15;
+    private static readonly string[] DowNames = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
+
     private static BacktestBucket MakeBucket(string key, List<TradeStat> g)
     {
+        var n = g.Count;
         var w = g.Count(t => t.R > 0);
         var tot = g.Sum(t => t.R);
-        return new BacktestBucket(
-            key, g.Count, w,
-            Math.Round(100.0 * w / g.Count, 1),
-            Math.Round(tot, 2),
-            Math.Round(tot / g.Count, 2));
+        var mean = tot / n;
+        double t = 0;
+        if (n >= 3)
+        {
+            var sd = Math.Sqrt(g.Sum(x => (x.R - mean) * (x.R - mean)) / (n - 1));
+            if (sd > 1e-9) t = mean / (sd / Math.Sqrt(n));
+        }
+        return new BacktestBucket(key, n, w, Math.Round(100.0 * w / n, 1), Math.Round(tot, 2), Math.Round(mean, 2), Math.Round(t, 2));
+    }
+
+    /// <summary>ord != null: порядок по возрастанию признака (ординальные срезы), иначе худшие сверху.</summary>
+    private static BacktestSection? MakeSection(string id, string title, string hint, bool canFilter,
+        List<TradeStat> trades, Func<TradeStat, string?> key, Func<TradeStat, double>? ord = null)
+    {
+        var groups = trades.Select(t => (K: key(t), T: t)).Where(x => x.K is not null)
+            .GroupBy(x => x.K!, x => x.T).ToList();
+        if (groups.Count < 2) return null;
+        var buckets = groups.Select(g => (Bucket: MakeBucket(g.Key, g.ToList()), Ord: ord is null ? 0 : g.Min(ord)));
+        var sorted = ord is null
+            ? buckets.OrderBy(x => x.Bucket.TotalR)
+            : buckets.OrderBy(x => x.Ord);
+        return new BacktestSection(id, title, hint, canFilter, sorted.Select(x => x.Bucket).ToList());
+    }
+
+    /// <summary>Квартили по самой выборке: границы подстраиваются под данные, а не придуманы заранее.</summary>
+    private static Func<TradeStat, string?> QuartileKey(List<TradeStat> trades, Func<TradeStat, double> sel, string name, Func<double, string> fmt)
+    {
+        var v = trades.Select(sel).Where(x => !double.IsNaN(x)).OrderBy(x => x).ToArray();
+        if (v.Length < 20) return _ => null;
+        double Q(double p) => v[(int)Math.Floor(p * (v.Length - 1))];
+        double q1 = Q(0.25), q2 = Q(0.5), q3 = Q(0.75);
+        return t =>
+        {
+            var x = sel(t);
+            if (double.IsNaN(x)) return null;
+            return x <= q1 ? $"{name} ≤ {fmt(q1)}"
+                : x <= q2 ? $"{name} {fmt(q1)}–{fmt(q2)}"
+                : x <= q3 ? $"{name} {fmt(q2)}–{fmt(q3)}"
+                : $"{name} > {fmt(q3)}";
+        };
+    }
+
+    private static DateTime WeekStart(DateTime d)
+    {
+        var back = ((int)d.DayOfWeek + 6) % 7;
+        return d.Date.AddDays(-back);
     }
 
     private static BacktestBreakdown ComputeBreakdown(List<TradeStat> trades)
     {
-        var patterns = trades.GroupBy(t => t.Pattern)
-            .Select(g => MakeBucket(g.Key, g.ToList()))
-            .OrderByDescending(b => b.TotalR)
-            .ToList();
+        var secs = new List<BacktestSection?>();
+        if (trades.Count == 0) return new BacktestBreakdown([], [], MinReliableTrades);
 
-        var context = trades.GroupBy(t => t.HasFvg && t.HasSweep ? "FVG + Sweep" : t.HasFvg ? "Только FVG" : t.HasSweep ? "Только Sweep" : "—")
-            .Select(g => MakeBucket(g.Key, g.ToList()))
-            .OrderByDescending(b => b.TotalR)
-            .ToList();
+        // Вход: что известно на момент сигнала, по этим срезам можно ставить фильтры.
+        secs.Add(MakeSection("side", "Направление", "Long = Z ниже нормы (альт отстал от BTC), Short = Z выше нормы.", true, trades,
+            t => t.Side == "Buy" ? "Long" : "Short"));
+        secs.Add(MakeSection("z", "Сила отклонения |Z|", "Глубже вход не значит лучше: на сильных отклонениях часто идёт слом связи с BTC.", true, trades,
+            t => double.IsNaN(t.AbsZ) ? null : t.AbsZ < 3.0 ? "|Z| < 3.0" : t.AbsZ < 3.5 ? "|Z| 3.0–3.5" : t.AbsZ < 4.0 ? "|Z| 3.5–4.0" : "|Z| ≥ 4.0",
+            t => t.AbsZ));
+        secs.Add(MakeSection("phi", "Возврат к среднему (φ)", "φ — автокорреляция спреда: чем ниже, тем быстрее ряд возвращается. Показывает, нужен ли фильтр «режим».", true, trades,
+            QuartileKey(trades, t => t.Phi, "φ", v => v.ToString("0.00")), t => t.Phi));
+        secs.Add(MakeSection("btc", "Тренд BTC за 24 свечи", "Модуль движения BTC. Если справа минус, поможет фильтр «стоп при тренде BTC».", true, trades,
+            QuartileKey(trades, t => t.BtcTrend, "BTC", v => (v * 100).ToString("0.0") + "%"), t => t.BtcTrend));
+        secs.Add(MakeSection("atr", "Волатильность (ATR/цена)", "Тихий рынок съедается комиссиями, бурный выбивает стоп.", true, trades,
+            QuartileKey(trades, t => t.AtrPct, "ATR", v => (v * 100).ToString("0.00") + "%"), t => t.AtrPct));
+        secs.Add(MakeSection("rev", "Ход к среднему / стоп", "Ожидаемое движение до |Z|≈0 (в σ спреда) к размеру стопа. Если слева минус, цель и стоп несогласованы: включай фильтр «ход/стоп».", true, trades,
+            QuartileKey(trades, t => t.RevToRisk, "×", v => v.ToString("0.00")), t => t.RevToRisk));
+        secs.Add(MakeSection("session", "Сессии (UTC)", "Час открытия сигнальной свечи.", true, trades,
+            t => SessionOf(t.HourUtc), t => t.HourUtc));
+        secs.Add(MakeSection("hour", "Часы (UTC)", "Только часы со сделками. Мало сделок на час: смотри на сессии и t-статистику.", true, trades,
+            t => $"{t.HourUtc:00}:00", t => t.HourUtc));
+        secs.Add(MakeSection("dow", "Дни недели", "По дню сигнала (UTC).", true, trades,
+            t => DowNames[((int)t.SignalUtc.DayOfWeek + 6) % 7], t => ((int)t.SignalUtc.DayOfWeek + 6) % 7));
+        secs.Add(MakeSection("symbol", "Пары", "Худшие сверху.", true, trades, t => t.Symbol));
 
-        var sessions = trades.GroupBy(t => SessionOf(t.HourUtc))
-            .Select(g => MakeBucket(g.Key, g.ToList()))
-            .OrderBy(b => Array.IndexOf(SessionNames, b.Key))
-            .ToList();
+        // Исход и время: объясняют, ПОЧЕМУ сделки убыточны, но заранее не известны.
+        secs.Add(MakeSection("exit", "Как закрылись", "Если большинство минусов в «Z сорвался» и «SL», связь с BTC ломается чаще, чем возвращается.", false, trades,
+            t => string.IsNullOrEmpty(t.Exit) ? null : t.Exit));
+        secs.Add(MakeSection("hold", "Время в сделке (свечей)", "Долгие сделки обычно значат, что возврата нет.", false, trades,
+            t => t.HoldBars <= 1 ? "1 свеча" : t.HoldBars <= 3 ? "2–3" : t.HoldBars <= 6 ? "4–6" : t.HoldBars <= 8 ? "7–8" : "9+",
+            t => t.HoldBars));
+        secs.Add(MakeSection("week", "Недели", "Стабильность во времени: один плохой режим или стратегия сломана целиком.", false, trades,
+            t => WeekStart(t.SignalUtc).ToString("dd.MM"), t => WeekStart(t.SignalUtc).Ticks));
 
-        var hours = trades.GroupBy(t => t.HourUtc)
-            .OrderBy(g => g.Key)
-            .Select(g => MakeBucket($"{g.Key:00}:00", g.ToList()))
-            .ToList();
+        // Режимы без Z-Score (если когда-то вернутся свечные паттерны): секции появятся сами, при единственном значении пропускаются.
+        secs.Add(MakeSection("pattern", "Паттерны", "", true, trades, t => t.Pattern));
+        secs.Add(MakeSection("context", "Контекст SMC", "", true, trades,
+            t => t.HasFvg && t.HasSweep ? "FVG + Sweep" : t.HasFvg ? "Только FVG" : t.HasSweep ? "Только Sweep" : null));
 
-        var symbols = trades.GroupBy(t => t.Symbol)
-            .Select(g => MakeBucket(g.Key, g.ToList()))
-            .OrderByDescending(b => b.TotalR)
+        var sections = secs.Where(x => x is not null).Select(x => x!).ToList();
+        var total = trades.Sum(t => t.R);
+        var killers = sections.Where(s => s.CanFilter)
+            .SelectMany(s => s.Buckets.Where(b => b.Trades >= MinKillerTrades && b.TotalR < 0)
+                .Select(b => new BacktestKiller(s.Title, b, Math.Round(total - b.TotalR, 2))))
+            .OrderBy(k => k.Bucket.TotalR)
+            .Take(6)
             .ToList();
-
-        return new BacktestBreakdown(patterns, context, sessions, hours, symbols);
+        return new BacktestBreakdown(sections, killers, MinReliableTrades);
     }
 
     private List<TradeStat> ApplyPortfolioRules(List<TradeStat> candidates)
@@ -360,8 +437,9 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
             if (detailed is null) continue;
 
             var sig = detailed.Signal;
+            var ctx = BuildCtx(ltf.AsSpan(lFrom, i - lFrom + 1), btcSpan, cfg, sig);
             var (stat, bu, open) = SimulateTrade(symbol, ltf, i, sig, ltfClose, ltfDur, cfg, useMakerEntry,
-                detailed.PatternFamily, detailed.HasFvg, detailed.HasSweep, btc, btcIndex);
+                detailed.PatternFamily, detailed.HasFvg, detailed.HasSweep, btc, btcIndex, ctx);
             if (bu >= 0) busyUntil = bu;
             if (stat is null) continue;
             if (open) openCount++;
@@ -371,16 +449,35 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
         return new SimResult(trades, openCount, ltf[0].Timestamp, ltf[^1].Timestamp);
     }
 
+    private static SignalCtx BuildCtx(ReadOnlySpan<Candle> ltfWin, ReadOnlySpan<Candle> btcWin, ScalpFilterSettings cfg, TradingSignal sig)
+    {
+        double z = double.NaN, phi = double.NaN, trend = double.NaN, rev = double.NaN;
+        if (!btcWin.IsEmpty)
+        {
+            if (QuantScalpStrategy.TryGetSignalDiagnostics(ltfWin, btcWin, cfg.ZWindow, cfg.BetaAdjust, out var zz, out var pp, out var rp))
+            { z = Math.Abs(zz); phi = pp; rev = rp; }
+            if (btcWin.Length >= 25 && btcWin[^25].Close > 0)
+                trend = Math.Abs((double)((btcWin[^1].Close - btcWin[^25].Close) / btcWin[^25].Close));
+        }
+        var atr = Indicators.Atr(ltfWin, 14);
+        var close = ltfWin[^1].Close;
+        var atrPct = atr > 0 && close > 0 ? (double)(atr / close) : double.NaN;
+        var riskPct = sig.EntryPrice > 0 ? (double)(Math.Abs(sig.EntryPrice - sig.StopLoss) / sig.EntryPrice) : 0.0;
+        var revToRisk = riskPct > 0 && !double.IsNaN(rev) ? rev / riskPct : double.NaN;
+        return new SignalCtx(z, phi, trend, atrPct, revToRisk);
+    }
+
     private (TradeStat? Stat, int BusyUntil, bool OpenAtEnd) SimulateTrade(
         string symbol, Candle[] ltf, int i, TradingSignal sig, DateTime ltfClose, TimeSpan ltfDur,
         ScalpFilterSettings cfg, bool useMakerEntry,
         string pattern, bool hasFvg, bool hasSweep,
-        Candle[]? btc = null, Dictionary<DateTime, int>? btcIndex = null)
+        Candle[]? btc = null, Dictionary<DateTime, int>? btcIndex = null, SignalCtx? ctx = null)
     {
         var openAtEnd = false;
+        var exitWhy = "";
         var zExits = btc is not null && btcIndex is not null && string.Equals(cfg.Mode, "ZScore", StringComparison.OrdinalIgnoreCase);
         var zw = cfg.ZWindow;
-        var zBreak = (double)cfg.ZMax - 0.3;
+        var zBreak = QuantScalpStrategy.ZBreakLevel(cfg.ZMax);
         var buy = sig.Side == "Buy";
 
         decimal entry;
@@ -442,6 +539,7 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
         if (buy ? fc.Low <= stop0 : fc.High >= stop0)
         {
             r = -1.0;
+            exitWhy = "SL на свече входа";
             exitIdx = fillBar;
             exitTime = fc.Timestamp + ltfDur;
         }
@@ -455,6 +553,7 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
 
                 if (hitSl)
                 {
+                    exitWhy = "SL";
                     r = -1.0;
                     exitIdx = j;
                     exitTime = c.Timestamp + ltfDur;
@@ -462,6 +561,7 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
                 }
                 if (hitTp)
                 {
+                    exitWhy = "TP";
                     r = tpR;
                     exitIdx = j;
                     exitTime = c.Timestamp + ltfDur;
@@ -469,22 +569,23 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
                 }
 
                 // Выходы как в live: возврат Z к нулю, срыв Z, стоп по времени (на закрытии свечи).
-                var soft = false;
+                string? soft = null;
                 if (zExits && btcIndex!.TryGetValue(c.Timestamp, out var bj) && j + 1 >= zw && bj + 1 >= zw
                     && QuantScalpStrategy.TryGetCurrentZScore(ltf.AsSpan(j - zw + 1, zw), btc!.AsSpan(bj - zw + 1, zw), out var zj, zw, cfg.BetaAdjust))
                 {
-                    if (buy ? zj >= -0.2 : zj <= 0.2) soft = true;
-                    else if (buy ? zj <= -zBreak : zj >= zBreak) soft = true;
+                    if (buy ? zj >= -QuantScalpStrategy.ZExitBand : zj <= QuantScalpStrategy.ZExitBand) soft = "Z вернулся к 0";
+                    else if (buy ? zj <= -zBreak : zj >= zBreak) soft = "Z сорвался";
                 }
-                if (!soft && cfg.TimeStopBars > 0 && j - fillBar >= cfg.TimeStopBars)
+                if (soft is null && cfg.TimeStopBars > 0 && j - fillBar >= cfg.TimeStopBars)
                 {
                     var prog = (double)((buy ? c.Close - entry : entry - c.Close) / riskDist);
-                    if (prog < (double)cfg.TimeStopMinProgressR) soft = true;
+                    if (prog < (double)cfg.TimeStopMinProgressR) soft = "Тайм-стоп";
                 }
-                if (soft)
+                if (soft is not null)
                 {
+                    exitWhy = soft;
                     var gross = buy ? c.Close - entry : entry - c.Close;
-                    var fee = entry * (makerEntry ? TradingCosts.MakerFee : TradingCosts.TakerFee) + c.Close * TradingCosts.TakerFee;
+                    var fee = entry * (makerEntry ? TradingCosts.MakerFee : TradingCosts.TakerFee) + c.Close * (TradingCosts.TakerFee + TradingCosts.TakerSlippagePct) + (makerEntry ? 0m : entry * TradingCosts.TakerSlippagePct);
                     r = (double)((gross - fee) / lossPerUnit);
                     exitIdx = j;
                     exitTime = c.Timestamp + ltfDur;
@@ -497,17 +598,20 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
         {
             ref readonly var last = ref ltf[^1];
             var gross = buy ? last.Close - entry : entry - last.Close;
-            var fee = entry * (makerEntry ? TradingCosts.MakerFee : TradingCosts.TakerFee) + last.Close * TradingCosts.TakerFee;
+            var fee = entry * (makerEntry ? TradingCosts.MakerFee : TradingCosts.TakerFee) + last.Close * (TradingCosts.TakerFee + TradingCosts.TakerSlippagePct) + (makerEntry ? 0m : entry * TradingCosts.TakerSlippagePct);
             r = (double)((gross - fee) / lossPerUnit);
             exitIdx = ltf.Length - 1;
             exitTime = last.Timestamp + ltfDur;
+            exitWhy = "Конец данных";
             openAtEnd = true;
         }
 
         r += CalcFundingR(entryTime, exitTime, entry, buy, FundingRatePer8h, lossPerUnit);
         var stat = new TradeStat(
             symbol, sig.Side, sig.Rank, r, ltfClose, entryTime, exitTime,
-            pattern, hasFvg, hasSweep, ltf[i].Timestamp.Hour);
+            pattern, hasFvg, hasSweep, ltf[i].Timestamp.Hour,
+            ctx?.AbsZ ?? double.NaN, ctx?.Phi ?? double.NaN, ctx?.BtcTrend ?? double.NaN, ctx?.AtrPct ?? double.NaN, ctx?.RevToRisk ?? double.NaN,
+            exitWhy, Math.Max(0, exitIdx - fillBar));
         return (stat, exitIdx, openAtEnd);
     }
 

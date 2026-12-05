@@ -8,8 +8,17 @@ namespace ApexFutures.Quant;
 /// </summary>
 public sealed partial class QuantScalpStrategy
 {
-        public const int ZWindowMin = 24;
+    public const int ZWindowMin = 24;
     public const int ZWindowMax = 60;
+
+    /// <summary>Выход по возврату: |Z| не выше этого значения. Единый для live и бэктеста.</summary>
+    public const double ZExitBand = 0.2;
+
+    /// <summary>
+    /// Уровень «срыва» связи с BTC. Должен лежать строго выше максимального входного |Z| (ZMax), иначе сделки с |Z| между
+    /// порогом срыва и ZMax закрывались бы на следующей же свече. Раньше было ZMax − 0.3.
+    /// </summary>
+    public static double ZBreakLevel(decimal zMax) => (double)zMax + 0.5;
 
     /// <summary>
     /// Спред для последних count свечей альта, синхронизированных по времени с BTC.
@@ -59,6 +68,20 @@ public sealed partial class QuantScalpStrategy
 
         zNow = ZScoreOf(ratio);
         return !double.IsNaN(zNow);
+    }
+
+    /// <summary>Диагностика для бэктеста: |Z| и автокорреляция спреда на последних window свечах (те же формулы, что во входе).</summary>
+    public static bool TryGetSignalDiagnostics(ReadOnlySpan<Candle> ltf, ReadOnlySpan<Candle> btcLtf, int window, bool betaAdjust, out double z, out double phi, out double revPct)
+    {
+        z = double.NaN; phi = double.NaN; revPct = double.NaN;
+        var zw = Math.Clamp(window, ZWindowMin, ZWindowMax);
+        if (btcLtf.IsEmpty || ltf.Length < zw) return false;
+        Span<double> spread = stackalloc double[zw];
+        if (!FillSpread(ltf, btcLtf, zw, betaAdjust, spread)) return false;
+        z = ZScoreOf(spread);
+        phi = Ar1(spread);
+        revPct = (Math.Abs(z) - ZExitBand) * SdOf(spread);
+        return !double.IsNaN(z);
     }
 
     private DetailedSignal? AnalyzeZScore(
@@ -117,6 +140,8 @@ public sealed partial class QuantScalpStrategy
 
         var atr = Indicators.Atr(hist, 14);
         if (atr <= 0 || curr.Close <= 0) return null;
+        // Ожидаемый ход к среднему (в долях цены): (|Z| − порог выхода) × σ спреда. Сравнивается со стопом ниже.
+        var revPct = (Math.Abs(zNow) - ZExitBand) * SdOf(ratio.Slice(1, zw));
 
         // Для Mean Reversion ограничиваем RR до 1.2 (возврат к среднему), чтобы тейк был достижимым
         var zCfg = cfg with { RiskRewardRatio = Math.Min(cfg.RiskRewardRatio, 1.2m) };
@@ -127,6 +152,9 @@ public sealed partial class QuantScalpStrategy
             : (TradingCosts.TakerFee * 2m);
         if (minStopDist * zCfg.RiskRewardRatio / curr.Close < roundTripFeePct * TradingCosts.MinTpFeeCoverage)
             return null;
+
+        // Согласованность цели и стопа: если спред в среднем проходит до среднего меньше, чем стоп, сделка невыгодна по построению.
+        if (cfg.MinReversionToRisk > 0m && revPct / (double)(minStopDist / curr.Close) < (double)cfg.MinReversionToRisk) return null;
 
         var reasons = new List<string> { bull ? "Z-Score Long" : "Z-Score Short", $"Z={zNow:F2}" };
         // Скоринг (диапазон 60..87): без стакана (бэктест) максимум 82 — ранги A и S+ достижимы, SS только вживую при сильном стакане.
@@ -183,6 +211,18 @@ public sealed partial class QuantScalpStrategy
             if (i > 0) num += d * (w[i - 1] - mean);
         }
         return den > 0 ? num / den : 0;
+    }
+
+    private static double SdOf(ReadOnlySpan<double> w)
+    {
+        var n = w.Length;
+        if (n < 2) return 0;
+        double mean = 0;
+        for (var i = 0; i < n; i++) mean += w[i];
+        mean /= n;
+        double v = 0;
+        for (var i = 0; i < n; i++) v += (w[i] - mean) * (w[i] - mean);
+        return Math.Sqrt(v / n);
     }
 
     private static double ZScoreOf(ReadOnlySpan<double> w)
