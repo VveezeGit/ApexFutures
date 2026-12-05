@@ -122,7 +122,10 @@ public static class TerminalEndpoints
             zMax = session.Filters.ZMax,
             zWindow = session.Filters.ZWindow,
             btcMoveMax = session.Filters.BtcMoveMax,
-            scan = new { lastUtc = session.LastScanUtc, symbols = session.LastScanSymbols, bestAbsZ = Math.Round(session.BestAbsZ, 2), bestSymbol = session.BestZSymbol, pause = session.PauseNote },
+            regimeMaxPhi = session.Filters.RegimeMaxPhi,
+            btcTrendMax = session.Filters.BtcTrendMax,
+            betaAdjust = session.Filters.BetaAdjust,
+            scan = new { lastUtc = session.LastScanUtc, symbols = session.LastScanSymbols, bestAbsZ = Math.Round(session.BestAbsZ, 2), bestSymbol = session.BestZSymbol, pause = session.PauseNote, blocked = session.BlockedSymbols.Where(x => x.Value > DateTime.UtcNow).Select(x => x.Key).ToArray() },
             filters = new
             {
                 orderBook = session.Filters.UseOrderBook,
@@ -254,6 +257,9 @@ public static class TerminalEndpoints
             ZEntry = req.ZEntry is >= 1.5m and <= 4m ? req.ZEntry.Value : session.Filters.ZEntry,
             ZWindow = req.ZWindow is >= QuantScalpStrategy.ZWindowMin and <= QuantScalpStrategy.ZWindowMax ? req.ZWindow.Value : session.Filters.ZWindow,
             BtcMoveMax = req.BtcMoveMax is >= 0.003m and <= 0.05m ? req.BtcMoveMax.Value : session.Filters.BtcMoveMax,
+            RegimeMaxPhi = req.RegimeMaxPhi is >= 0m and <= 0.99m ? req.RegimeMaxPhi.Value : session.Filters.RegimeMaxPhi,
+            BtcTrendMax = req.BtcTrendMax is >= 0m and <= 0.2m ? req.BtcTrendMax.Value : session.Filters.BtcTrendMax,
+            BetaAdjust = req.BetaAdjust ?? session.Filters.BetaAdjust,
             RiskRewardRatio = session.TargetRr,
                         MinRank = session.MinRank
         };
@@ -556,21 +562,31 @@ return Results.Json(new { error = "Бэктест доступен по акти
 var session = await registry.GetAsync(userId, ct);
 var rows = new List<SweepRow>();
 var split = DateTime.UtcNow.AddDays(-30); // train = всё до split, test = последние 30 дней
-var combos = new (string Pair, string Mode)[] { ("1h + 15m", "ZScore") };
+var pair = "1h + 15m";
+var rr = Math.Min(session.TargetRr, 1.2m);
+var baseF = session.Filters with { BetaAdjust = false, RegimeMaxPhi = 0m, BtcTrendMax = 0m };
+var variants = new (string Label, ScalpFilterSettings F)[]
+{
+    ("База (ln alt/BTC)", baseF),
+    ("β-спред", baseF with { BetaAdjust = true }),
+    ("β + режим 0.92", baseF with { BetaAdjust = true, RegimeMaxPhi = 0.92m }),
+    ("β + тренд BTC 3%", baseF with { BetaAdjust = true, BtcTrendMax = 0.03m }),
+    ("β + режим + тренд", baseF with { BetaAdjust = true, RegimeMaxPhi = 0.92m, BtcTrendMax = 0.03m }),
+    ("β, вход |Z| ≥ 3.0", baseF with { BetaAdjust = true, ZEntry = 3.0m, ZMax = Math.Max(baseF.ZMax, 4.5m) }),
+};
 try
 {
-foreach (var (pair, mode) in combos)
-foreach (var rr in new[] { 0.8m, 1.0m, 1.2m })
+foreach (var (label, vf) in variants)
 {
 // Чистый SL/TP без частичных фиксаций и тайм-стопов (так считает бэктест), без сессионного фильтра, все ранги.
-var cfg = session.Filters with
+var cfg = vf with
 {
-Mode = mode, RiskRewardRatio = rr, MinRank = "C", UseOrderBook = false, UseSessionFilter = false,
+Mode = "ZScore", RiskRewardRatio = rr, MinRank = "C", UseOrderBook = false, UseSessionFilter = false,
 PartialCloseFraction = 0m, MoveStopToBeAfterPartial = false, TimeStopBars = 0
 };
 var train = await engine.RunAsync(pair, cfg, ct, useMakerEntry: maker, periodToUtc: split);
 var test = await engine.RunAsync(pair, cfg, ct, useMakerEntry: maker, periodFromUtc: split);
-rows.Add(new SweepRow(pair, mode, rr, train.TotalTrades, train.ExpectancyR, train.ProfitFactor,
+rows.Add(new SweepRow(pair, label, rr, train.TotalTrades, train.ExpectancyR, train.ProfitFactor,
 test.TotalTrades, test.ExpectancyR, test.ProfitFactor, test.TotalR, test.MaxDrawdownR));
 }
 // Сортировка по худшему из двух периодов: ценится стабильность, а не лучший срез.
@@ -592,7 +608,7 @@ private static long GetUserId(ClaimsPrincipal p) =>
 long.TryParse(p.FindFirstValue(ClaimTypes.NameIdentifier) ?? p.FindFirstValue("sub"), out var id) ? id : 0;
 }
 public sealed record ControlRequest(bool? IsRunning, bool? IsAutoMode, bool? LiveMode, string? TradingMode = null);
-public sealed record SettingsRequest(string? TimeframePair, string? MinRank, decimal? TargetRr, bool? UseMakerEntry, bool? OrderBook, bool? Sweep, bool? Rsi, bool? Macd, string? Mode = null, decimal? ZEntry = null, decimal? ZMax = null, int? ZWindow = null, decimal? BtcMoveMax = null);
+public sealed record SettingsRequest(string? TimeframePair, string? MinRank, decimal? TargetRr, bool? UseMakerEntry, bool? OrderBook, bool? Sweep, bool? Rsi, bool? Macd, string? Mode = null, decimal? ZEntry = null, decimal? ZMax = null, int? ZWindow = null, decimal? BtcMoveMax = null, decimal? RegimeMaxPhi = null, decimal? BtcTrendMax = null, bool? BetaAdjust = null);
 public sealed record SaveKeysRequest(string? BybitApiKey, string? BybitApiSecret, string? Kind = null);
 public sealed record ClearKeysRequest(string? Kind = null);
 public sealed record RevealRequest(string Password);

@@ -330,7 +330,7 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
 
             var sig = detailed.Signal;
             var (stat, bu, open) = SimulateTrade(symbol, ltf, i, sig, ltfClose, ltfDur, cfg, useMakerEntry, makerTimeoutBars,
-                detailed.PatternFamily, detailed.HasFvg, detailed.HasSweep);
+                detailed.PatternFamily, detailed.HasFvg, detailed.HasSweep, btc, btcIndex);
             if (bu >= 0) busyUntil = bu;
             if (stat is null) continue;
             if (open) openCount++;
@@ -343,9 +343,13 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
     private (TradeStat? Stat, int BusyUntil, bool OpenAtEnd) SimulateTrade(
         string symbol, Candle[] ltf, int i, TradingSignal sig, DateTime ltfClose, TimeSpan ltfDur,
         ScalpFilterSettings cfg, bool useMakerEntry, int makerTimeoutBars,
-        string pattern, bool hasFvg, bool hasSweep)
+        string pattern, bool hasFvg, bool hasSweep,
+        Candle[]? btc = null, Dictionary<DateTime, int>? btcIndex = null)
     {
         var openAtEnd = false;
+        var zExits = btc is not null && btcIndex is not null && string.Equals(cfg.Mode, "ZScore", StringComparison.OrdinalIgnoreCase);
+        var zw = cfg.ZWindow;
+        var zBreak = (double)cfg.ZMax - 0.3;
         var buy = sig.Side == "Buy";
 
         decimal entry;
@@ -427,6 +431,29 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
                 if (hitTp)
                 {
                     r = tpR;
+                    exitIdx = j;
+                    exitTime = c.Timestamp + ltfDur;
+                    break;
+                }
+
+                // Выходы как в live: возврат Z к нулю, срыв Z, стоп по времени (на закрытии свечи).
+                var soft = false;
+                if (zExits && btcIndex!.TryGetValue(c.Timestamp, out var bj) && j + 1 >= zw && bj + 1 >= zw
+                    && QuantScalpStrategy.TryGetCurrentZScore(ltf.AsSpan(j - zw + 1, zw), btc!.AsSpan(bj - zw + 1, zw), out var zj, zw, cfg.BetaAdjust))
+                {
+                    if (buy ? zj >= -0.2 : zj <= 0.2) soft = true;
+                    else if (buy ? zj <= -zBreak : zj >= zBreak) soft = true;
+                }
+                if (!soft && cfg.TimeStopBars > 0 && j - fillBar >= cfg.TimeStopBars)
+                {
+                    var prog = (double)((buy ? c.Close - entry : entry - c.Close) / riskDist);
+                    if (prog < (double)cfg.TimeStopMinProgressR) soft = true;
+                }
+                if (soft)
+                {
+                    var gross = buy ? c.Close - entry : entry - c.Close;
+                    var fee = entry * (makerEntry ? TradingCosts.MakerFee : TradingCosts.TakerFee) + c.Close * TradingCosts.TakerFee;
+                    r = (double)((gross - fee) / lossPerUnit);
                     exitIdx = j;
                     exitTime = c.Timestamp + ltfDur;
                     break;

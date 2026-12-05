@@ -23,6 +23,7 @@ public sealed class TraderRegistry(
     public event Action<long, Position>? OnPositionOpened;
     public event Action<long, Position>? OnPositionClosed;
     public event Action<long, PendingSignalItem>? OnSignalQueued;
+    public event Action<long, string>? OnNotice;
 
     public int OpenPositionsTotal => _sessions.Values.Sum(s => s.GetOpenPositions().Count);
     public int ActiveScanners => _sessions.Values.Count(s => s.IsScannerActive);
@@ -42,6 +43,7 @@ public sealed class TraderRegistry(
             session.OnPositionOpened += (u, p) => OnPositionOpened?.Invoke(u, p);
             session.OnPositionClosed += (u, p) => OnPositionClosed?.Invoke(u, p);
             session.OnSignalQueued += (u, s) => OnSignalQueued?.Invoke(u, s);
+            session.OnNotice += (u, t) => OnNotice?.Invoke(u, t);
 
             await ApplyCredentialsAsync(session, ct);
             _sessions[userId] = session;

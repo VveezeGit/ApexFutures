@@ -11,22 +11,51 @@ public sealed partial class QuantScalpStrategy
         public const int ZWindowMin = 24;
     public const int ZWindowMax = 60;
 
-    public static bool TryGetCurrentZScore(ReadOnlySpan<Candle> ltf, ReadOnlySpan<Candle> btcLtf, out double zNow, int window = 48)
+    /// <summary>
+    /// Спред для последних count свечей альта, синхронизированных по времени с BTC.
+    /// betaAdjust=false: ln(alt/BTC) (бета = 1). betaAdjust=true: ln(alt) − β·ln(BTC), где β — регрессия
+    /// доходностей альта на доходности BTC в этом же окне (ограничена 0.3..2.5). Так из спреда убирается
+    /// доля движения альта, которая объясняется самим BTC — стандартный подход парного арбитража.
+    /// </summary>
+    private static bool FillSpread(ReadOnlySpan<Candle> alt, ReadOnlySpan<Candle> btc, int count, bool betaAdjust, Span<double> spread)
+    {
+        if (btc.IsEmpty || alt.Length < count || count < 8) return false;
+        Span<double> la = stackalloc double[count];
+        Span<double> lb = stackalloc double[count];
+        var j = btc.Length - 1;
+        for (var k = count - 1; k >= 0; k--)
+        {
+            var a = alt[alt.Length - 1 - (count - 1 - k)];
+            while (j >= 0 && btc[j].Timestamp > a.Timestamp) j--;
+            if (j < 0 || btc[j].Timestamp != a.Timestamp || btc[j].Close <= 0 || a.Close <= 0) return false;
+            la[k] = Math.Log((double)a.Close);
+            lb[k] = Math.Log((double)btc[j].Close);
+        }
+        var beta = 1.0;
+        if (betaAdjust)
+        {
+            double sxy = 0, sxx = 0;
+            for (var i = 1; i < count; i++)
+            {
+                var x = lb[i] - lb[i - 1];
+                var y = la[i] - la[i - 1];
+                sxy += x * y;
+                sxx += x * x;
+            }
+            if (sxx > 0) beta = Math.Clamp(sxy / sxx, 0.3, 2.5);
+        }
+        for (var k = 0; k < count; k++) spread[k] = la[k] - beta * lb[k];
+        return true;
+    }
+
+    public static bool TryGetCurrentZScore(ReadOnlySpan<Candle> ltf, ReadOnlySpan<Candle> btcLtf, out double zNow, int window = 48, bool betaAdjust = false)
     {
         zNow = double.NaN;
         var zw = Math.Clamp(window, ZWindowMin, ZWindowMax);
         if (btcLtf.IsEmpty || ltf.Length < zw) return false;
 
         Span<double> ratio = stackalloc double[zw];
-        var j = btcLtf.Length - 1;
-        for (var k = zw - 1; k >= 0; k--)
-        {
-            var alt = ltf[ltf.Length - 1 - (zw - 1 - k)];
-            while (j >= 0 && btcLtf[j].Timestamp > alt.Timestamp) j--;
-            if (j < 0 || btcLtf[j].Timestamp != alt.Timestamp || btcLtf[j].Close <= 0 || alt.Close <= 0)
-                return false;
-            ratio[k] = Math.Log((double)(alt.Close / btcLtf[j].Close));
-        }
+        if (!FillSpread(ltf, btcLtf, zw, betaAdjust, ratio)) return false;
 
         zNow = ZScoreOf(ratio);
         return !double.IsNaN(zNow);
@@ -51,20 +80,23 @@ public sealed partial class QuantScalpStrategy
 
         // Синхронизация по времени: отношение alt/BTC для последних zw+1 свечей.
         Span<double> ratio = stackalloc double[zw + 1];
-        var j = btcLtf.Length - 1;
-        for (var k = zw; k >= 0; k--)
-        {
-            var alt = hist[hist.Length - 1 - (zw - k)];
-            while (j >= 0 && btcLtf[j].Timestamp > alt.Timestamp) j--;
-            if (j < 0 || btcLtf[j].Timestamp != alt.Timestamp || btcLtf[j].Close <= 0 || alt.Close <= 0) return null;
-            ratio[k] = Math.Log((double)(alt.Close / btcLtf[j].Close));
-        }
+        if (!FillSpread(hist, btcLtf, zw + 1, cfg.BetaAdjust, ratio)) return null;
 
         var zNow = ZScoreOf(ratio.Slice(1, zw));
         var zPrev = ZScoreOf(ratio.Slice(0, zw));
         if (double.IsNaN(zNow) || double.IsNaN(zPrev)) return null;
         if (Math.Abs(zNow) > zMax) return null;
         if ((double)Efficiency(btcLtf, 20) > 0.60) return null;
+
+        // Фильтр режима 1: ряд отношения должен быть «возвращающимся к среднему».
+        // phi — автокорреляция отклонений на 1 шаг: у случайного блуждания близка к 1, у возвращающегося ряда ниже.
+        if (cfg.RegimeMaxPhi > 0m && Ar1(ratio.Slice(1, zw)) > (double)cfg.RegimeMaxPhi) return null;
+        // Фильтр режима 2: сильный тренд BTC за ~2 часа (24 свечи) — возврат к среднему там ломается.
+        if (cfg.BtcTrendMax > 0m && btcLtf.Length >= 25)
+        {
+            var trend = (btcLtf[^1].Close - btcLtf[^25].Close) / btcLtf[^25].Close;
+            if (Math.Abs(trend) > cfg.BtcTrendMax) return null;
+        }
 
         // Защита от резкого импульса BTC за последние 3 свечи (чтобы не ловить перелив ликвидности)
         if (btcLtf.Length >= 4)
@@ -104,6 +136,23 @@ public sealed partial class QuantScalpStrategy
         var structSl = bull ? curr.Low - atr * 0.3m : curr.High + atr * 0.3m;
         var sig = BuildSignal(symbol, bull, curr.Close, structSl, minStopDist, atr, zCfg, score, reasons);
         return sig is null ? null : new DetailedSignal(sig, "ZScore", false, false);
+    }
+
+    private static double Ar1(ReadOnlySpan<double> w)
+    {
+        var n = w.Length;
+        if (n < 8) return 0;
+        double mean = 0;
+        for (var i = 0; i < n; i++) mean += w[i];
+        mean /= n;
+        double num = 0, den = 0;
+        for (var i = 0; i < n; i++)
+        {
+            var d = w[i] - mean;
+            den += d * d;
+            if (i > 0) num += d * (w[i - 1] - mean);
+        }
+        return den > 0 ? num / den : 0;
     }
 
     private static double ZScoreOf(ReadOnlySpan<double> w)

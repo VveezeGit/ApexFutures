@@ -63,13 +63,18 @@ public sealed class SubscriptionService
     public async Task<bool> HasAccessAsync(long userId, CancellationToken ct = default)
     {
         if (_devFreeAccess) return true;
+        // Кэш на 20 секунд: сканер и /api/state спрашивают доступ очень часто, а база далеко.
+        if (_accessCache.TryGetValue(userId, out var hit) && DateTime.UtcNow - hit.At < TimeSpan.FromSeconds(20))
+            return hit.Ok;
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, ct);
-        if (user is null) return false;
-
-        return EffectiveRole(user) >= UserRole.Admin || user.HasActiveSubscription;
+        var ok = user is not null && (EffectiveRole(user) >= UserRole.Admin || user.HasActiveSubscription);
+        _accessCache[userId] = (ok, DateTime.UtcNow);
+        return ok;
     }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, (bool Ok, DateTime At)> _accessCache = new();
 
     public async Task<string?> CreateTelegramLinkCodeAsync(long userId, CancellationToken ct = default)
     {

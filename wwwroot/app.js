@@ -1007,7 +1007,13 @@ async function runBt() {
       '<b class="mono">WR ' + esc(r.winRate) + '% · ' + signed(r.totalR, 1) + ' R</b></div>'
     ).join('') || '<div class="empty">Сетапов на отрезке не найдено</div>';
     const ranksTitle = ranks.length ? '<div class="muted" style="margin-top:8px">Качество рангов (все сетапы, без портфельных лимитов)</div>' : '';
-    el('btRanks').innerHTML = extraHtml + warn + ranksTitle + ranksHtml;
+    const bd = d.breakdown || {};
+    const bRow = (b) => '<div class="l"><span class="muted">' + esc(b.key) + ' · ' + b.trades + ' сд. · WR ' + Math.round(b.winRate) + '%</span><b class="mono ' + (b.totalR >= 0 ? 'ok' : 'err') + '">' + signed(b.totalR, 1) + ' R</b></div>';
+    const bBlock = (title, arr, n) => (arr && arr.length ? '<div class="muted" style="margin:12px 0 4px">' + title + '</div>' + arr.slice(0, n).map(bRow).join('') : '');
+    const symsSorted = (bd.symbols || []).slice();
+    const hoursBad = (bd.hours || []).filter(h => h.trades >= 5).sort((a, b) => a.totalR - b.totalR).slice(0, 4);
+    const bdHtml = bBlock('Лучшие пары', symsSorted, 4) + bBlock('Худшие пары', symsSorted.slice().reverse(), 4) + bBlock('Сессии', bd.sessions, 4) + bBlock('Худшие часы (UTC)', hoursBad, 4);
+    el('btRanks').innerHTML = extraHtml + warn + ranksTitle + ranksHtml + bdHtml;
     haptic('success');
   } finally {
     b.textContent = 'Запустить на свечах Bybit';

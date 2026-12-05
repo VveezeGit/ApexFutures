@@ -40,26 +40,26 @@
           const maker = (typeof state !== 'undefined' && state?.useMakerEntry) ? 'true' : 'false';
           const { ok, data } = await apiJson('/api/backtest/sweep?maker=' + maker, {});
           if (ok && Array.isArray(data)) {
-            box.innerHTML = data.map(r => `<div class="lock-row" style="margin-top:8px"><div><b>${r.pair} · Z-Score 1:${r.rr}</b><div class="muted" style="font-size:12px">Train: ${r.trainTrades} сд. (PF ${Number(r.trainProfitFactor).toFixed(2)}) · Test: ${r.testTrades} сд. (PF ${Number(r.testProfitFactor).toFixed(2)})</div></div><b class="mono ${r.testTotalR>=0?'ok':'err'}">${r.testTotalR>=0?'+':''}${Number(r.testTotalR).toFixed(1)}R</b></div>`).join('');
+            box.innerHTML = data.map(r => `<div class="lock-row" style="margin-top:8px"><div><b>${r.mode} · 1:${r.rr}</b><div class="muted" style="font-size:12px">Train: ${r.trainTrades} сд. (PF ${Number(r.trainProfitFactor).toFixed(2)}) · Test: ${r.testTrades} сд. (PF ${Number(r.testProfitFactor).toFixed(2)})</div></div><b class="mono ${r.testTotalR>=0?'ok':'err'}">${r.testTotalR>=0?'+':''}${Number(r.testTotalR).toFixed(1)}R</b></div>`).join('');
           }
         } finally { clearInterval(tm); sw.disabled = false; sw.textContent = '🧪 Проверка Train / Test (60д / 30д)'; }
       };
     }
   }
   function zBind() {
-    const map = { zEntrySel: 'zEntry', zMaxSel: 'zMax', zWindowSel: 'zWindow', btcMoveSel: 'btcMoveMax' };
+    const map = { zEntrySel: 'zEntry', zMaxSel: 'zMax', zWindowSel: 'zWindow', btcMoveSel: 'btcMoveMax', regimeSel: 'regimeMaxPhi', btcTrendSel: 'btcTrendMax', betaSel: 'betaAdjust' };
     Object.entries(map).forEach(([id, key]) => {
       const e = document.getElementById(id);
       if (e && !e.dataset.bound) {
         e.dataset.bound = '1';
-        e.onchange = () => { if (typeof setSetting === 'function') setSetting({ [key]: Number(e.value) }, null, 'Z-Score: ' + key + ' = ' + e.value); };
+        e.onchange = () => { if (typeof setSetting === 'function') setSetting({ [key]: key === 'betaAdjust' ? e.value === '1' : Number(e.value) }, null, 'Z-Score: ' + key + ' = ' + e.value); };
       }
     });
   }
   function zSync() {
     if (typeof state === 'undefined' || !state) return;
     zBind();
-    const map = { zEntrySel: state.zEntry, zMaxSel: state.zMax, zWindowSel: state.zWindow, btcMoveSel: state.btcMoveMax };
+    const map = { zEntrySel: state.zEntry, zMaxSel: state.zMax, zWindowSel: state.zWindow, btcMoveSel: state.btcMoveMax, regimeSel: state.regimeMaxPhi, btcTrendSel: state.btcTrendMax, betaSel: state.betaAdjust };
     Object.entries(map).forEach(([id, v]) => {
       const e = document.getElementById(id);
       if (!e || v == null || document.activeElement === e) return;
@@ -78,6 +78,7 @@
         const ago = Math.max(0, Math.round((Date.now() - new Date(sc.lastUtc + (String(sc.lastUtc).endsWith('Z') ? '' : 'Z')).getTime()) / 60000));
         t = 'Проверка ' + ago + ' мин назад · пар: ' + sc.symbols + (sc.bestSymbol ? ' · ближе всех к входу: ' + sc.bestSymbol + ' (|Z| ' + sc.bestAbsZ + ')' : '');
       }
+      if (sc.blocked && sc.blocked.length) t += ' · отключены на 24ч: ' + sc.blocked.join(', ');
       d.textContent = t;
     }
   }

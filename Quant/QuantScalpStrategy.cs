@@ -38,7 +38,10 @@ public sealed record ScalpFilterSettings(
     decimal ZEntry = 2.5m,
     decimal ZMax = 4.5m,
     int ZWindow = 48,
-    decimal BtcMoveMax = 0.012m);
+    decimal BtcMoveMax = 0.012m,
+    decimal RegimeMaxPhi = 0m,
+    decimal BtcTrendMax = 0m,
+    bool BetaAdjust = false);
 
 public sealed record DetailedSignal(
     TradingSignal Signal,

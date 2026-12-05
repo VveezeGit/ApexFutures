@@ -28,6 +28,8 @@ public sealed class TelegramBotService(
         registry.OnPositionOpened += HandleOpened;
         registry.OnPositionClosed += HandleClosed;
         registry.OnSignalQueued += HandleQueued;
+        void HandleNotice(long userId, string text) => _ = SendToUserAsync(userId, text, stoppingToken, executions: true);
+        registry.OnNotice += HandleNotice;
 
         var receiverOptions = new ReceiverOptions
         {
@@ -48,6 +50,7 @@ public sealed class TelegramBotService(
             registry.OnPositionOpened -= HandleOpened;
             registry.OnPositionClosed -= HandleClosed;
             registry.OnSignalQueued -= HandleQueued;
+            registry.OnNotice -= HandleNotice;
         }
     }
 
