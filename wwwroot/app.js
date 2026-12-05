@@ -1561,3 +1561,32 @@ renderViewsSelect();
 if (token) showTerminal();
 else await tryTelegramAuth();
 });
+
+/* === Правка нижней панели и названия APEX FUTURES === */
+(function fixBottomBarAndBrand() {
+  const applyFixes = () => {
+    // 1. Заменяем APEX QUANT на APEX FUTURES во всех текстовых узлах
+    document.title = document.title.replace(/APEX QUANT/gi, 'APEX FUTURES');
+    document.querySelectorAll('.auth-box, .sidebar').forEach(el => {
+      el.innerHTML = el.innerHTML.replace(/APEX QUANT/gi, 'APEX FUTURES');
+    });
+
+    // 2. Скрываем блок бренда в мобильном режиме, чтобы влезли все 6 вкладок
+    const sidebar = document.querySelector('.sidebar');
+    if (sidebar) {
+      const brand = sidebar.querySelector('.sidebar-brand') || sidebar.firstElementChild;
+      const isMob = document.body.classList.contains('mob-mode') || window.innerWidth <= 900;
+      if (brand && !brand.classList.contains('nav-list')) {
+        brand.style.setProperty('display', isMob ? 'none' : 'flex', 'important');
+      }
+    }
+  };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', applyFixes);
+  } else {
+    applyFixes();
+  }
+  window.addEventListener('resize', applyFixes);
+  setTimeout(applyFixes, 300);
+})();
