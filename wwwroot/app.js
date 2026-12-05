@@ -654,6 +654,7 @@ function syncZParams() {
 }
 
 function renderAutoRisk() {
+  setSeg('dllOnBtn', 'dllOffBtn', state.dailyLossLimitOn !== false, 'green');
   const auto = state.autoRiskMode !== false;
   setSeg('autoRiskOnBtn', 'autoRiskOffBtn', auto, 'green');
   el('autoRiskBox').classList.toggle('hidden', !auto);
@@ -1661,6 +1662,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   el('riskUsdtSave').onclick = saveRisk;
   el('autoRiskOnBtn').onclick = () => setSetting({ autoRiskMode: true }, { autoRiskMode: false }, null);
   el('autoRiskOffBtn').onclick = () => setSetting({ autoRiskMode: false }, { autoRiskMode: true }, null);
+  el('dllOnBtn').onclick = () => setSetting({ dailyLossLimitOn: true }, { dailyLossLimitOn: false }, null);
+  el('dllOffBtn').onclick = () => setSetting({ dailyLossLimitOn: false }, { dailyLossLimitOn: true }, null);
   el('riskBudgetSave').onclick = saveBudget;
   el('riskBudgetInp').addEventListener('keydown', (e) => { if (e.key === 'Enter') saveBudget(); });
   document.querySelectorAll('#paceChips .chip').forEach((c) => { c.onclick = () => setSetting({ baseRiskPct: Number(c.dataset.pct) }, null, null); });

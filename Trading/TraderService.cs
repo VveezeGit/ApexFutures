@@ -34,7 +34,8 @@ public sealed record SessionPrefs(
     bool AutoRiskMode = true,
     decimal RiskBudgetUsdt = 20m,
     decimal BaseRiskPct = 5m,
-    DateTime? BudgetStartUtc = null);
+    DateTime? BudgetStartUtc = null,
+    bool DailyLossLimitOn = true);
 
 public sealed record ZCandidate(string Symbol, double ZScore, double AbsZ, double ProgressPct);
 
@@ -140,6 +141,7 @@ public sealed class TraderService
     public decimal RiskBudgetUsdt { get; set; } = 20m;
     public decimal BaseRiskPct { get; set; } = 5m;
     public DateTime? BudgetStartUtc { get; set; }
+    public bool DailyLossLimitOn { get; set; } = true;
 
     /// <summary>Размер 1R в USDT: в авто-режиме — доля бюджета, в ручном — фиксированный риск.</summary>
     public decimal BaseRiskForR => AutoRiskMode ? Math.Max(0.1m, RiskBudgetUsdt * BaseRiskPct / 100m) : (RiskUsdt > 0 ? RiskUsdt : 10m);
@@ -338,7 +340,8 @@ public sealed class TraderService
         AutoRiskMode: AutoRiskMode,
         RiskBudgetUsdt: RiskBudgetUsdt,
         BaseRiskPct: BaseRiskPct,
-        BudgetStartUtc: BudgetStartUtc));
+        BudgetStartUtc: BudgetStartUtc,
+        DailyLossLimitOn: DailyLossLimitOn));
 
     public void ApplyPrefsJson(string? json)
     {
@@ -361,6 +364,7 @@ public sealed class TraderService
             if (p.RiskBudgetUsdt is >= 1m and <= 1_000_000m) RiskBudgetUsdt = p.RiskBudgetUsdt;
             if (p.BaseRiskPct is >= 0.5m and <= 25m) BaseRiskPct = p.BaseRiskPct;
             BudgetStartUtc = p.BudgetStartUtc;
+            DailyLossLimitOn = p.DailyLossLimitOn;
 
             Filters = Filters with
             {
@@ -1456,7 +1460,7 @@ public sealed class TraderService
         lock (_riskLock)
         {
             RollDayIfNeeded();
-            if (_dailyPnlR <= DailyMaxLossR)
+            if (DailyLossLimitOn && _dailyPnlR <= DailyMaxLossR)
             {
                 stopReason = $"Достигнут дневной лимит убытка ({_dailyPnlR:F1}R <= {DailyMaxLossR:F1}R)";
                 return false;
@@ -1476,7 +1480,7 @@ public sealed class TraderService
         lock (_riskLock)
         {
             RollDayIfNeeded();
-            if (_dailyPnlR <= DailyMaxLossR || _tradesToday >= _options.MaxTradesPerDay)
+            if ((DailyLossLimitOn && _dailyPnlR <= DailyMaxLossR) || _tradesToday >= _options.MaxTradesPerDay)
                 return false;
             _tradesToday++;
             return true;

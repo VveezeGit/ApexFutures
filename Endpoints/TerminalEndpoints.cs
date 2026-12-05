@@ -148,6 +148,7 @@ public static class TerminalEndpoints
             scan = new { lastUtc = session.LastScanUtc, symbols = session.LastScanSymbols, bestAbsZ = Math.Round(session.BestAbsZ, 2), bestSymbol = session.BestZSymbol, topCandidates = session.TopCandidates, pause = session.PauseNote, blocked = session.BlockedSymbols.Where(x => x.Value > DateTime.UtcNow).Select(x => x.Key).ToArray() },
             riskUsdt = session.RiskUsdt,
             autoRiskMode = session.AutoRiskMode,
+            dailyLossLimitOn = session.DailyLossLimitOn,
             riskBudgetUsdt = session.RiskBudgetUsdt,
             baseRiskPct = session.BaseRiskPct,
             budgetPnl = Math.Round(await session.GetBudgetPnlAsync(ct), 2),
@@ -299,6 +300,7 @@ public static class TerminalEndpoints
         session.Filters = session.Filters with { ZMax = zMaxWanted >= session.Filters.ZEntry + 0.5m ? zMaxWanted : session.Filters.ZEntry + 0.5m };
 
         if (req.AutoRiskMode.HasValue) session.AutoRiskMode = req.AutoRiskMode.Value;
+        if (req.DailyLossLimitOn.HasValue) session.DailyLossLimitOn = req.DailyLossLimitOn.Value;
         if (req.RiskBudgetUsdt is >= 1m and <= 1_000_000m) session.RiskBudgetUsdt = Math.Round(req.RiskBudgetUsdt.Value, 2);
         if (req.BaseRiskPct is >= 0.5m and <= 25m) session.BaseRiskPct = req.BaseRiskPct.Value;
 
@@ -735,7 +737,7 @@ private static long GetUserId(ClaimsPrincipal p) =>
 long.TryParse(p.FindFirstValue(ClaimTypes.NameIdentifier) ?? p.FindFirstValue("sub"), out var id) ? id : 0;
 }
 public sealed record ControlRequest(bool? IsRunning, bool? IsAutoMode, bool? LiveMode, string? TradingMode = null);
-public sealed record SettingsRequest(string? TimeframePair, string? MinRank, decimal? TargetRr, bool? UseMakerEntry, bool? OrderBook, bool? Rsi, string? Mode = null, decimal? ZEntry = null, decimal? ZMax = null, int? ZWindow = null, decimal? BtcMoveMax = null, decimal? RegimeMaxPhi = null, decimal? BtcTrendMax = null, bool? BetaAdjust = null, decimal? RiskUsdt = null, decimal? PartialCloseFraction = null, decimal? PartialTakeProfitR = null, bool? MoveStopToBeAfterPartial = null, bool? AutoRiskMode = null, decimal? RiskBudgetUsdt = null, decimal? BaseRiskPct = null);
+public sealed record SettingsRequest(string? TimeframePair, string? MinRank, decimal? TargetRr, bool? UseMakerEntry, bool? OrderBook, bool? Rsi, string? Mode = null, decimal? ZEntry = null, decimal? ZMax = null, int? ZWindow = null, decimal? BtcMoveMax = null, decimal? RegimeMaxPhi = null, decimal? BtcTrendMax = null, bool? BetaAdjust = null, decimal? RiskUsdt = null, decimal? PartialCloseFraction = null, decimal? PartialTakeProfitR = null, bool? MoveStopToBeAfterPartial = null, bool? AutoRiskMode = null, decimal? RiskBudgetUsdt = null, decimal? BaseRiskPct = null, bool? DailyLossLimitOn = null);
 public sealed record SaveKeysRequest(string? BybitApiKey, string? BybitApiSecret, string? Kind = null);
 public sealed record ClearKeysRequest(string? Kind = null);
 public sealed record RevealRequest(string Password);
