@@ -198,7 +198,6 @@ public sealed partial class QuantScalpStrategy
             }
         }
 
-<<<<<<< HEAD
         // Funding Rate Edge: попутный фандинг — бонус, встречный аномальный — штраф. Нет данных (бэктест) — скоринг без изменений.
         if (fundingRate is { } fr)
         {
@@ -207,8 +206,6 @@ public sealed partial class QuantScalpStrategy
             if ((bull && fr >= 0.0008m) || (!bull && fr <= -0.0008m)) score -= 6;
         }
 
-=======
->>>>>>> 2bc39647ba9faf102277b23db88dad2a8649efc1
         var sig = BuildSignal(symbol, bull, curr.Close, structSl, minStopDist, atr, zCfg, score, reasons);
         return sig is null ? null : new DetailedSignal(sig, "ZScore", false, false);
     }

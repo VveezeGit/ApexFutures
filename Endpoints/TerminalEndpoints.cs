@@ -23,10 +23,7 @@ public static class TerminalEndpoints
         api.MapPost("/control", UpdateControlAsync);
         api.MapPost("/settings", UpdateSettingsAsync);
         api.MapPost("/budget/reset", ResetBudgetAsync);
-<<<<<<< HEAD
         api.MapPost("/paper/test-signal", TestPaperSignalAsync);
-=======
->>>>>>> 2bc39647ba9faf102277b23db88dad2a8649efc1
         api.MapPost("/signals/{id}/accept", AcceptSignalAsync);
         api.MapPost("/signals/{id}/skip", SkipSignalAsync);
         api.MapPost("/positions/{symbol}/close", ClosePositionAsync);
@@ -299,7 +296,6 @@ public static class TerminalEndpoints
         return Results.Ok(new { ok = true });
     }
 
-<<<<<<< HEAD
     private static async Task<IResult> TestPaperSignalAsync(ClaimsPrincipal principal, AppDbContext db, TraderRegistry registry, CancellationToken ct)
     {
         var userId = await ValidateUserIdAsync(principal, db, ct);
@@ -310,8 +306,6 @@ public static class TerminalEndpoints
         return ok ? Results.Ok(new { message }) : Results.BadRequest(new { error = message });
     }
 
-=======
->>>>>>> 2bc39647ba9faf102277b23db88dad2a8649efc1
     private static async Task<IResult> ResetBudgetAsync(ClaimsPrincipal principal, AppDbContext db, TraderRegistry registry, CancellationToken ct)
     {
         var userId = await ValidateUserIdAsync(principal, db, ct);
