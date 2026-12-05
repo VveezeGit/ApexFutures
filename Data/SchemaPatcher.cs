@@ -15,6 +15,11 @@ public static class SchemaPatcher
             EnsureColumn(db, "UserSettings", "PrefsJson", "TEXT NULL");
             EnsureColumn(db, "Users", "Role", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumn(db, "Trades", "TradingMode", "INTEGER NOT NULL DEFAULT 0");
+            EnsureColumn(db, "Trades", "StopLoss", "TEXT NULL");
+            EnsureColumn(db, "Trades", "TakeProfit", "TEXT NULL");
+            EnsureColumn(db, "Trades", "InitialRisk", "TEXT NULL");
+            EnsureColumn(db, "Trades", "Rank", "TEXT NULL");
+            EnsureColumn(db, "Trades", "Confidence", "INTEGER NULL");
             EnsureColumn(db, "UserSettings", "TradingMode", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumn(db, "UserSettings", "IsScannerRunning", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumn(db, "UserSettings", "DemoApiKeyEncrypted", "BLOB NULL");
@@ -46,6 +51,11 @@ public static class SchemaPatcher
                 ALTER TABLE "UserSettings" ADD COLUMN IF NOT EXISTS "PrefsJson" text NULL;
                 ALTER TABLE "Users" ADD COLUMN IF NOT EXISTS "Role" integer NOT NULL DEFAULT 0;
                 ALTER TABLE "Trades" ADD COLUMN IF NOT EXISTS "TradingMode" integer NOT NULL DEFAULT 0;
+                ALTER TABLE "Trades" ADD COLUMN IF NOT EXISTS "StopLoss" numeric NULL;
+                ALTER TABLE "Trades" ADD COLUMN IF NOT EXISTS "TakeProfit" numeric NULL;
+                ALTER TABLE "Trades" ADD COLUMN IF NOT EXISTS "InitialRisk" numeric NULL;
+                ALTER TABLE "Trades" ADD COLUMN IF NOT EXISTS "Rank" character varying(8) NULL;
+                ALTER TABLE "Trades" ADD COLUMN IF NOT EXISTS "Confidence" integer NULL;
                 ALTER TABLE "UserSettings" ADD COLUMN IF NOT EXISTS "TradingMode" integer NOT NULL DEFAULT 0;
                 ALTER TABLE "UserSettings" ADD COLUMN IF NOT EXISTS "IsScannerRunning" boolean NOT NULL DEFAULT FALSE;
                 ALTER TABLE "UserSettings" ADD COLUMN IF NOT EXISTS "DemoApiKeyEncrypted" bytea NULL;

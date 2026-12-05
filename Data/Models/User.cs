@@ -185,4 +185,14 @@ public class TradeRecord
     public bool IsPaper { get; set; }
 
     public TradingMode TradingMode { get; set; } = TradingMode.Paper;
+
+    // Параметры открытой позиции: нужны, чтобы paper-позиции переживали перезапуск сервера.
+    public decimal? StopLoss { get; set; }
+    public decimal? TakeProfit { get; set; }
+    public decimal? InitialRisk { get; set; }
+
+    [MaxLength(8)]
+    public string? Rank { get; set; }
+
+    public int? Confidence { get; set; }
 }

@@ -147,9 +147,15 @@ public sealed class TraderRegistry(
             var withScanner = await db.UserSettings.AsNoTracking()
                 .Where(s => s.IsScannerRunning)
                 .Select(s => s.UserId).ToListAsync(ct);
-            var ids = withTrades.Union(withScanner).ToList();
+            var withPaper = await db.Trades.AsNoTracking()
+                .Where(t => t.ClosedAt == null && t.TradingMode == TradingMode.Paper && t.StopLoss != null)
+                .Select(t => t.UserId).Distinct().ToListAsync(ct);
+            var ids = withTrades.Union(withScanner).Union(withPaper).ToList();
             foreach (var id in ids)
-                await GetAsync(id, ct);
+            {
+                var session = await GetAsync(id, ct);
+                await session.EnsureStateRestoredAsync(ct); // paper-позиции поднимаются сразу, до первого скана
+            }
             if (ids.Count > 0)
                 _logger.LogInformation("Прогрето сессий с открытыми live-позициями: {Count}", ids.Count);
         }

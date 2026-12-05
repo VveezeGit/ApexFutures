@@ -430,7 +430,7 @@ public sealed class TraderService
 
     private sealed record RestoreMeta(DateTime OpenedAt, bool PartialTaken);
 
-    private async Task EnsureStateRestoredAsync(CancellationToken ct)
+    public async Task EnsureStateRestoredAsync(CancellationToken ct)
     {
         if (Volatile.Read(ref _riskRestored) == 1) return;
         await _restoreLock.WaitAsync(ct);
@@ -452,6 +452,35 @@ public sealed class TraderService
                 foreach (var t in stale)
                 {
                     if (_positions.ContainsKey(t.Symbol)) continue;
+
+                    // Если параметры позиции сохранены — продолжаем её сопровождение, а не закрываем.
+                    if (t.StopLoss is > 0 && t.TakeProfit is > 0 && t.Entry > 0 && t.Qty > 0)
+                    {
+                        var opened = t.OpenedAt;
+                        var partialTaken = await db.Trades.AsNoTracking().AnyAsync(x =>
+                            x.UserId == UserId && x.Symbol == t.Symbol && x.TradingMode == TradingMode.Paper
+                            && x.OpenedAt == opened && x.ClosedAt != null && x.Reason.Contains("[Partial"), ct);
+                        _positions[t.Symbol] = new Position
+                        {
+                            OrderId = $"paper-restored-{t.Id}",
+                            Symbol = t.Symbol,
+                            Side = t.Side,
+                            Quantity = t.Qty,
+                            EntryPrice = t.Entry,
+                            StopLoss = t.StopLoss.Value,
+                            TakeProfit = t.TakeProfit.Value,
+                            Rank = t.Rank ?? "B",
+                            Reason = t.Reason,
+                            Confidence = t.Confidence ?? 60,
+                            OpenedAt = t.OpenedAt,
+                            IsPaper = true,
+                            InitialRiskDistance = t.InitialRisk is > 0 ? t.InitialRisk.Value : Math.Abs(t.Entry - t.StopLoss.Value),
+                            PartialTaken = partialTaken
+                        };
+                        _logger.LogInformation("User {UserId}: восстановлена paper-позиция {Symbol} после перезапуска", UserId, t.Symbol);
+                        continue;
+                    }
+
                     t.Exit = t.Entry;
                     t.Pnl = 0m;
                     t.ClosedAt = DateTime.UtcNow;
@@ -771,7 +800,8 @@ public sealed class TraderService
         await SaveTradeRecordAsync(
             pos.Symbol, pos.Side, closeQty, pos.EntryPrice, currentPrice, partialPnl,
             pos.OpenedAt, DateTime.UtcNow, $"{pos.Reason} [Partial +{Filters.PartialTakeProfitR:0.0}R]", pos.IsPaper, pos.IsPaper ? TradingMode.Paper : Mode, ct);
-        RecordClosedPnlR(partialPnl);
+                RecordClosedPnlR(partialPnl);
+        await UpdateOpenTradeRecordAsync(pos, ct);
     }
 
     private async Task UpdateAdaptiveStopLossAsync(Position pos, decimal price, decimal currentR, decimal riskDist, CancellationToken ct)
@@ -799,7 +829,8 @@ public sealed class TraderService
                 return;
             }
         }
-        pos.StopLoss = desiredSl;
+                pos.StopLoss = desiredSl;
+        await UpdateOpenTradeRecordAsync(pos, ct);
     }
 
     private async Task CheckTimeStopAsync(Position pos, Candle[] ltf, TimeSpan ltfDur, CancellationToken ct)
@@ -1082,13 +1113,41 @@ public sealed class TraderService
                 OpenedAt = pos.OpenedAt,
                 Reason = TruncateReason(pos.Reason),
                 IsPaper = pos.IsPaper,
-                TradingMode = mode
+                TradingMode = mode,
+                StopLoss = pos.StopLoss,
+                TakeProfit = pos.TakeProfit,
+                InitialRisk = pos.InitialRiskDistance,
+                Rank = pos.Rank,
+                Confidence = pos.Confidence
             });
             await db.SaveChangesAsync(ct);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "User {UserId}: ошибка записи открытия сделки {Symbol} в БД", UserId, pos.Symbol);
+        }
+    }
+
+    /// <summary>Обновляет в БД стоп и остаток объёма открытой позиции (после переноса стопа или частичной фиксации).</summary>
+    private async Task UpdateOpenTradeRecordAsync(Position pos, CancellationToken ct)
+    {
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<ApexFutures.Data.AppDbContext>();
+            var rec = await db.Trades
+                .Where(t => t.UserId == UserId && t.Symbol == pos.Symbol && t.ClosedAt == null)
+                .OrderByDescending(t => t.OpenedAt)
+                .FirstOrDefaultAsync(ct);
+            if (rec is null) return;
+            rec.StopLoss = pos.StopLoss;
+            rec.TakeProfit = pos.TakeProfit;
+            rec.Qty = pos.Quantity;
+            await db.SaveChangesAsync(ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning("User {UserId}: не удалось обновить открытую сделку {Symbol}: {Msg}", UserId, pos.Symbol, ex.Message);
         }
     }
 
