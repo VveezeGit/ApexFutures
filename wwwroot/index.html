@@ -2,324 +2,869 @@
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<meta name="theme-color" content="#0d121b">
-<title>APEX QUANT · Terminal</title>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://w3.org' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230b0f17'/%3E%3Cpath d='M32 10L52 50H41L32 31L23 50H12L32 10Z' fill='%2300f5a0'/%3E%3C/svg%3E">
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>ApexFutures</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📈</text></svg>">
 <style>
-:root{color-scheme:dark;--bg:#070a0f;--bg2:#0d121b;--card:#111723;--card2:#161e2e;--brd:rgba(255,255,255,.09);--brd2:rgba(255,255,255,.16);--txt:#eef2f8;--mut:#7f8ea3;--grn:#00f5a0;--grn2:rgba(0,245,160,.12);--cyn:#00d9f5;--red:#ff4d6d;--red2:rgba(255,77,109,.14);--gld:#f5b700;--gld2:rgba(245,183,0,.14);--mono:Consolas,monospace;--sans:'Segoe UI',sans-serif}
-*{box-sizing:border-box;margin:0;padding:0}body{background:var(--bg);color:var(--txt);font-family:var(--sans);font-size:14px;min-height:100vh}
-.hidden{display:none!important}.mono{font-family:var(--mono)}.muted{color:var(--mut)}.ok{color:var(--grn)}.err{color:var(--red)}.warn{color:var(--gld)}
-.auth-wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}.auth-box{width:100%;max-width:420px;background:var(--card);border:1px solid var(--brd2);border-radius:18px;padding:28px}
-select,input,textarea{color-scheme:dark}select option{background:var(--bg2);color:var(--txt)}
-.inp{width:100%;background:var(--bg2);border:1px solid var(--brd2);color:var(--txt);padding:10px 12px;border-radius:10px;font-size:14px;margin-bottom:10px}
-.btn{background:var(--bg2);color:var(--txt);border:1px solid var(--brd2);padding:9px 14px;border-radius:10px;font-weight:600;font-size:13px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px}.btn:disabled{opacity:.5}
-.btn-primary{background:linear-gradient(135deg,#00f5a0,#00d9f5);color:#04130d;border:none;font-weight:700}.btn-danger{background:var(--red2);color:var(--red);border:1px solid rgba(255,77,109,.4)}.btn.big{padding:11px 20px;font-size:14px}
-.seg{display:flex;background:var(--bg2);padding:4px;border-radius:10px;border:1px solid var(--brd);gap:4px}.seg button{flex:1;background:transparent;border:none;color:var(--mut);padding:7px 10px;border-radius:7px;font-weight:600;font-size:12px;cursor:pointer}
-.seg button.active.green{background:var(--grn2);color:var(--grn)}.seg button.active.red{background:var(--red2);color:var(--red)}
-.seg button.active.gold{background:var(--gld2);color:var(--gld)}.seg button.active.cyan{background:rgba(0,217,245,.14);color:var(--cyn)}.seg button.active{box-shadow:inset 0 0 0 1px currentColor}
-.chips{display:flex;flex-wrap:wrap;gap:8px}.chip{background:var(--bg2);border:1px solid var(--brd2);color:var(--mut);padding:6px 12px;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer}.chip.on{background:var(--grn2);color:var(--grn);border-color:rgba(0,245,160,.45)}
-.pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:99px;font-size:11px;font-weight:700;background:var(--bg2);border:1px solid var(--brd);color:var(--mut)}
-.pill.green{background:var(--grn2);color:var(--grn)}.pill.red{background:var(--red2);color:var(--red)}.pill.gold{background:var(--gld2);color:var(--gld)}.dot{width:7px;height:7px;border-radius:50%;background:currentColor}
-.rank-badge{padding:2px 7px;border-radius:6px;font-size:11px;font-weight:700;font-family:var(--mono);background:rgba(0,217,245,.15);color:var(--cyn)}.side-long{color:var(--grn);font-weight:800}.side-short{color:var(--red);font-weight:800}
-.app-shell{display:flex;min-height:100vh}.sidebar{width:244px;background:var(--bg2);border-right:1px solid var(--brd);display:flex;flex-direction:column;padding:18px 12px;position:fixed;top:0;bottom:0;left:0;z-index:30}
-.nav-list{display:flex;flex-direction:column;gap:6px;flex:1;margin-top:16px}.nav-list button{width:100%;display:flex;align-items:center;justify-content:space-between;background:transparent;border:1px solid transparent;color:var(--mut);padding:10px 12px;border-radius:10px;font-size:13px;font-weight:600;cursor:pointer;text-align:left}
-.nav-list button.active{background:var(--grn2);color:var(--grn);border-color:rgba(0,245,160,.28)}.nav-badge{background:var(--grn2);color:var(--grn);font-size:11px;padding:1px 6px;border-radius:99px}
-.main-area{flex:1;margin-left:244px;display:flex;flex-direction:column;min-width:0}.topbar{height:64px;background:var(--bg2);border-bottom:1px solid var(--brd);padding:0 24px;display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:20}
-.topbar-left,.topbar-right{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.workspace{padding:22px 26px 40px;max-width:1400px;width:100%;margin:0 auto}.page{display:none}.page.on{display:block}
-.card{background:var(--card);border:1px solid var(--brd);border-radius:14px;padding:16px 18px;margin-bottom:16px}.row{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.grid{display:grid;gap:14px}.g2{grid-template-columns:repeat(2,1fr)}.g4{grid-template-columns:repeat(4,1fr)}.term-grid{display:grid;grid-template-columns:1.5fr 1fr;gap:18px}
-.kpi{background:var(--card);border:1px solid var(--brd);border-radius:12px;padding:14px 16px}.k-lbl{font-size:11px;text-transform:uppercase;color:var(--mut);font-weight:700}.k-val{font-size:20px;font-weight:800;font-family:var(--mono);margin-top:4px}
-.lock-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:10px;background:var(--bg2);border:1px solid var(--brd);margin-bottom:8px}.l{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--brd)}
-.bt-t{width:100%;border-collapse:collapse;font-size:12.5px;font-family:var(--mono)}.bt-t th{color:var(--mut);font-weight:500;text-align:right;padding:5px 4px}.bt-t td{text-align:right;padding:6px 4px;border-top:1px solid var(--brd)}.bt-t th:first-child,.bt-t td:first-child{text-align:left;font-family:inherit}.bt-t tr.dim td{opacity:.5}.bt-det{margin-top:8px}.bt-det summary{cursor:pointer;font-weight:600;padding:8px 0}
-.note{background:rgba(255,255,255,.04);border-left:3px solid var(--cyn);padding:9px 12px;border-radius:8px;font-size:12px;margin-top:8px}.note.warn{border-left-color:var(--gld);color:var(--gld)}.note.err{border-left-color:var(--red);color:var(--red)}.note.ok{border-left-color:var(--grn);color:var(--grn)}
-.empty{text-align:center;padding:24px;color:var(--mut);border:1px dashed var(--brd2);border-radius:10px}.pos-card{background:var(--bg2);border:1px solid var(--brd2);border-radius:10px;padding:12px;margin-bottom:8px}
-.geo{height:6px;background:rgba(255,255,255,.08);border-radius:99px;position:relative;margin-top:8px}.geo i{position:absolute;top:0;bottom:0;width:2px;background:#fff}.geo b{position:absolute;top:0;bottom:0;background:var(--grn)}
-.eq-box{position:relative;height:220px;width:100%;margin-top:10px}#eqCanvas{width:100%;height:100%}#eqTip{position:absolute;pointer-events:none;background:var(--bg2);border:1px solid var(--brd2);padding:5px 8px;border-radius:6px;font-size:12px;opacity:0}
-.tbl-wrap{overflow-x:auto;margin-top:10px}.tbl{width:100%;border-collapse:collapse;font-size:13px}.tbl th,.tbl td{padding:9px 10px;border-bottom:1px solid var(--brd);text-align:left}.cbx{display:inline-flex;width:15px;height:15px;border:1px solid var(--brd2);border-radius:4px;align-items:center;justify-content:center;font-size:11px}.cbx.on{background:var(--grn);color:#04130d}
-.ver-card{padding-left:18px;border-left:2px solid var(--brd2);margin-bottom:18px}.ver-card.latest{border-left-color:var(--grn)}.ver-list{margin:6px 0 0 18px;color:#c7d2e3;font-size:13px}
-.scrim{position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:40;display:none}.scrim.on{display:block}.modal{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:min(660px,94vw);max-height:88vh;overflow-y:auto;background:var(--card);border:1px solid var(--brd2);border-radius:16px;padding:22px;z-index:50;display:none}.modal.on{display:block}
-.modal-center{position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:60;display:flex;align-items:center;justify-content:center;padding:20px}.modal-center .card{width:100%;max-width:400px}
-.drawer{position:fixed;top:0;right:-420px;width:min(400px,95vw);bottom:0;background:var(--card);border-left:1px solid var(--brd2);z-index:50;padding:20px;overflow-y:auto;transition:right .2s}.drawer.on{right:0}
-#toast{position:fixed;bottom:20px;right:20px;background:var(--card2);border:1px solid var(--brd2);padding:10px 16px;border-radius:10px;display:flex;align-items:center;gap:10px;z-index:80;opacity:0;pointer-events:none}#toast.on{opacity:1;pointer-events:auto}
-.view-sw{display:inline-flex;background:rgba(255,255,255,.04);border:1px solid var(--brd);border-radius:8px;padding:2px;gap:2px}
-.view-sw button{padding:4px 8px;font-size:11px;font-weight:700;border-radius:6px;border:none;background:transparent;color:var(--mut);cursor:pointer}
-.view-sw button.on{background:var(--card2);color:var(--txt);border:1px solid var(--brd2)}
-.mob-menu-btn{display:none;align-items:center;gap:6px;padding:8px 12px;border-radius:8px;background:var(--card2);border:1px solid var(--brd2);color:var(--txt);font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap}
+  :root{
+    --bg:#070a10; --bg2:#0c1119;
+    --card:rgba(255,255,255,.035);
+    --line:rgba(255,255,255,.08); --line-hi:rgba(255,255,255,.16);
+    --acc:#00f5a0; --acc-soft:rgba(0,245,160,.10); --acc-line:rgba(0,245,160,.35);
+    --acc2:#ffb020; --acc2-soft:rgba(255,176,32,.10);
+    --text:#e8ecf4; --mut:#8a93a6; --glass:rgba(8,10,16,.55);
+    --pos:#00f5a0; --neg:#ff5d73;
+    --mono:ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace;
+    --sidebar-w:236px;
+  }
+  /* Смена темы полностью управляется скриптом: во время волны JS-драйвер покадрово
+     перекрашивает переменные интерфейса по тому же фронту границы (bx), что и график
+     на canvas, а градиент фона body плавно перетекает за всю длину волны.
+     Никаких CSS-переходов — интерфейс и фон перекрашиваются вместе, без задержки. */
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{
+    background:radial-gradient(130% 100% at 50% 0%,var(--bg2) 0%,var(--bg) 62%) fixed,var(--bg);
+    color:var(--text);
+    font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;
+    min-height:100vh;overflow-x:hidden;-webkit-font-smoothing:antialiased;
+  }
+  #bg{position:fixed;inset:0;z-index:0;display:block}
+  .vignette{position:fixed;inset:0;z-index:1;pointer-events:none;
+    background:radial-gradient(120% 90% at 50% 8%,transparent 35%,rgba(0,0,0,.5) 100%)}
 
-/* ===== Mobile mode ===== */
-*{-webkit-tap-highlight-color:transparent}html{-webkit-text-size-adjust:100%}
-button,.chip,.btn,select,summary,.cbx{touch-action:manipulation}
-.nav-list button{justify-content:flex-start;gap:8px}.nav-list button i{font-style:normal}.nav-list .nav-badge,.nav-list .pill{margin-left:auto}.nav-list .sh{display:none}
-body.mob-mode{min-height:100dvh;overscroll-behavior-y:none}
-body.mob-mode .app-shell{flex-direction:column;min-height:100dvh}
-body.mob-mode .sidebar{position:fixed;top:auto;bottom:0;left:0;right:0;width:100%;height:auto;flex-direction:row;padding:0 0 env(safe-area-inset-bottom);border-right:none;border-top:1px solid var(--brd2);z-index:35;background:rgba(13,18,27,.96);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
-body.mob-mode .sidebar>div:first-child{display:none}
-body.mob-mode .nav-list{flex-direction:row;margin:0;gap:0;width:100%;flex:1}
-body.mob-mode .nav-list button{flex:1;min-width:0;flex-direction:column;justify-content:center;gap:2px;padding:8px 2px 7px;border-radius:0;border:none;font-size:10px;text-align:center;min-height:56px;position:relative}
-body.mob-mode .nav-list button i{font-size:19px;line-height:1}
-body.mob-mode .nav-list button.active{background:transparent;color:var(--grn)}
-body.mob-mode .nav-list button.active::before{content:"";position:absolute;top:0;left:22%;right:22%;height:2px;border-radius:0 0 3px 3px;background:var(--grn)}
-body.mob-mode .nav-list .lg,body.mob-mode .nav-list .pill{display:none}
-body.mob-mode .nav-list .sh{display:inline}
-body.mob-mode .nav-list .nav-badge{position:absolute;top:3px;left:calc(50% + 6px);margin:0;font-size:9px;padding:0 5px}
-body.mob-mode .main-area{margin-left:0}
-body.mob-mode .topbar{height:auto;padding:calc(8px + env(safe-area-inset-top)) 12px 8px;flex-direction:column;align-items:stretch;gap:8px}
-body.mob-mode .topbar-right{order:-1;display:flex;gap:8px;width:100%;flex-wrap:nowrap}
-body.mob-mode .topbar-right #startStopBtn{flex:1;width:auto;min-height:44px;padding:10px 12px;font-size:13px}
-body.mob-mode .dock-actions{display:flex!important;gap:8px;border:none!important;padding:0!important}
-body.mob-mode .dock-actions .btn{flex:none!important;min-height:44px;padding:0 14px}
-body.mob-mode .topbar-left{flex-wrap:nowrap;overflow-x:auto;gap:6px;margin:0 -12px;padding:0 12px;scrollbar-width:none}
-body.mob-mode .topbar-left::-webkit-scrollbar{display:none}
-body.mob-mode .topbar-left>*{flex:none}
-body.mob-mode .workspace{padding:12px 12px calc(76px + env(safe-area-inset-bottom))}
-body.mob-mode .term-grid,body.mob-mode .g2{grid-template-columns:1fr}
-body.mob-mode .g4{grid-template-columns:repeat(2,1fr)}
-body.mob-mode .grid,body.mob-mode .term-grid{gap:10px}
-body.mob-mode .card{padding:14px 12px;margin-bottom:12px;border-radius:12px}
-body.mob-mode .kpi{padding:10px 12px}body.mob-mode .k-val{font-size:17px}
-body.mob-mode .row{flex-wrap:wrap}
-body.mob-mode .btn{min-height:44px}
-body.mob-mode .chip{min-height:38px;display:inline-flex;align-items:center}
-body.mob-mode .seg button{min-height:38px}
-body.mob-mode .inp,body.mob-mode select,body.mob-mode textarea,body.mob-mode input:not([type=range]):not([type=checkbox]):not([type=radio]){font-size:16px!important}
-body.mob-mode .inp,body.mob-mode select.inp{min-height:44px}
-body.mob-mode #signalCard .g4{grid-template-columns:1fr}
-body.mob-mode #signalCard .chips{width:100%;flex-wrap:nowrap}body.mob-mode #signalCard .chips .btn{flex:1;min-height:48px}
-body.mob-mode .eq-box{height:180px}
-body.mob-mode .tbl-wrap{overflow:visible}
-body.mob-mode .tbl,body.mob-mode .tbl tbody,body.mob-mode .tbl tr,body.mob-mode .tbl td{display:block}
-body.mob-mode .tbl thead{display:none}
-body.mob-mode .tbl tr{display:grid;grid-template-columns:auto 1fr auto auto;grid-template-areas:"cb sym side pnl" "cb date date mode" "cb path path path";gap:3px 10px;padding:11px 6px;border-bottom:1px solid var(--brd);align-items:center}
-body.mob-mode .tbl tr.sel{background:var(--grn2)}
-body.mob-mode .tbl td{border:none;padding:0;font-size:12.5px}
-body.mob-mode .tbl td:nth-child(1){grid-area:cb;padding:6px}body.mob-mode .tbl td:nth-child(1) .cbx{width:22px;height:22px;font-size:14px}
-body.mob-mode .tbl td:nth-child(2){grid-area:date}body.mob-mode .tbl td:nth-child(3){grid-area:sym;font-size:14px}
-body.mob-mode .tbl td:nth-child(4){grid-area:side;font-size:11px}body.mob-mode .tbl td:nth-child(5){grid-area:pnl;font-size:14px;font-weight:700;text-align:right}
-body.mob-mode .tbl td:nth-child(6){grid-area:path}body.mob-mode .tbl td:nth-child(7){grid-area:mode;font-size:11px;text-align:right}
-body.mob-mode .modal{top:auto;bottom:0;left:0;right:0;transform:none;width:100%;max-height:92dvh;border-radius:18px 18px 0 0;padding:18px 14px calc(18px + env(safe-area-inset-bottom));animation:sheet .22s ease}
-body.mob-mode .modal::before{content:"";display:block;width:40px;height:4px;border-radius:4px;background:var(--brd2);margin:-6px auto 12px}
-@keyframes sheet{from{transform:translateY(40px);opacity:0}to{transform:none;opacity:1}}
-body.mob-mode .drawer{width:100%;right:-100%;border-left:none;padding-bottom:calc(20px + env(safe-area-inset-bottom))}body.mob-mode .drawer.on{right:0}
-body.mob-mode .modal-center{align-items:flex-end;padding:0}
-body.mob-mode .modal-center .card{max-width:none;margin:0;border-radius:18px 18px 0 0;padding-bottom:calc(18px + env(safe-area-inset-bottom))}
-body.mob-mode #toast{left:12px;right:12px;bottom:calc(72px + env(safe-area-inset-bottom))}
-body.mob-mode.kb .sidebar{display:none}body.mob-mode.kb .workspace{padding-bottom:16px}
+  @keyframes rise{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
+  @keyframes pageIn{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+  @keyframes pulse{0%{transform:scale(.6);opacity:1}100%{transform:scale(1.7);opacity:0}}
+  @keyframes blink{0%,100%{opacity:1}50%{opacity:.25}}
+  @keyframes eqdraw{to{stroke-dashoffset:0}}
+  @keyframes eqfill{from{opacity:0}to{opacity:1}}
+  @keyframes toastIn{from{opacity:0;transform:translate(-50%,14px)}to{opacity:1;transform:translate(-50%,0)}}
 
+  /* ---------- каркас ---------- */
+  .sidebar{
+    position:fixed;left:0;top:0;bottom:0;width:var(--sidebar-w);z-index:40;
+    display:flex;flex-direction:column;gap:14px;padding:18px 14px;
+    background:var(--glass);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+    border-right:1px solid var(--line);
+  }
+  .sidebar-brand{display:flex;align-items:center;gap:10px;padding:4px 6px}
+  .brand-mark{width:36px;height:36px;border-radius:10px;background:var(--acc-soft);
+    border:1px solid var(--acc-line);display:flex;align-items:center;justify-content:center;
+    color:var(--acc);font-weight:900;font-size:15px}
+  .brand-name{font-weight:800;font-size:14px;letter-spacing:.06em}
+  .brand-sub{font-size:10.5px;color:var(--mut)}
+  .nav-list{display:flex;flex-direction:column;gap:4px;flex:1;overflow-y:auto}
+  .nav-btn{
+    position:relative;display:flex;align-items:center;gap:11px;width:100%;
+    padding:10px 12px;border-radius:11px;border:1px solid transparent;background:none;
+    color:var(--mut);font-size:13px;font-weight:600;cursor:pointer;text-align:left;
+    font-family:inherit;transition:color .25s,background .25s,border-color .25s;
+  }
+  .nav-btn i{font-style:normal;font-size:16px;width:20px;text-align:center;filter:grayscale(.4);transition:filter .25s}
+  .nav-btn:hover{color:var(--text);background:rgba(255,255,255,.04)}
+  .nav-btn.active{color:var(--acc);background:var(--acc-soft);border-color:var(--acc-line)}
+  .nav-btn.active i{filter:none}
+  .nav-btn.active::before{
+    content:'';position:absolute;left:-14px;top:22%;bottom:22%;width:3px;border-radius:0 3px 3px 0;
+    background:var(--acc);box-shadow:0 0 12px var(--acc);
+  }
+  .nav-btn .sh{display:none}
+  .nav-badge{
+    margin-left:auto;font-style:normal;font-size:10px;font-weight:700;
+    background:var(--acc);color:#04110b;border-radius:999px;padding:2px 7px;
+  }
+  .nav-pill{
+    margin-left:auto;font-style:normal;font-size:9.5px;font-weight:700;letter-spacing:.04em;
+    color:var(--acc);border:1px solid var(--acc-line);background:var(--acc-soft);
+    border-radius:999px;padding:2.5px 7px;
+  }
+  .dock-actions{display:flex;gap:8px;border-top:1px solid var(--line);padding-top:12px}
+  .main-area{margin-left:var(--sidebar-w);position:relative;z-index:2;min-height:100vh;display:flex;flex-direction:column}
+  .topbar{
+    position:sticky;top:0;z-index:30;display:flex;align-items:center;justify-content:space-between;
+    gap:12px;flex-wrap:wrap;padding:12px 22px;
+    background:var(--glass);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+    border-bottom:1px solid var(--line);
+  }
+  .tb-left{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .workspace{padding:22px;max-width:1240px;width:100%;margin:0 auto;flex:1}
 
-/* ===== Оформление (тема из дизайн-макета) ===== */
-.btn-acc{background:var(--acc-soft);color:var(--acc);border-color:var(--acc-line)}
-.btn-acc:hover{background:var(--acc-soft);border-color:var(--acc);box-shadow:0 0 18px rgba(0,0,0,.3),0 0 14px var(--acc-soft)}
-.btn.big{padding:11px 20px;font-size:13px;letter-spacing:.04em}
-.card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px}
-.card-head h2{font-size:12.5px;font-weight:700;letter-spacing:.18em;text-transform:uppercase}
-.card-head h2.big{font-size:15px;letter-spacing:.02em;text-transform:none}
-.note{font-size:11.5px;color:var(--mut);line-height:1.5}
-/* ---------- стратегия / оформление ---------- */
+  /* ---------- атомы ---------- */
+  .pill{
+    display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:999px;
+    padding:5px 12px;font-size:11px;font-weight:600;letter-spacing:.1em;color:var(--mut);
+    background:rgba(255,255,255,.02);text-transform:uppercase;white-space:nowrap;
+    transition:color .3s,border-color .3s,background .3s;
+  }
+  .pill b{letter-spacing:0}
+  .pill.ok{color:var(--pos);border-color:rgba(0,245,160,.3)}
+  .pill.gold{color:var(--acc2);border-color:rgba(255,176,32,.35);background:var(--acc2-soft)}
+  .pill.green{color:var(--acc);border-color:var(--acc-line);background:var(--acc-soft)}
+  .dot{width:7px;height:7px;border-radius:50%;background:currentColor;position:relative;flex:none}
+  .dot::after{content:'';position:absolute;inset:-4px;border-radius:50%;border:1px solid currentColor;animation:pulse 2s ease-out infinite}
+  .mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+  .mut{color:var(--mut)}
+  .pos{color:var(--pos)}
+  .negc{color:var(--neg)}
+
+  .btn{
+    display:inline-flex;align-items:center;justify-content:center;gap:8px;
+    border:1px solid var(--line);border-radius:11px;background:rgba(255,255,255,.03);
+    color:var(--text);font-family:inherit;font-size:12.5px;font-weight:600;
+    padding:9px 16px;cursor:pointer;transition:all .25s;white-space:nowrap;
+  }
+  .btn:hover{border-color:var(--line-hi);background:rgba(255,255,255,.06);transform:translateY(-1px)}
+  .btn:active{transform:translateY(0)}
+  .btn-acc{background:var(--acc-soft);color:var(--acc);border-color:var(--acc-line)}
+  .btn-acc:hover{background:var(--acc-soft);border-color:var(--acc);box-shadow:0 0 18px rgba(0,0,0,.3),0 0 14px var(--acc-soft)}
+  .btn-danger{background:rgba(255,93,115,.08);color:var(--neg);border-color:rgba(255,93,115,.35)}
+  .btn-danger:hover{background:rgba(255,93,115,.14);border-color:rgba(255,93,115,.6)}
+  .btn.big{padding:11px 20px;font-size:13px;letter-spacing:.04em}
+
+  .chip{
+    border:1px solid var(--line);border-radius:999px;background:rgba(255,255,255,.02);
+    color:var(--mut);font-family:inherit;font-size:11.5px;font-weight:600;
+    padding:6px 13px;cursor:pointer;transition:all .25s;white-space:nowrap;
+  }
+  .chip:hover{color:var(--text);border-color:var(--line-hi)}
+  .chip.active{color:var(--acc);border-color:var(--acc-line);background:var(--acc-soft)}
+  .chips{display:flex;gap:7px;flex-wrap:wrap}
+
+  .inp,select.inp{
+    width:100%;border:1px solid var(--line);border-radius:11px;background:rgba(255,255,255,.03);
+    color:var(--text);font-family:inherit;font-size:13px;padding:9px 12px;outline:none;
+    transition:border-color .25s,background .25s;
+  }
+  .inp:focus{border-color:var(--acc-line)}
+  select.inp{cursor:pointer}
+  select.inp option{background:#0c1017;color:var(--text)}
+
+  .seg{display:flex;gap:6px;background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:12px;padding:4px}
+  .seg button{
+    flex:1;border:none;border-radius:9px;background:none;color:var(--mut);
+    font-family:inherit;font-size:11.5px;font-weight:700;letter-spacing:.05em;
+    padding:8px 6px;cursor:pointer;transition:all .25s;white-space:nowrap;
+  }
+  .seg button:hover{color:var(--text)}
+  .seg button.active{background:var(--acc-soft);color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc-line)}
+
+  .card{
+    background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px 20px;
+    backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 12px 34px rgba(0,0,0,.22);
+    transition:transform .25s,border-color .25s,background .4s;
+  }
+  .card:hover{border-color:var(--line-hi)}
+  .card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px}
+  .card-head h2{font-size:12.5px;font-weight:700;letter-spacing:.18em;text-transform:uppercase}
+  .card-head h2.big{font-size:15px;letter-spacing:.02em;text-transform:none}
+  .live{font-size:11px;color:var(--acc);display:inline-flex;align-items:center;gap:6px;font-weight:600}
+  .live i{width:6px;height:6px;border-radius:50%;background:var(--acc);animation:blink 1.6s ease-in-out infinite}
+  .label{font-size:10.5px;font-weight:600;letter-spacing:.18em;text-transform:uppercase;color:var(--mut);margin-bottom:9px}
+  .note{font-size:11.5px;color:var(--mut);line-height:1.5}
+  .row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .row.between{justify-content:space-between}
+  .grid{display:grid;gap:14px}
+  .g2{grid-template-columns:1fr 1fr}
+  .g4{grid-template-columns:repeat(4,1fr)}
+  .mb{margin-bottom:14px}
+
+  .kpi{padding:15px 17px}
+  .kpi .value{font-family:var(--mono);font-size:21px;font-weight:700;font-variant-numeric:tabular-nums;display:block}
+  .kpi .hint{margin-top:6px;font-size:11px;color:var(--mut)}
+  .bar{height:6px;border-radius:4px;background:rgba(255,255,255,.07);overflow:hidden;margin-top:11px}
+  .bar i{display:block;height:100%;border-radius:4px;width:0;
+    background:linear-gradient(90deg,var(--acc-soft),var(--acc));
+    box-shadow:0 0 12px var(--acc-soft);transition:width 1s cubic-bezier(.22,.8,.3,1)}
+  .bar i.warn{background:linear-gradient(90deg,var(--acc2-soft),var(--acc2));box-shadow:0 0 12px var(--acc2-soft)}
+
+  .side-long{color:var(--pos);font-weight:700;font-size:12px;letter-spacing:.08em}
+  .side-short{color:var(--acc2);font-weight:700;font-size:12px;letter-spacing:.08em}
+  .rank-badge{display:inline-block;font-size:10px;font-weight:800;color:var(--acc);
+    border:1px solid var(--acc-line);background:var(--acc-soft);border-radius:7px;padding:2.5px 8px;letter-spacing:.06em}
+  .dir{font-size:10px;font-weight:700;letter-spacing:.1em;padding:2.5px 7px;border-radius:6px}
+  .dir.long{color:var(--pos);background:rgba(0,245,160,.1)}
+  .dir.short{color:var(--acc2);background:rgba(255,176,32,.12)}
+  .mode-badge{font-size:9.5px;font-weight:700;letter-spacing:.08em;border-radius:6px;padding:2.5px 7px;border:1px solid}
+  .mode-badge.paper{color:var(--mut);border-color:var(--line)}
+  .mode-badge.demo{color:var(--acc2);border-color:rgba(255,176,32,.4)}
+  .mode-badge.live{color:var(--pos);border-color:rgba(0,245,160,.4)}
+
+  /* ---------- страницы ---------- */
+  .page{display:none}
+  .page.on{display:block;animation:pageIn .5s cubic-bezier(.22,.8,.3,1)}
+  .page.on .card,.page.on .kpi,.page.on .hero,.page.on .ver-card,.page.on .plan-row{animation:rise .55s cubic-bezier(.22,.8,.3,1) both}
+  .page.on .card:nth-child(2),.page.on .kpi:nth-child(2),.page.on .ver-card:nth-child(2){animation-delay:.06s}
+  .page.on .card:nth-child(3),.page.on .kpi:nth-child(3),.page.on .ver-card:nth-child(3){animation-delay:.12s}
+  .page.on .card:nth-child(4),.page.on .kpi:nth-child(4),.page.on .ver-card:nth-child(4){animation-delay:.18s}
+  .page.on .card:nth-child(5){animation-delay:.24s}
+  .page.on .card:nth-child(6){animation-delay:.3s}
+
+  /* ---------- терминал ---------- */
+  .hero{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;flex-wrap:wrap;margin-bottom:18px}
+  .pnl{
+    font-family:var(--mono);font-size:clamp(34px,5vw,46px);font-weight:700;line-height:1;
+    font-variant-numeric:tabular-nums;
+    background:linear-gradient(100deg,var(--text) 8%,var(--acc) 60%,var(--acc) 95%);
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+  }
+  .pnl small{font-size:.4em;font-weight:600;color:var(--mut);-webkit-text-fill-color:var(--mut)}
+  .hero-chip{
+    border:1px solid var(--acc-line);color:var(--acc);background:var(--acc-soft);
+    border-radius:12px;padding:10px 16px;font-size:12px;font-weight:600;
+    backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+  }
+  .term-grid{display:grid;grid-template-columns:1.35fr 1fr;gap:14px;align-items:start}
+  .term-col{display:flex;flex-direction:column;gap:14px;min-width:0}
+
+  .r-row{
+    display:grid;grid-template-columns:172px 88px 1fr 190px;gap:12px;align-items:center;
+    padding:10px 8px;border-radius:10px;border-bottom:1px solid rgba(255,255,255,.05);
+    transition:background .2s;
+  }
+  .r-row:last-child{border-bottom:none}
+  .r-row:hover{background:rgba(255,255,255,.03)}
+  .r-sym{display:flex;align-items:center;gap:8px;font-size:13px}
+  .r-sym b{font-weight:600}
+  .r-z{font-family:var(--mono);font-size:12px;color:var(--mut);font-variant-numeric:tabular-nums}
+  .r-bar{height:5px;border-radius:3px;background:rgba(255,255,255,.07);overflow:hidden}
+  .r-bar i{display:block;height:100%;border-radius:3px;background:linear-gradient(90deg,rgba(138,147,166,.4),var(--mut))}
+  .r-bar i.hot{background:linear-gradient(90deg,var(--acc-soft),var(--acc));box-shadow:0 0 10px var(--acc-soft)}
+  .r-status{font-size:11.5px;color:var(--mut);display:flex;align-items:center;gap:8px}
+  .r-status::before{content:'';width:6px;height:6px;border-radius:50%;background:var(--mut);flex:none}
+  .r-status.ready{color:var(--acc);font-weight:600}
+  .r-status.ready::before{background:var(--acc);box-shadow:0 0 8px var(--acc)}
+  .r-status.risk{color:var(--acc2)}
+  .r-status.risk::before{background:var(--acc2)}
+
+  .pos-row{display:flex;align-items:center;justify-content:space-between;gap:10px;
+    padding:10px 8px;border-bottom:1px solid rgba(255,255,255,.05);font-size:12.5px}
+  .pos-row:last-child{border-bottom:none}
+  .empty{padding:18px 8px;text-align:center;color:var(--mut);font-size:12.5px}
+
+  .t-row{
+    display:grid;grid-template-columns:1.15fr .75fr .9fr .65fr;gap:10px;align-items:center;
+    padding:9px 8px;font-size:12.5px;border-bottom:1px solid rgba(255,255,255,.05);
+  }
+  .t-row:last-child{border-bottom:none}
+  .t-row.head{font-size:10px;font-weight:700;letter-spacing:.13em;text-transform:uppercase;color:var(--mut);padding-bottom:11px}
+  .t-row:not(.head):hover{background:rgba(255,255,255,.03)}
+
+  .sig-box{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:12px 0}
+  .sig-cell{border:1px solid var(--line);border-radius:11px;padding:9px 12px;background:rgba(255,255,255,.02)}
+  .sig-cell span{display:block;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--mut);margin-bottom:4px}
+  .sig-cell b{font-family:var(--mono);font-size:14px}
+
+  /* ---------- аналитика ---------- */
+  .eq-box{margin-top:6px}
+  .eq-box svg{width:100%;height:auto;display:block}
+  .eq-line{stroke-dasharray:1400;stroke-dashoffset:1400}
+  .page.on .eq-line{animation:eqdraw 1.9s .25s cubic-bezier(.4,0,.2,1) forwards}
+  .eq-fill{opacity:0}
+  .page.on .eq-fill{animation:eqfill 1s 1.4s ease forwards}
+  .brk-row{display:grid;grid-template-columns:96px 1fr 74px;gap:10px;align-items:center;padding:8px 4px;font-size:12.5px}
+  .brk-bar{height:7px;border-radius:4px;background:rgba(255,255,255,.06);overflow:hidden}
+  .brk-bar i{display:block;height:100%;border-radius:4px;width:0;transition:width 1s cubic-bezier(.22,.8,.3,1)}
+  .brk-bar i.up{background:linear-gradient(90deg,var(--acc-soft),var(--acc))}
+  .brk-bar i.dn{background:linear-gradient(90deg,rgba(255,93,115,.25),var(--neg))}
+
+  /* ---------- журнал ---------- */
+  .tbl-wrap{overflow-x:auto;margin-top:12px}
+  .tbl{width:100%;border-collapse:collapse;font-size:12.5px;min-width:720px}
+  .tbl th{font-size:10px;font-weight:700;letter-spacing:.13em;text-transform:uppercase;color:var(--mut);
+    text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+  .tbl td{padding:10px;border-bottom:1px solid rgba(255,255,255,.05);white-space:nowrap}
+  .tbl tr:hover td{background:rgba(255,255,255,.025)}
+  .tbl input[type=checkbox]{accent-color:var(--acc);width:14px;height:14px;cursor:pointer}
+  .filter-grid{display:grid;grid-template-columns:1.4fr .8fr .9fr .9fr;gap:9px;margin:12px 0 10px}
+
+  /* ---------- стратегия / оформление ---------- */
   .theme-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;margin-top:12px}
-.theme-card{
+  .theme-card{
     position:relative;display:flex;flex-direction:column;gap:7px;align-items:flex-start;
     border:1px solid var(--line);border-radius:13px;background:rgba(255,255,255,.02);
     padding:13px 14px;cursor:pointer;font-family:inherit;text-align:left;
     transition:border-color .3s,background .3s,transform .25s;
   }
-.theme-card:hover{transform:translateY(-2px);border-color:var(--line-hi)}
-.theme-card.active{border-color:var(--acc-line);background:var(--acc-soft)}
-.tc-dots{display:flex;gap:6px}
-.tc-dots i{width:16px;height:16px;border-radius:50%;display:block}
-.tc-name{font-size:12.5px;font-weight:700;color:var(--text)}
-.tc-desc{font-size:10.5px;color:var(--mut);line-height:1.4}
-.tc-check{
+  .theme-card:hover{transform:translateY(-2px);border-color:var(--line-hi)}
+  .theme-card.active{border-color:var(--acc-line);background:var(--acc-soft)}
+  .tc-dots{display:flex;gap:6px}
+  .tc-dots i{width:16px;height:16px;border-radius:50%;display:block}
+  .tc-name{font-size:12.5px;font-weight:700;color:var(--text)}
+  .tc-desc{font-size:10.5px;color:var(--mut);line-height:1.4}
+  .tc-check{
     position:absolute;top:9px;right:10px;width:18px;height:18px;border-radius:50%;
     background:var(--acc);color:#04110b;font-size:11px;font-weight:900;
     display:none;align-items:center;justify-content:center;
   }
-.theme-card.active .tc-check{display:flex;animation:rise .3s both}
-.custom-box{border-top:1px solid var(--line);margin-top:16px}
-.pick-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(158px,1fr));gap:9px}
-.pick{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:11px;
+  .theme-card.active .tc-check{display:flex;animation:rise .3s both}
+
+  .custom-box{border-top:1px solid var(--line);margin-top:16px}
+  .pick-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(158px,1fr));gap:9px}
+  .pick{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:11px;
     padding:7px 10px;background:rgba(255,255,255,.02);cursor:pointer;transition:border-color .25s}
-.pick:hover{border-color:var(--line-hi)}
-.pick span{font-size:10px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);flex:none}
-.pick input[type=color]{width:26px;height:26px;border:none;border-radius:7px;background:none;cursor:pointer;padding:0;flex:none}
-.pick input[type=color]::-webkit-color-swatch-wrapper{padding:2px}
-.pick input[type=color]::-webkit-color-swatch{border:1px solid var(--line-hi);border-radius:5px}
-.pick b{font-size:10.5px;color:var(--mut);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.theme-fade,.theme-fade *{transition:background-color .4s ease,border-color .4s ease,color .4s ease!important}
+  .pick:hover{border-color:var(--line-hi)}
+  .pick span{font-size:10px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);flex:none}
+  .pick input[type=color]{width:26px;height:26px;border:none;border-radius:7px;background:none;cursor:pointer;padding:0;flex:none}
+  .pick input[type=color]::-webkit-color-swatch-wrapper{padding:2px}
+  .pick input[type=color]::-webkit-color-swatch{border:1px solid var(--line-hi);border-radius:5px}
+  .pick b{font-size:10.5px;color:var(--mut);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .calc-out{margin-top:12px;border-top:1px solid var(--line);padding-top:12px;display:flex;flex-direction:column;gap:8px}
+  .calc-out .l{display:flex;justify-content:space-between;font-size:12.5px}
+  input[type=range]{width:100%;accent-color:var(--acc);cursor:pointer;height:22px}
+  .l{display:flex;justify-content:space-between;align-items:center;font-size:12px;margin-bottom:6px}
+  .lock-row{display:flex;align-items:center;justify-content:space-between;gap:10px;
+    padding:9px 0;border-bottom:1px solid rgba(255,255,255,.05);font-size:12.5px}
+  .lock-row:last-of-type{border-bottom:none}
+  .lock-row b{font-family:var(--mono);font-size:12.5px}
+
+  /* ---------- обновления ---------- */
+  .ver-card{border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin-bottom:12px;background:rgba(255,255,255,.02);
+    transition:border-color .3s,transform .25s}
+  .ver-card:hover{border-color:var(--line-hi);transform:translateY(-1px)}
+  .ver-card.latest{border-color:var(--acc-line);background:var(--acc-soft)}
+  .ver-card b{font-size:13.5px}
+  .ver-list{margin:10px 0 0 18px;font-size:12.5px;color:var(--mut);line-height:1.75}
+  .ver-list b{font-size:12.5px;color:var(--text)}
+
+  /* ---------- профиль / тарифы ---------- */
+  .plan-row{display:flex;align-items:center;justify-content:space-between;gap:10px;
+    border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:9px;
+    transition:border-color .3s,background .3s}
+  .plan-row.active{border-color:var(--acc-line);background:var(--acc-soft)}
+  .plan-row b{font-size:13px}
+  .plan-price{font-family:var(--mono);font-size:12px;color:var(--mut)}
+
+  /* ---------- тост ---------- */
+  #toast{
+    position:fixed;left:50%;bottom:26px;transform:translate(-50%,14px);z-index:90;
+    background:rgba(12,16,24,.92);border:1px solid var(--line-hi);border-radius:12px;
+    padding:11px 18px;font-size:12.5px;color:var(--text);
+    backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+    box-shadow:0 14px 40px rgba(0,0,0,.45);
+    opacity:0;pointer-events:none;transition:opacity .3s,transform .3s;max-width:92vw;
+  }
+  #toast.show{opacity:1;transform:translate(-50%,0)}
+
+  footer{margin-top:30px;text-align:center;font-size:11px;color:var(--mut);letter-spacing:.04em}
+  footer b{color:var(--acc);font-weight:600}
+
+  /* ---------- мобильная версия ---------- */
+  @media (max-width:900px){
+    .sidebar{
+      left:0;right:0;top:auto;bottom:0;width:auto;flex-direction:row;gap:6px;
+      padding:6px 8px calc(6px + env(safe-area-inset-bottom));
+      border-right:none;border-top:1px solid var(--line);
+    }
+    .sidebar-brand,.dock-actions{display:none}
+    .nav-list{flex-direction:row;gap:2px;overflow:visible}
+    .nav-btn{flex:1;flex-direction:column;gap:3px;padding:7px 2px;font-size:9.5px;justify-content:center}
+    .nav-btn i{font-size:17px;width:auto}
+    .nav-btn .lg{display:none}
+    .nav-btn .sh{display:block}
+    .nav-btn.active::before{display:none}
+    .nav-badge{position:absolute;top:2px;right:calc(50% - 18px);margin:0;padding:1px 5px;font-size:8.5px}
+    .nav-pill{display:none}
+    .main-area{margin-left:0;padding-bottom:74px}
+    .workspace{padding:14px}
+    .g4{grid-template-columns:1fr 1fr}
+    .g2,.term-grid,.filter-grid{grid-template-columns:1fr}
+    .r-row{grid-template-columns:150px 80px 1fr;grid-template-areas:'sym z bar' 'st st st'}
+    .r-sym{grid-area:sym}.r-z{grid-area:z}.r-bar{grid-area:bar}.r-status{grid-area:st;margin-top:2px}
+    .sig-box{grid-template-columns:1fr 1fr 1fr}
+    .topbar{padding:10px 14px}
+  }
+  @media (max-width:520px){
+    .g4{grid-template-columns:1fr 1fr;gap:10px}
+    .pnl{font-size:32px}
+  }
 </style>
 <style>
-/* ===== Логи сканера ===== */
-.logs-list{display:flex;flex-direction:column;gap:4px;max-height:62vh;overflow-y:auto;font-family:var(--mono);font-size:12px}
-.log-row{display:flex;gap:8px;align-items:baseline;padding:6px 9px;border-radius:8px;background:rgba(255,255,255,.02);border-left:3px solid var(--brd2)}
-.log-row .lt{color:var(--mut);flex:none}
-.log-row .lsym{flex:none;font-weight:700;color:var(--cyn)}
-.log-row .lmsg{word-break:break-word;min-width:0}
-.log-row.err{border-left-color:var(--red);background:rgba(255,77,109,.07)}
-.log-row.err .lmsg{color:#ff9db0}
-.log-row.act{border-left-color:var(--grn);background:rgba(0,245,160,.05)}
-.log-row.act .lmsg{color:#8ff5cf}
-.seg button.tier-locked::after{content:" 🔒";font-size:10px;opacity:.85}
+/* ================= АВТОРИЗАЦИЯ (гейт доступа) ================= */
+.auth-gate{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;padding:24px;
+  background:radial-gradient(130% 100% at 50% 0%,var(--bg2) 0%,var(--bg) 62%) fixed,var(--bg);}
+.auth-gate.hide{display:none}
+.auth-card{width:100%;max-width:420px;background:var(--card);border:1px solid var(--line-hi);border-radius:20px;
+  padding:30px 28px;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);animation:rise .5s ease both;
+  box-shadow:0 24px 70px rgba(0,0,0,.5)}
+.auth-logo{display:flex;align-items:center;gap:12px;margin-bottom:6px}
+.auth-logo .brand-mark{width:44px;height:44px;font-size:18px}
+.auth-title{font-size:20px;font-weight:800;letter-spacing:.02em}
+.auth-sub{font-size:12.5px;color:var(--mut);margin:4px 0 20px}
+.auth-tabs{display:flex;gap:6px;background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:12px;padding:4px;margin-bottom:18px}
+.auth-tabs button{flex:1;padding:9px;border:none;background:none;color:var(--mut);font-family:inherit;font-size:12.5px;font-weight:700;border-radius:9px;cursor:pointer;transition:all .2s}
+.auth-tabs button.active{background:var(--acc-soft);color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc-line)}
+.auth-field{margin-bottom:12px}
+.auth-field label{display:block;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin-bottom:6px}
+.auth-field input{width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:rgba(0,0,0,.25);color:var(--text);font-family:inherit;font-size:14px;transition:border-color .2s}
+.auth-field input:focus{outline:none;border-color:var(--acc-line)}
+.auth-msg{min-height:18px;font-size:12px;margin:2px 0 12px;color:var(--neg)}
+.auth-msg.ok{color:var(--pos)}
+.auth-submit{width:100%;padding:14px;border-radius:13px;border:1px solid var(--acc-line);background:var(--acc-soft);color:var(--acc);font-family:inherit;font-size:14px;font-weight:800;letter-spacing:.04em;cursor:pointer;transition:all .25s}
+.auth-submit:hover{box-shadow:0 0 22px var(--acc-soft)}
+.auth-submit:disabled{opacity:.5;cursor:default}
+.auth-alt{margin-top:14px;text-align:center;font-size:12px;color:var(--mut)}
+.auth-alt a{color:var(--acc);cursor:pointer;text-decoration:none}
+.auth-tg{margin-top:16px;padding-top:16px;border-top:1px solid var(--line);text-align:center}
+.auth-recover{margin-top:10px;text-align:center}
+.auth-recover a{font-size:11.5px;color:var(--mut);cursor:pointer;text-decoration:underline}
 
-/* ===== Новый UI (Beta): изолированные стили под body[data-ui="v2"] ===== */
-body[data-ui="v2"]{--bg:#060b12;--bg2:#0a1522;--card:rgba(56,189,248,.05);--card2:rgba(56,189,248,.09);--brd:rgba(56,189,248,.12);--brd2:rgba(56,189,248,.25);--txt:#e6f1fa;--mut:#7e93a8;--grn:#2dd4bf;--grn2:rgba(45,212,191,.12);--cyn:#38bdf8;--red:#ff5d73;--red2:rgba(255,93,115,.14);--gld:#fbbf24;--gld2:rgba(251,191,36,.14)}
-body[data-ui="v2"] #v2Wave{display:block}
-body[data-ui="v2"] .app-shell,body[data-ui="v2"] .auth-wrap{position:relative;z-index:1}
-body[data-ui="v2"] .card{background:linear-gradient(160deg,rgba(56,189,248,.07),rgba(10,21,34,.62));border-radius:18px;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 10px 34px rgba(2,8,18,.45)}
-body[data-ui="v2"] .sidebar{background:rgba(6,11,18,.82);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
-body[data-ui="v2"].mob-mode .sidebar{background:rgba(6,11,18,.92)}
-body[data-ui="v2"] .topbar{background:rgba(6,11,18,.72);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
-body[data-ui="v2"] .btn{border-radius:12px;background:rgba(56,189,248,.07)}
-body[data-ui="v2"] .btn-primary{background:linear-gradient(135deg,#2dd4bf,#38bdf8);color:#04130d}
-body[data-ui="v2"] .chip{border-radius:99px}
-body[data-ui="v2"] .chip.on{background:rgba(45,212,191,.14);border-color:rgba(45,212,191,.5)}
-body[data-ui="v2"] .pill{background:rgba(56,189,248,.08)}
-body[data-ui="v2"] .kpi{background:rgba(56,189,248,.05);border-radius:14px}
-body[data-ui="v2"] .nav-list button.active{background:rgba(45,212,191,.1);border-color:rgba(45,212,191,.3)}
-body[data-ui="v2"] .inp{background:rgba(6,11,18,.6);border-radius:12px}
-body[data-ui="v2"] .modal,body[data-ui="v2"] .drawer,body[data-ui="v2"] .modal-center .card{background:rgba(10,21,34,.94);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border-radius:20px}
-body[data-ui="v2"] .lock-row{background:rgba(56,189,248,.05)}
-body[data-ui="v2"] .log-row{background:rgba(56,189,248,.04)}
-#v2Wave{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;display:none}
+/* ================= ПРИВЯЗКА ДАННЫХ ================= */
+.empty-state{padding:22px 12px;text-align:center;color:var(--mut);font-size:12.5px}
+.empty-state .big-ico{font-size:26px;opacity:.5;display:block;margin-bottom:8px}
+.live-only{display:none}
+.tier-locked{opacity:.45;pointer-events:none;filter:grayscale(.6)}
+.row-badge{margin-left:auto;font-size:10px;font-weight:700;letter-spacing:.05em;color:var(--mut);border:1px solid var(--line);border-radius:999px;padding:2px 8px}
+.lock-plate{margin-top:10px;padding:10px 12px;border-radius:11px;border:1px dashed var(--acc-line);background:var(--acc-soft);color:var(--acc);font-size:11.5px;text-align:center}
+.kpi .value[data-count]{transition:none}
+.pos-row,.t-row,.r-row{animation:rise .35s ease both}
+#clock{font-variant-numeric:tabular-nums}
+.scan-log-line{font-family:var(--mono);font-size:11.5px;color:var(--mut);padding:3px 0;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.scan-log-line b{color:var(--text)}
+
+/* ================= МОДАЛЬНЫЕ ОКНА ================= */
+.hidden{display:none!important}
+.modal-scrim{position:fixed;inset:0;background:rgba(4,6,10,.66);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);z-index:80}
+.modal{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:81;width:min(600px,92vw);max-height:86vh;overflow-y:auto;
+  background:var(--bg2);border:1px solid var(--line-hi);border-radius:16px;padding:18px 20px;box-shadow:0 24px 80px rgba(0,0,0,.55);animation:rise .25s ease both}
+.modal h3{font-size:14.5px;font-weight:800;margin-bottom:8px}
+.modal .inp{width:100%}
+.modal .btn{flex:none}
+.modal .row.end{justify-content:flex-end}
+.jrow-sel{cursor:pointer}
+.jrow-sel.sel{background:var(--acc-soft)}
+.tbl input[type=checkbox]{accent-color:var(--acc);width:14px;height:14px;cursor:pointer}
+.toast-action{margin-left:10px;background:var(--acc-soft);border:1px solid var(--acc-line);color:var(--acc);border-radius:8px;padding:3px 10px;font-family:inherit;font-size:11.5px;font-weight:700;cursor:pointer;flex:none}
+#toast{display:flex;align-items:center}
 </style>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
-<body><canvas id="v2Wave" aria-hidden="true"></canvas><div id="authScreen" class="auth-wrap"><div class="auth-box">
-  <div style="font-size:18px;font-weight:800;margin-bottom:16px">▲ APEX QUANT <span class="pill green">0.8 beta</span></div>
-  <div id="tgAutoAuthStatus" class="note hidden">Авторизация через Telegram...</div>
-  <div class="seg" style="margin-bottom:14px"><button id="tabLogin" class="active green" type="button">Вход</button><button id="tabReg" type="button">Регистрация</button></div>
-  <input id="authUser" class="inp" placeholder="Логин"><input id="authPass" class="inp" type="password" placeholder="Пароль"><input id="authRecKey" class="inp hidden" placeholder="Ключ восстановления">
-  <div id="recoveryBox" class="note warn hidden">Ключ восстановления: <b id="recoveryCode" class="mono"></b></div>
-  <div id="authErr" class="err" style="font-size:12px;margin-bottom:8px"></div>
-  <button id="authSubmitBtn" class="btn btn-primary" style="width:100%" type="button">Войти</button>
-  <div style="text-align:center;margin-top:12px"><button id="btnForgot" type="button" style="background:none;border:none;color:var(--mut);font-size:12px;cursor:pointer">Восстановить пароль</button></div>
-</div></div>
+<body>
 
-<div id="mainScreen" class="app-shell hidden">
-  <aside class="sidebar">
-    <div style="display:flex;align-items:center;gap:10px;padding:4px 6px">
-      <div style="width:36px;height:36px;border-radius:10px;background:var(--grn2);border:1px solid rgba(0,245,160,.35);display:flex;align-items:center;justify-content:center;color:var(--grn);font-weight:900">▲</div>
-      <div><div style="font-weight:800;font-size:15px">APEX QUANT</div><div id="wsMeta" class="muted" style="font-size:11px">Bybit V5</div></div>
+<canvas id="bg" aria-hidden="true"></canvas>
+<div class="vignette" aria-hidden="true"></div>
+
+<div class="auth-gate" id="authGate">
+  <div class="auth-card">
+    <div style="text-align:center;font-size:16px;font-weight:800;letter-spacing:.14em">▲ APEX FUTURES</div>
+    <div class="note" style="text-align:center;margin:6px 0 18px">Торговый терминал · Bybit V5 · Z-Score</div>
+    <div class="auth-tabs">
+      <button class="active" id="authTabLogin" type="button">Вход</button>
+      <button id="authTabReg" type="button">Регистрация</button>
     </div>
-    <nav id="bottomDock" class="nav-list">
-      <button data-tab="terminal" class="active" type="button"><i>⚡</i><span>Терминал</span></button>
-      <button data-tab="analytics" type="button"><i>📈</i><span class="lg">Аналитика и тест</span><span class="sh">Аналитика</span></button>
-      <button data-tab="journal" type="button"><i>📒</i><span>Журнал</span><span id="dockJournalCnt" class="nav-badge hidden">0</span></button>
-      <button data-tab="logs" type="button"><i>🧾</i><span class="lg">Логи сканера</span><span class="sh">Логи</span></button>
-      <button data-tab="settings" type="button"><i>⚙</i><span>Стратегия</span></button>
-      <button data-tab="style" type="button"><i>🎨</i><span class="lg">Оформление</span><span class="sh">Стиль</span></button>
-      <button data-tab="changelog" type="button"><i>📜</i><span class="lg">Обновления</span><span class="sh">Обновл.</span><span class="pill green">0.8 beta</span></button>
-      <button data-tab="profile" type="button"><i>👤</i><span class="lg">Профиль и API</span><span class="sh">Профиль</span></button>
-    </nav>
-    <div id="dockActions" class="dock-actions" style="border-top:1px solid var(--brd);padding-top:12px;display:flex;gap:8px">
-      <button id="soundBtn" class="btn" style="flex:1" type="button">🔊</button>
-      <button id="uiModeBtn" class="btn" style="flex:1" type="button" title="Сменить оформление: Классический / Новый UI (Beta)">🎨</button>
-      <button id="killBtn" class="btn btn-danger" style="flex:2" type="button">🛑 PANIC</button>
+    <div class="auth-field">
+      <label>Логин</label>
+      <input id="authUser" type="text" autocomplete="username" placeholder="От 3 символов">
     </div>
-  </aside>
+    <div class="auth-field">
+      <label>Пароль</label>
+      <input id="authPass" type="password" autocomplete="current-password" placeholder="От 8 символов">
+    </div>
+    <div class="auth-field hidden" id="authRecWrap">
+      <label>Ключ восстановления</label>
+      <input id="authRecKey" type="text" autocomplete="off" placeholder="Ключ восстановления">
+    </div>
+    <div class="auth-msg" id="authMsg"></div>
+    <button class="auth-submit" id="authSubmit" type="button">Войти в терминал</button>
+    <div class="auth-alt"><a id="btnForgot">Забыли пароль?</a></div>
+    <div class="auth-tg hidden" id="tgAutoStatus">⏳ Авто-вход через Telegram…</div>
+    <div class="auth-recover hidden" id="recoveryBox">
+      <div class="note" style="margin-bottom:6px">Ключ восстановления (сохраните надёжно, он показывается один раз):</div>
+      <b class="mono" id="recoveryCode" style="color:var(--acc);word-break:break-all"></b>
+      <div style="margin-top:10px"><button class="auth-submit" id="btnRecoveryAck" type="button">Я сохранил ключ — продолжить</button></div>
+    </div>
+  </div>
+</div>
 
-  <div class="main-area">
-    <header class="topbar">
-      <div class="topbar-left">
-        <span id="wsPill" class="pill red"><span class="dot"></span><span id="wsStatusText">ОФЛАЙН</span></span>
-        <span id="modePill" class="pill gold">PAPER</span>
-        <span class="pill">ТФ: <b id="activeTfBadge" class="mono">1h + 15m</b></span>
-        <span class="pill">R:R <b id="rrBadge" class="mono ok">1:2.0</b></span>
-      </div>
-      <div class="topbar-right"><button id="startStopBtn" class="btn btn-primary big" type="button">▶ ЗАПУСТИТЬ СКАНЕР</button></div>
-    </header>
+<div class="sidebar">
+  <div class="sidebar-brand">
+    <div class="brand-mark">▲</div>
+    <div>
+      <div class="brand-name">APEX FUTURES</div>
+      <div class="brand-sub">Bybit V5</div>
+    </div>
+  </div>
+  <nav class="nav-list" id="navList">
+    <button class="nav-btn active" data-tab="terminal" type="button"><i>⚡</i><span class="lg">Терминал</span><span class="sh">Терминал</span></button>
+    <button class="nav-btn" data-tab="analytics" type="button"><i>📈</i><span class="lg">Аналитика и тест</span><span class="sh">Аналитика</span></button>
+    <button class="nav-btn" data-tab="journal" type="button"><i>📒</i><span class="lg">Журнал</span><span class="sh">Журнал</span><em class="nav-badge">128</em></button>
+    <button class="nav-btn" data-tab="settings" type="button"><i>⚙</i><span class="lg">Стратегия</span><span class="sh">Стратегия</span></button>
+    <button class="nav-btn" data-tab="style" type="button"><i>🎨</i><span class="lg">Оформление</span><span class="sh">Стиль</span></button>
+    <button class="nav-btn" data-tab="changelog" type="button"><i>📜</i><span class="lg">Обновления</span><span class="sh">Обновл.</span><em class="nav-pill">0.8 β</em></button>
+    <button class="nav-btn" data-tab="profile" type="button"><i>👤</i><span class="lg">Профиль и API</span><span class="sh">Профиль</span></button>
+  </nav>
+  <div class="dock-actions">
+    <button class="btn" id="soundBtn" type="button" style="flex:1">🔊</button>
+    <button class="btn btn-danger" id="panicBtn" type="button" style="flex:2">🛑 PANIC</button>
+  </div>
+</div>
 
-    <main class="workspace">
-      <section id="pageTerminal" class="page on">
-        <div id="termKpis" class="grid g4" style="margin-bottom:16px"></div>
-        <div class="term-grid">
-          <div>
-            <div id="scanLogCard" class="card"><b style="display:block;margin-bottom:8px">Что делает сканер</b><div id="scanLogList" class="muted" style="font-size:12px;line-height:1.5">—</div></div>
-            <div id="signalCard" class="card hidden">
-              <div class="row" style="margin-bottom:10px"><div><span id="sigSide" class="side-long">LONG</span> <b id="sigSymbol">BTCUSDT</b> <span id="sigRank" class="rank-badge">A</span></div><div class="chips"><button id="btnAccept" class="btn btn-primary" type="button">✅ Принять</button><button id="btnSkip" class="btn" type="button">⏭ Пропустить</button></div></div>
-              <div class="grid g4"><div class="lock-row"><span class="muted">Вход</span><b id="sigEntry" class="mono">—</b></div><div class="lock-row"><span class="muted">SL</span><b id="sigSl" class="mono err">—</b></div><div class="lock-row"><span class="muted">TP</span><b id="sigTp" class="mono ok">—</b></div></div>
-              <div id="sigCalc"></div><div id="sigReason" class="note"></div>
-            </div>
-            <div id="scannerEmptyCard" class="card"><div class="row" style="margin-bottom:6px"><b>Радар · Z-Score (Alt / BTC)</b><span class="pill green">12 пар</span></div><div id="scannerStatusText" class="muted">Сканер остановлен.</div><div id="radarList" style="margin-top:8px"></div></div>
-            <div class="card"><div class="row" style="margin-bottom:10px"><b>Открытые позиции</b><span id="posCnt" class="pill">0</span></div><div id="positionsBox"><div class="empty">Нет открытых позиций</div></div></div>
-          </div>
-          <div>
-            <div class="card">
-              <b style="display:block;margin-bottom:10px">Пульт исполнения</b>
-              <div style="margin-bottom:10px"><div class="seg"><button id="modeAutoBtn" class="active green" type="button">⚡ АВТО</button><button id="modeSemiBtn" type="button">🎯 РУЧНОЙ</button></div><div id="modeHint" class="muted" style="font-size:12px;margin-top:4px"></div><div id="paperBalance" class="muted hidden" style="font-size:12px;margin-top:4px"></div></div>
-              <div style="margin-bottom:10px"><div class="seg"><button id="modePaperBtn" class="active green" type="button">📄 PAPER</button><button id="modeDemoBtn" type="button">🧪 DEMO</button><button id="modeLiveBtn" type="button">💰 LIVE</button></div><div id="liveHint" class="muted" style="font-size:12px;margin-top:4px"></div>
-              <div id="modeLockPlate" class="note warn hidden" style="margin-top:8px">🔒 DEMO и LIVE доступны с тарифа PRO. <button id="modeLockGo" class="chip" type="button">Открыть «Профиль»</button></div></div>
-              <div><div class="seg"><button id="makerOffBtn" class="active green" type="button">⚡ MARKET</button><button id="makerOnBtn" type="button">🧊 MAKER</button></div><div id="makerHint" class="muted" style="font-size:12px;margin-top:4px"></div></div>
-            </div>
-            <div class="card"><div class="row" style="margin-bottom:10px"><b>Последние сделки</b><span id="tradesCountBadge" class="pill">0</span></div><div id="tradesPreview"><div class="empty">Сделок пока нет</div></div></div>
-          </div>
-        </div>
-      </section>
+<div class="main-area">
+  <div class="topbar">
+    <div class="tb-left">
+      <span class="pill ok" id="connPill"><i class="dot"></i><span id="connText">ONLINE</span></span>
+      <span class="pill gold" id="modePill">PAPER</span>
+      <span class="pill">ТФ: <b class="mono" id="tfBadge">1h + 15m</b></span>
+      <span class="pill">R:R <b class="mono pos" id="rrBadge">1:2.0</b></span>
+      <span class="pill" id="autoPill" style="color:var(--acc);border-color:var(--acc-line)"><i class="dot"></i>AUTO</span>
+    </div>
+    <div class="row" style="gap:12px;flex-wrap:nowrap">
+      <span class="mono mut" id="clock" style="font-size:12px">--:--:--</span>
+      <button class="btn btn-acc big" id="scanBtn" type="button">▶ ЗАПУСТИТЬ СКАНЕР</button>
+    </div>
+  </div>
 
-      <section id="pageAnalytics" class="page">
-        <div id="anKpis" class="grid g4" style="margin-bottom:16px"></div>
-        <div class="card"><div class="row"><div><b>Исторический бэктест и Train / Test</b><div class="muted" style="font-size:12px">Проверка Z-Score за 90 дней на свечах Bybit</div></div><button id="openBt" class="btn btn-primary big" type="button">📊 Открыть бэктест</button></div></div>
-        <div class="card"><div class="row"><b>Кривая доходности</b><span id="eqRange" class="muted mono"></span></div><div class="eq-box"><canvas id="eqCanvas"></canvas><div id="eqTip"></div></div></div>
-        <div class="grid g2"><div class="card"><b>По монетам</b><div id="bySymbol"></div></div><div class="card"><b>По причинам</b><div id="byReason"></div></div></div>
-      </section>      <section id="pageJournal" class="page"><div class="card">
-        <div class="row" style="margin-bottom:10px"><div><b>Журнал сделок</b> <span id="journalSub" class="muted"></span></div><div class="chips"><button id="jSaveView" class="chip" type="button">💾 Вид</button><button id="jExport" class="chip" type="button">⬇ CSV</button></div></div>
-        <div class="grid g4" style="margin-bottom:10px"><input id="jSearch" class="inp" style="margin:0" placeholder="Поиск..."><select id="jSide" class="inp" style="margin:0"><option value="all">Все</option><option value="Buy">Long</option><option value="Sell">Short</option></select><select id="jMode" class="inp" style="margin:0"><option value="all">Live+Paper</option><option value="live">Live</option><option value="paper">Paper</option></select><select id="jSort" class="inp" style="margin:0"><option value="date_desc">Новые</option><option value="pnl_desc">PnL ↓</option></select></div>
-        <div class="row"><div class="chips"><select id="jViews" class="chip"></select><button id="jSelAll" class="chip" type="button">Все</button><button id="jSelNone" class="chip" type="button">Снять</button><button id="jExportSel" class="chip" type="button">⬇ Выбранные</button></div><span id="jSelCnt" class="muted"></span></div>
-        <div class="tbl-wrap"><table class="tbl"><thead><tr><th></th><th class="s" data-sort="date">Дата</th><th class="s" data-sort="symbol">Пара</th><th>Сторона</th><th class="s" data-sort="pnl">PnL</th><th>Вход → Выход</th><th>Режим</th></tr></thead><tbody id="jBody"></tbody></table></div>
-        <div id="jEmpty" class="empty">Сделок нет</div>
-      </div></section>
+  <div class="workspace">
 
-      <section id="pageLogs" class="page"><div class="card">
-        <div class="row" style="margin-bottom:10px"><div><b>Логи сканера</b> <span id="logsSub" class="muted"></span></div>
-          <div class="chips"><button id="logsAuto" class="chip" type="button">⟳ Авто: выкл</button><button id="logsRefresh" class="chip" type="button">Обновить</button><button id="logsClear" class="chip" type="button">🗑 Очистить</button></div></div>
-        <div class="row" style="margin-bottom:10px;gap:8px;flex-wrap:wrap">
-          <div class="chips" id="logsCats"><button class="chip on" data-cat="ALL" type="button">Все</button><button class="chip" data-cat="ERROR" type="button">Ошибки</button><button class="chip" data-cat="ACTION" type="button">Действия</button><button class="chip" data-cat="SCANNER" type="button">Сканер</button></div>
-          <input id="logsSearch" class="inp" style="margin:0;max-width:230px" placeholder="Поиск по паре (BTC, ETH…)">
-        </div>
-        <div id="logsList" class="logs-list"><div class="empty">Журнал пуст — запустите сканер</div></div>
-      </div></section>
-
-      <section id="pageSettings" class="page"><div class="grid g2">
+    <!-- ================= ТЕРМИНАЛ ================= -->
+    <section class="page on" id="pageTerminal">
+      <div class="hero">
         <div>
-          <div class="card" id="modeChipsCard"><div class="row"><b>Алгоритм: Z-Score (Alt / BTC)</b><span class="pill green">АКТИВЕН</span></div>
-            <div class="muted" style="margin-top:4px;font-size:12px">Парный возврат к средней относительно BTC на 12 ликвидных парах.</div>
-            <div class="row" style="margin-top:12px"><span class="muted">Целевой R:R</span><div class="chips" id="rrPresetChips"><button class="chip" data-rr="0.8" type="button">1:0.8</button><button class="chip" data-rr="1" type="button">1:1</button><button class="chip" data-rr="1.2" type="button">1:1.2</button></div></div></div>
-          <div class="card" id="riskCard"><b style="display:block;margin-bottom:8px">Риск и фиксация</b>
-            <div class="muted" style="font-size:12px;margin-bottom:6px">Дневной лимит убытка (−3R): пауза сканера</div><div class="seg" style="margin-bottom:12px"><button id="dllOnBtn" type="button">Вкл</button><button id="dllOffBtn" class="active green" type="button">Выкл</button></div>
-            <div class="seg" style="margin-bottom:10px"><button id="autoRiskOnBtn" class="active green" type="button">Авто-риск</button><button id="autoRiskOffBtn" type="button">Ручной</button></div>
-            <div id="autoRiskBox">
-              <label class="muted" style="font-size:12px;display:block">Бюджет (готов потерять), USDT</label>
-              <div class="row" style="gap:8px;margin-top:4px"><input id="riskBudgetInp" class="inp" type="number" inputmode="decimal" min="1" max="1000000" step="1" value="20" style="margin:0"><button id="riskBudgetSave" class="btn" type="button">Сохранить</button></div>
-              <div class="chips" id="paceChips" style="margin-top:8px"><button class="chip" data-pct="3" type="button">Осторожно (3%)</button><button class="chip" data-pct="5" type="button">Баланс (5%)</button><button class="chip" data-pct="10" type="button">Разгон (10%)</button></div>
-              <div id="rankStakes" class="muted" style="font-size:12px;margin-top:8px"></div>
+          <div class="label">Суммарный PnL за сессию</div>
+          <div class="pnl"><span id="pnlValue">+12.47</span> <small>USDT</small></div>
+          <div class="note" style="margin-top:9px" id="heroStats"><b class="mono" style="color:var(--text)">0</b> сделок сегодня · винрейт <b class="mono" style="color:var(--text)">—</b> · позиций: <b class="mono" style="color:var(--text)">0</b></div>
+        </div>
+        <div class="hero-chip" id="heroChip">◉ Z-радар · сканер остановлен</div>
+      </div>
+
+      <div class="grid g4 mb">
+        <div class="card kpi">
+          <div class="label">PnL сегодня</div>
+          <span class="value pos" id="kpiPnl" data-count="0" data-dec="2" data-prefix="+">0</span>
+          <div class="hint" id="kpiPnlHint">закрытых сделок сегодня: 0</div>
+        </div>
+        <div class="card kpi">
+          <div class="label">Win Rate</div>
+          <span class="value" id="kpiWr" data-count="0" data-dec="0" data-suffix="%">0</span>
+          <div class="bar"><i id="kpiWrBar" data-w="0"></i></div>
+        </div>
+        <div class="card kpi">
+          <div class="label">Позиции</div>
+          <span class="value" id="kpiPos" data-count="0" data-dec="0">0</span>
+          <div class="hint" id="kpiPosHint">сканер OFF</div>
+        </div>
+        <div class="card kpi">
+          <div class="label">Бюджет риска</div>
+          <span class="value" id="kpiBudget" data-count="0" data-dec="0" data-suffix="%">0</span>
+          <div class="bar"><i class="warn" id="kpiBudgetBar" data-w="0"></i></div>
+          <div class="hint" id="kpiBudgetHint">— / — USDT</div>
+        </div>
+      </div>
+
+      <div class="term-grid">
+        <div class="term-col">
+          <div class="card">
+            <div class="card-head" style="margin-bottom:0">
+              <h2 class="big">Сигнал · очередь</h2>
+              <span class="row-badge" id="sigRank">НЕТ СИГНАЛА</span>
             </div>
-            <div id="manualRiskBox" class="hidden">
-              <label class="muted" style="font-size:12px;display:block">Риск на сделку, USDT</label>
-              <div class="row" style="gap:8px;margin-top:4px"><input id="riskUsdtInp" class="inp" type="number" inputmode="decimal" min="0.5" max="10000" step="0.5" style="margin:0"><button id="riskUsdtSave" class="btn" type="button">Сохранить</button></div>
+            <div id="sigBody" class="hidden"></div>
+            <div class="empty-state" id="sigEmpty"><span class="big-ico">📡</span><span id="sigEmptyText">Сканер остановлен. Нажмите «ЗАПУСТИТЬ СКАНЕР» для поиска точек входа.</span></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>Радар · Z-Score (Alt / BTC)</h2>
+              <span class="live" id="radarLive"><i></i>пауза</span>
             </div>
-            <div class="muted" style="font-size:12px;margin:12px 0 4px">Перенос стопа в безубыток после частичной фиксации</div>
-            <div class="seg"><button id="beOffBtn" class="active green" type="button">ВЫКЛ</button><button id="beOnBtn" type="button">ВКЛ</button></div>
-            <div class="muted" style="font-size:12px;margin-top:6px">Доля и уровень частичной фиксации задаются ползунками в калькуляторе ниже.</div></div>
-          <div class="card"><b style="display:block;margin-bottom:8px">Таймфреймы</b><div id="tfChips" class="chips"><button class="chip" data-tf="5m + 1m" type="button">5m + 1m</button><button class="chip" data-tf="15m + 5m" type="button">15m + 5m</button><button class="chip" data-tf="1h + 15m" type="button">1h + 15m</button></div></div>
-          <div class="card"><b style="display:block;margin-bottom:8px">Минимальный ранг</b><div id="rankChips" class="chips"><button class="chip" data-r="SS" type="button">SS</button><button class="chip" data-r="S+" type="button">S+</button><button class="chip" data-r="A" type="button">A</button><button class="chip" data-r="B" type="button">B</button><button class="chip" data-r="C" type="button">C</button></div></div>
-          <div class="card" id="zParamsCard"><b style="display:block;margin-bottom:8px">Параметры Z-Score</b><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><label class="muted" style="font-size:12px;display:block">Вход при |Z| ≥<select id="zEntrySel" class="inp" style="width:100%;margin-top:4px"><option value="2.0">2.0</option><option value="2.25">2.25</option><option value="2.5">2.5</option><option value="2.75">2.75</option><option value="3.0">3.0</option></select></label><label class="muted" style="font-size:12px;display:block">Не входить при |Z| ><select id="zMaxSel" class="inp" style="width:100%;margin-top:4px"><option value="3.5">3.5</option><option value="4.0">4.0</option><option value="4.5">4.5</option><option value="5.0">5.0</option></select></label><label class="muted" style="font-size:12px;display:block">Окно Z<select id="zWindowSel" class="inp" style="width:100%;margin-top:4px"><option value="24">24 свечей</option><option value="36">36 свечей</option><option value="48">48 свечей</option><option value="60">60 свечей</option></select></label><label class="muted" style="font-size:12px;display:block">Стоп-фильтр BTC за 3 свечи<select id="btcMoveSel" class="inp" style="width:100%;margin-top:4px"><option value="0.008">0.8%</option><option value="0.010">1.0%</option><option value="0.012">1.2%</option><option value="0.015">1.5%</option><option value="0.020">2.0%</option></select></label><label class="muted" style="font-size:12px;display:block">Фильтр «возврата к среднему»<select id="regimeSel" class="inp" style="width:100%;margin-top:4px"><option value="0">Выкл</option><option value="0.95">мягкий (0.95)</option><option value="0.90">средний (0.90)</option><option value="0.85">строгий (0.85)</option></select></label><label class="muted" style="font-size:12px;display:block">Стоп при тренде BTC<select id="btcTrendSel" class="inp" style="width:100%;margin-top:4px"><option value="0">Выкл</option><option value="0.04">4% / 2ч</option><option value="0.03">3% / 2ч</option><option value="0.02">2% / 2ч</option></select></label><label class="muted" style="font-size:12px;display:block">Спред<select id="betaSel" class="inp" style="width:100%;margin-top:4px"><option value="0">ln(alt/BTC), β = 1</option><option value="1">β-скорректированный</option></select></label></div><div id="scanDiag" class="muted" style="margin-top:10px;font-size:12px"></div></div>
+            <div id="radarBody">
+              <div class="empty-state"><span class="big-ico">📡</span>Кандидаты появятся при запущенном сканере</div>
+            </div>
+            <div class="note" id="scanDiag" style="margin-top:10px">Сканер выключен</div>
+          </div>
+
+          <div class="card">
+            <div class="card-head" style="margin-bottom:6px"><h2>Лог сканера</h2><span class="pill" id="scanLogPill">ожидание</span></div>
+            <div id="scanLogBody" style="max-height:190px;overflow-y:auto">
+              <div class="empty-state" style="padding:12px">Сканер выключен</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="term-col">
+          <div class="card">
+            <div class="card-head" style="margin-bottom:12px"><h2>Пульт исполнения</h2></div>
+            <div class="seg" id="segAuto" style="margin-bottom:9px">
+              <button class="active" type="button">⚡ АВТО</button>
+              <button type="button">🎯 РУЧНОЙ</button>
+            </div>
+            <div class="seg" id="segMode" style="margin-bottom:9px">
+              <button class="active" type="button" data-mode="PAPER">📄 PAPER</button>
+              <button type="button" data-mode="DEMO">🧪 DEMO</button>
+              <button type="button" data-mode="LIVE">💰 LIVE</button>
+            </div>
+            <div class="lock-plate hidden" id="modeLockPlate">🔒 DEMO и LIVE — с тарифа PRO
+              <div style="margin-top:6px"><button class="chip" id="modeLockGo" type="button">Посмотреть тарифы</button></div>
+            </div>
+            <div class="seg" id="segMaker">
+              <button class="active" type="button">⚡ MARKET</button>
+              <button type="button">🧊 MAKER</button>
+            </div>
+            <div class="note" style="margin-top:10px" id="execHint">AUTO: вход по сигналу без подтверждения. PAPER: виртуальный счёт.</div>
+          </div>
+
+          <div class="card">
+            <div class="card-head" style="margin-bottom:4px"><h2>Открытые позиции</h2><span class="pill green" id="posCount">0</span></div>
+            <div id="posBody">
+              <div class="empty-state" style="padding:16px">Открытых позиций нет</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head" style="margin-bottom:4px"><h2>Последние сделки</h2><span class="pill" id="tradesPill">сегодня</span></div>
+            <div class="t-row head"><span>Пара</span><span>Сторона</span><span>PnL</span><span>Время</span></div>
+            <div id="tradesBody">
+              <div class="empty-state" style="padding:16px">Закрытых сделок пока нет</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+    <!-- ================= АНАЛИТИКА ================= -->
+    <section class="page" id="pageAnalytics">
+      <div class="chips mb" id="anModeChips">
+        <button class="chip active" data-m="all" type="button">Все режимы</button>
+        <button class="chip" data-m="PAPER" type="button">Paper</button>
+        <button class="chip" data-m="DEMO" type="button">Demo</button>
+        <button class="chip" data-m="LIVE" type="button">Live</button>
+      </div>
+      <div class="grid g4 mb">
+        <div class="card kpi">
+          <div class="label">Итоговый PnL</div>
+          <span class="value pos" id="anTotalR" data-count="0" data-dec="2" data-prefix="+">0</span>
+          <div class="hint" id="anTotalHint">нет закрытых сделок</div>
+        </div>
+        <div class="card kpi">
+          <div class="label">Win Rate</div>
+          <span class="value" id="anWr" data-count="0" data-dec="0" data-suffix="%">0</span>
+          <div class="bar"><i id="anWrBar" data-w="0"></i></div>
+        </div>
+        <div class="card kpi">
+          <div class="label">Profit Factor</div>
+          <span class="value" id="anPf" data-count="0" data-dec="2">0</span>
+          <div class="hint" id="anPfHint">прибыль / убыток</div>
+        </div>
+        <div class="card kpi">
+          <div class="label">Max Drawdown</div>
+          <span class="value negc" id="anDd" data-count="0" data-dec="2" data-prefix="−">0</span>
+          <div class="hint" id="anDdHint">USDT · пики просадки</div>
+        </div>
+      </div>
+
+      <div class="card mb">
+        <div class="row between">
+          <div>
+            <b style="font-size:14px">Исторический бэктест и Train / Test</b>
+            <div class="note" style="margin-top:4px">Проверка Z-Score за 90 дней на свечах Bybit · 60д train / 30д test</div>
+          </div>
+          <button class="btn btn-acc big" type="button" id="openBt">📊 Открыть бэктест</button>
+        </div>
+      </div>
+
+      <div class="card mb">
+        <div class="card-head" style="margin-bottom:6px">
+          <h2>Кривая доходности</h2>
+          <span class="mut mono" style="font-size:11px" id="eqRange">—</span>
+        </div>
+        <div class="eq-box" style="position:relative">
+          <canvas id="eqCanvas" style="width:100%;height:170px;display:block"></canvas>
+          <div class="note" id="eqTip" style="position:absolute;top:6px;left:50%;transform:translateX(-50%);opacity:0;transition:opacity .15s;background:rgba(12,16,24,.92);border:1px solid var(--line-hi);border-radius:9px;padding:5px 11px;pointer-events:none;white-space:nowrap;z-index:2"></div>
+        </div>
+      </div>
+
+      <div class="grid g2">
+        <div class="card">
+          <div class="card-head" style="margin-bottom:6px"><h2>По монетам</h2></div>
+          <div id="byCoinBody">
+            <div class="empty-state" style="padding:14px">Нет данных</div>
+          </div>
         </div>
         <div class="card">
-          <b style="display:block;margin-bottom:10px">Калькулятор сделки</b>
-          <div class="l"><span class="muted">Целевой R:R</span><b id="calcRrV" class="mono">2.0</b></div><input id="calcRr" type="range" min="1.2" max="4" step="0.1" value="2.0" style="width:100%;margin-bottom:8px">
-          <div class="l"><span class="muted">Стоп (%)</span><b id="calcStopV" class="mono">1.50%</b></div><input id="calcStop" type="range" min="0.5" max="3" step="0.1" value="1.5" style="width:100%;margin-bottom:8px">
-          <div class="l"><span class="muted">Частичный фикс</span><b id="calcFracV" class="mono">50%</b></div><input id="calcFrac" type="range" min="0" max="70" step="5" value="50" style="width:100%;margin-bottom:8px">
-          <div class="l"><span class="muted">Уровень фикса</span><b id="calcPrV" class="mono">0.75R</b></div><input id="calcPr" type="range" min="0.5" max="3" step="0.05" value="0.75" style="width:100%;margin-bottom:10px">
-          <div id="calcOut"></div>
+          <div class="card-head" style="margin-bottom:6px"><h2>По причинам выхода</h2></div>
+          <div id="byReasonBody">
+            <div class="empty-state" style="padding:14px">Нет данных</div>
+          </div>
         </div>
-      </div></section>
+      </div>
+    </section>
 
-      <section id="pageStyle" class="page">
+    <!-- ================= ЖУРНАЛ ================= -->
+    <section class="page" id="pageJournal">
+      <div class="card">
+        <div class="card-head" style="margin-bottom:2px">
+          <h2 class="big">Журнал сделок</h2>
+          <div class="row" style="gap:7px;flex-wrap:wrap">
+            <select class="inp" id="jViews" style="max-width:190px"></select>
+            <button class="chip" id="jSaveView" type="button">💾 Вид</button>
+            <button class="chip" id="jExport" type="button">⬇ CSV</button>
+          </div>
+        </div>
+        <div class="note" id="journalSub">Сделки появятся после первого закрытия позиции</div>
+
+        <div class="filter-grid">
+          <input class="inp" type="text" id="jSearch" placeholder="Поиск по паре, причине...">
+          <select class="inp" id="jSide"><option value="all">Все стороны</option><option value="Buy">Long</option><option value="Sell">Short</option></select>
+          <select class="inp" id="jMode"><option value="all">Все режимы</option><option value="LIVE">Live</option><option value="DEMO">Demo</option><option value="PAPER">Paper</option></select>
+          <select class="inp" id="jSort"><option value="date_desc">Сначала новые</option><option value="date_asc">Сначала старые</option><option value="pnl_desc">PnL ↓</option><option value="pnl_asc">PnL ↑</option><option value="symbol">Пара A→Z</option></select>
+        </div>
+        <div class="row between" style="margin-bottom:4px">
+          <div class="chips" id="jfChips">
+            <button class="chip active" data-jf="all" type="button">Все</button>
+            <button class="chip" data-jf="win" type="button">Прибыльные</button>
+            <button class="chip" data-jf="loss" type="button">Убыточные</button>
+          </div>
+          <div class="row" style="gap:8px">
+            <button class="chip" id="jExportSel" type="button">⬇ Выбранные</button>
+            <span class="note" id="jSelCnt">Выбрано: 0</span>
+          </div>
+        </div>
+
+        <div class="tbl-wrap">
+          <table class="tbl">
+            <thead>
+              <tr><th></th><th>Дата</th><th>Пара</th><th>Сторона</th><th>PnL</th><th>Вход → Выход</th><th>Режим</th><th>Причина</th></tr>
+            </thead>
+            <tbody id="journalBody">
+              <tr><td colspan="8"><div class="empty-state" style="padding:16px">Закрытых сделок пока нет</div></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+    <!-- ================= СТРАТЕГИЯ ================= -->
+    <section class="page" id="pageSettings">
+      <div class="grid g2" style="align-items:start">
+        <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
+
+          <div class="card">
+            <div class="card-head" style="margin-bottom:2px">
+              <h2 class="big">Алгоритм: Z-Score (Alt / BTC)</h2>
+              <span class="pill green">АКТИВЕН</span>
+            </div>
+            <div class="note">Парный возврат к средней относительно BTC на 12 ликвидных парах.</div>
+            <div class="row" style="margin-top:12px">
+              <span class="note">Целевой R:R</span>
+              <div class="chips" id="rrChips">
+                <button class="chip" data-rr="0.8" type="button">1:0.8</button>
+                <button class="chip" data-rr="1" type="button">1:1</button>
+                <button class="chip" data-rr="1.2" type="button">1:1.2</button>
+                <button class="chip active" data-rr="2" type="button">1:2.0</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="label">Риск и фиксация</div>
+            <div class="seg" id="segRisk" style="margin-bottom:12px">
+              <button class="active" type="button">Авто-риск</button>
+              <button type="button">Ручной</button>
+            </div>
+            <div id="autoRiskBox">
+              <div class="row" style="gap:8px;margin-bottom:10px">
+                <input class="inp" id="riskBudgetInp" type="number" value="20" min="1" step="1" style="max-width:140px">
+                <button class="btn" id="riskBudgetSave" type="button">Сохранить</button>
+              </div>
+              <div class="chips" id="paceChips" style="margin-bottom:10px">
+                <button class="chip" data-pct="3" type="button">Осторожно (3%)</button>
+                <button class="chip active" data-pct="5" type="button">Баланс (5%)</button>
+                <button class="chip" data-pct="10" type="button">Разгон (10%)</button>
+              </div>
+              <div class="note" style="margin-bottom:8px" id="paceHint">Ставки по рангам: SS 1.5% · S+ 1.2% · A 1.0% · B 0.8% · C 0.5% бюджета.</div>
+              <div class="note" style="margin-bottom:6px" id="budgetInfo">Бюджет — · PnL с момента сброса —</div>
+              <div class="note" id="paperBalance" style="margin-bottom:10px"></div>
+            </div>
+            <div class="hidden" id="manualRiskBox">
+              <div class="row" style="gap:8px;margin-bottom:10px">
+                <input class="inp" id="riskUsdtInp" type="number" value="1" min="0.5" step="0.5" style="max-width:140px">
+                <button class="btn" id="riskUsdtSave" type="button">Сохранить</button>
+              </div>
+              <div class="note" style="margin-bottom:10px">Фиксированный риск на сделку в USDT, независимо от бюджета.</div>
+            </div>
+            <div class="note" style="margin-bottom:6px">Дневной лимит потерь</div>
+            <div class="seg" id="segDll" style="margin-bottom:12px">
+              <button class="active" type="button">ВКЛ</button>
+              <button type="button">ВЫКЛ</button>
+            </div>
+            <div class="note" style="margin-bottom:6px">Перенос стопа в безубыток после частичной фиксации</div>
+            <div class="seg" id="segBe">
+              <button class="active" type="button">ВЫКЛ</button>
+              <button type="button">ВКЛ</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="label">Таймфреймы</div>
+            <div class="chips" id="tfChips">
+              <button class="chip" data-tf="5m + 1m" type="button">5m + 1m</button>
+              <button class="chip" data-tf="15m + 5m" type="button">15m + 5m</button>
+              <button class="chip active" data-tf="1h + 15m" type="button">1h + 15m</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="label">Минимальный ранг</div>
+            <div class="chips" id="rankChips">
+              <button class="chip" data-r="SS" type="button">SS</button>
+              <button class="chip" data-r="S+" type="button">S+</button>
+              <button class="chip" data-r="A" type="button">A</button>
+              <button class="chip active" data-r="B" type="button">B</button>
+              <button class="chip" data-r="C" type="button">C</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="label">Параметры Z-Score</div>
+            <div class="grid g2" style="gap:10px">
+              <label class="note">Вход при |Z| ≥<select class="inp" id="zEntrySel" style="margin-top:4px"><option value="1.5">1.5</option><option value="2">2.0</option><option value="2.25">2.25</option><option value="2.5" selected>2.5</option><option value="2.75">2.75</option><option value="3">3.0</option></select></label>
+              <label class="note">Не входить при |Z| ><select class="inp" id="zMaxSel" style="margin-top:4px"><option value="3">3.0</option><option value="3.5">3.5</option><option value="4" selected>4.0</option><option value="4.5">4.5</option><option value="5">5.0</option></select></label>
+              <label class="note">Окно Z<select class="inp" id="zWindowSel" style="margin-top:4px"><option value="24">24 свечи</option><option value="36">36 свечей</option><option value="48" selected>48 свечей</option><option value="60">60 свечей</option></select></label>
+              <label class="note">Стоп-фильтр BTC за 3 свечи<select class="inp" id="btcMoveSel" style="margin-top:4px"><option value="0.008">0.8%</option><option value="0.01">1.0%</option><option value="0.012" selected>1.2%</option><option value="0.015">1.5%</option><option value="0.02">2.0%</option></select></label>
+              <label class="note">Фильтр «возврата к среднему» (phi)<select class="inp" id="regimeSel" style="margin-top:4px"><option value="0">Выкл</option><option value="0.95" selected>мягкий (0.95)</option><option value="0.9">средний (0.90)</option><option value="0.85">жёсткий (0.85)</option></select></label>
+              <label class="note">Фильтр тренда BTC<select class="inp" id="btcTrendSel" style="margin-top:4px"><option value="0">Выкл</option><option value="0.04" selected>4% / 2ч</option><option value="0.03">3% / 2ч</option><option value="0.02">2% / 2ч</option></select></label>
+              <label class="note">Спред<select class="inp" id="betaSel" style="margin-top:4px"><option value="0" selected>ln(alt/BTC), β = 1</option><option value="1">β-скорректированный</option></select></label>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="label">Фильтры подтверждения</div>
+            <div class="chips" id="filterChips">
+              <button class="chip active" data-f="orderBook" type="button">Стакан заявок</button>
+              <button class="chip active" data-f="rsi" type="button">RSI</button>
+            </div>
+            <div class="note" style="margin-top:8px">Дополнительные условия перед входом: дисбаланс в стакане и экстремумы RSI. Отключайте, если фильтров слишком много и входов нет.</div>
+          </div>
+        </div>
+
+        <div class="card" style="position:sticky;top:74px">
+          <div class="card-head" style="margin-bottom:14px"><h2 class="big">Калькулятор сделки</h2></div>
+          <div class="l"><span class="mut">Целевой R:R</span><b class="mono" id="calcRrV">2.0</b></div>
+          <input type="range" id="calcRr" min="0.8" max="4" step="0.1" value="2" style="margin-bottom:12px">
+          <div class="l"><span class="mut">Стоп (%)</span><b class="mono" id="calcStopV">1.50%</b></div>
+          <input type="range" id="calcStop" min="0.5" max="3" step="0.1" value="1.5" style="margin-bottom:12px">
+          <div class="l"><span class="mut">Частичный фикс</span><b class="mono" id="calcFracV">50%</b></div>
+          <input type="range" id="calcFrac" min="0" max="70" step="5" value="50" style="margin-bottom:12px">
+          <div class="l"><span class="mut">Уровень фикса</span><b class="mono" id="calcPrV">0.75R</b></div>
+          <input type="range" id="calcPr" min="0.5" max="3" step="0.05" value="0.75" style="margin-bottom:4px">
+          <div class="calc-out">
+            <div class="l"><span class="mut">Риск на сделку</span><b class="mono" id="outRisk">1.00 USDT</b></div>
+            <div class="l"><span class="mut">Номинал позиции</span><b class="mono" id="outNotional">66.7 USDT</b></div>
+            <div class="l"><span class="mut">Цель</span><b class="mono pos" id="outTarget">+2.00 USDT</b></div>
+            <div class="l"><span class="mut">Комиссии (round trip)</span><b class="mono negc" id="outFees">−0.16 USDT</b></div>
+          </div>
+          <div class="note" id="calcNote" style="margin-top:12px">Бюджет 20 USDT · темп 5% за R. Значения пересчитываются плавно при изменении ползунков.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= ОФОРМЛЕНИЕ / СТИЛЬ ================= -->
+    <section class="page" id="pageStyle">
       <div class="card">
         <div class="card-head" style="margin-bottom:4px">
           <h2 class="big">Оформление</h2>
           <span class="pill green">5 тем + своя</span>
         </div>
-        <div class="note">Выберите тему интерфейса или соберите свою палитру. Выбор хранится в этом браузере.</div>
+        <div class="note">Смена темы — волна перекраски по всему интерфейсу: граница цвета бежит слева направо за ~2 секунды, и график на фоне и интерфейс — карточки, границы, сайдбар, топбар — перекрашиваются ОДНОЙ границей, покадрово синхронно: драйвер интерфейса считается в том же кадре, что и граница на графике, поэтому интерфейс никогда не отстаёт от фона. Левее волны уже новый стиль, правее — ещё старый. Если сменить тему посреди волны — она не сбрасывается: фронт продолжает бежать, а новый цвет плавно перехватывает перекрашивающийся.</div>
         <div class="theme-grid" id="themeGrid"></div>
 
         <div class="custom-box">
@@ -340,45 +885,224 @@ body[data-ui="v2"] .log-row{background:rgba(56,189,248,.04)}
         </div>
       </div>
     </section>
-      <section id="pageChangelog" class="page"><div class="card">
-        <div class="row" style="margin-bottom:18px"><div><b style="font-size:18px">История обновлений · Путь к закрытому релизу</b><div class="muted" style="font-size:12px">Хронология развития терминала, инфраструктуры и торговой математики</div></div><span class="pill green">Текущая версия: 0.8 beta</span></div>
-        <div class="ver-card latest"><div class="row"><b>0.8 beta — Математическое ядро Z-Score и десктопный терминал</b><span class="pill green">Актуальная · Финал перед ЗБТ</span></div><ul class="ver-list"><li>Модель парного возврата к средней <b>Z-Score (Alt / BTC)</b> по 12 ликвидным парам Bybit.</li><li>Подтверждённый статистический перевес на 90 днях истории (<b>+45.5 R, PF 1.30</b>) и валидация <b>Train / Test</b>.</li><li>Десктопный интерфейс терминала: боковая панель навигации, глубокая аналитика сессий и монет.</li><li><b>Статус:</b> осталось пару итераций до первого закрытого релиза (1.0 Closed Release).</li></ul></div>
-        <div class="ver-card"><div class="row"><b>0.4 – 0.7 beta — Переработка математики, свечные модели и бэктестер</b><span class="pill">Пройдено</span></div><ul class="ver-list"><li>Проверка свечных паттернов Нисона, зон FVG, снятия суточной ликвидности и честный симулятор комиссий Bybit.</li></ul></div>
-        <div class="ver-card"><div class="row"><b>0.3 beta — Система подписок, админ-панель и права доступа</b><span class="pill">Пройдено</span></div><ul class="ver-list"><li>Тарифы и подписки, панель администратора, аудит действий и права суперпользователей.</li></ul></div>
-        <div class="ver-card"><div class="row"><b>0.2 beta — Переход с тиков на свечи, локальная БД и коннект</b><span class="pill">Пройдено</span></div><ul class="ver-list"><li>Перевод сканера на закрытие свечей, локальная БД SQLite, стабильное соединение с Bybit V5 и Telegram.</li></ul></div>
-      </div></section>      <section id="pageProfile" class="page"><div class="grid g2">
-        <div>
-          <div class="card"><div class="row" style="margin-bottom:10px"><div><b id="profName">—</b><div id="profSubStatus" class="muted" style="font-size:12px"></div></div><span id="profPlanBadge" class="pill green">—</span></div><div class="grid g2"><div class="lock-row"><span class="muted">Win Rate</span><b id="profWr" class="mono">0%</b></div><div class="lock-row"><span class="muted">Сделок</span><b id="profTrades" class="mono">0</b></div><div class="lock-row"><span class="muted">Результат</span><b id="profRr" class="mono">+0 R</b></div></div></div>
-          <div class="card" id="budgetCard"><b style="display:block;margin-bottom:8px">Бюджет риска</b><div id="budgetInfo" class="muted" style="font-size:12px;margin-bottom:8px"></div><button id="btnResetBudget" class="btn" type="button">Сбросить виртуальный баланс</button> <button id="btnTestSignal" class="btn hidden" type="button">🧪 Тестовый сигнал PAPER</button></div>
-          <div class="card"><b style="display:block;margin-bottom:10px">Ключи Bybit и Telegram</b><div class="lock-row"><div><div class="muted" style="font-size:11px">API Key</div><b id="valApiKey" class="mono">Не задан</b></div><button id="eye1" class="chip" type="button">👁</button></div><div class="lock-row"><div><div class="muted" style="font-size:11px">Demo API Key</div><b id="valDemoApiKey" class="mono">Не задан</b></div><button id="btnClearDemoKeys" class="chip hidden" type="button">Удалить</button></div><div class="lock-row"><div><div class="muted" style="font-size:11px">TG Chat</div><b id="valTgChat" class="mono">Не привязан</b></div><button id="eye2" class="chip" type="button">👁</button></div><div class="chips" style="margin-top:10px"><button id="btnEditKeys" class="btn btn-primary" type="button">🔑 Ключи</button><button id="btnLinkTg" class="btn" type="button">✈ TG</button><button id="btnClearKeys" class="btn btn-danger hidden" type="button">Удалить</button></div><div id="tgLinkBox" class="note hidden"><span id="tgLinkText"></span> <b id="tgLinkCode" class="mono"></b> <button id="copyTgCode" class="chip" type="button">Копировать</button></div></div>
-          <button id="btnLogout" class="btn btn-danger" style="width:100%" type="button">Выйти</button>
-        </div>
-        <div>
-          <div class="card"><b style="display:block;margin-bottom:8px">Оформление интерфейса</b>
-            <div class="seg" id="uiModeSeg"><button id="uiClassicBtn" class="active green" type="button">Классический UI</button><button id="uiV2Btn" type="button">Новый UI (Beta)</button></div>
-            <div class="chips" id="uiAccentChips" style="margin-top:8px"><button class="chip on" data-acc="cyan" type="button">💠 Сапфир</button><button class="chip" data-acc="indigo" type="button">🔮 Индиго</button><button class="chip" data-acc="emerald" type="button">🟢 Изумруд</button><button class="chip" data-acc="crimson" type="button">🔴 Багрянец</button></div>
-            <div class="muted" style="font-size:12px;margin-top:6px">Новый UI — экспериментальный дизайн с волновым фоном. Все функции и кнопки работают одинаково в обоих режимах; акценты применяются в новом UI.</div>
+
+    <!-- ================= ОБНОВЛЕНИЯ ================= -->
+    <section class="page" id="pageChangelog">
+      <div class="card">
+        <div class="card-head" style="margin-bottom:18px">
+          <div>
+            <h2 class="big">История обновлений</h2>
+            <div class="note" style="margin-top:4px">Хронология развития терминала, инфраструктуры и торговой математики</div>
           </div>
-          <div class="card"><b>Тарифы</b><div id="plansList"></div></div>
-          <div id="adminCard" class="card hidden"><div class="row" style="margin-bottom:8px"><b>Админка</b><span id="admRole" class="pill gold">ADMIN</span></div><select id="admPlan" class="inp"></select><input id="admTarget" class="inp" placeholder="Логин"><button id="btnAdmGrant" class="btn btn-primary" style="width:100%;margin-bottom:8px" type="button">Выдать</button><input id="admSearch" class="inp" placeholder="Поиск..."><div id="admUsers"></div><div id="admMsg"></div></div>
-          <div id="adminAuditCard" class="card hidden"><div class="row" style="margin-bottom:8px"><b>Аудит</b><button id="btnAudit" class="chip" type="button">Обновить</button></div><div id="admAudit"></div></div>
+          <span class="pill green">Текущая версия: 0.8 beta</span>
         </div>
-      </div></section>
-    </main>
+
+        <div class="ver-card latest">
+          <div class="row between"><b>Новый интерфейс — дизайн-макет стал боевым терминалом</b><span class="pill green">Актуальная</span></div>
+          <ul class="ver-list">
+            <li>Полностью новый интерфейс: герой-PnL, KPI-карточки, Z-радар топ-3 кандидатов, лог сканера, пульт исполнения AUTO / PAPER·DEMO·LIVE / MAKER.</li>
+            <li>Всё подключено к реальному API: сигнал-очередь с Принять/Пропустить, позиции с закрытием, журнал с фильтрами и CSV, аналитика с кривой доходности, бэктест Train / Test.</li>
+            <li>Тёмные/светлые темы и конструктор палитры, Telegram Mini App (MainButton, BackButton, haptic, звук), восстановление аккаунта по ключу.</li>
+            <li>План повышения прибыльности: настройка Z-Score, матожидание, критерий Келли, maker-преимущество, ставки по рангам, walk-forward.</li>
+          </ul>
+        </div>
+        <div class="ver-card">
+          <div class="row between"><b>0.8 beta — Математическое ядро Z-Score и десктопный терминал</b><span class="pill">Пройдено</span></div>
+          <ul class="ver-list">
+            <li>Модель парного возврата к средней <b>Z-Score (Alt / BTC)</b> по 12 ликвидным парам Bybit.</li>
+            <li>Подтверждённый перевес на 90 днях истории (<b>+45.5 R, PF 1.30</b>) и валидация <b>Train / Test</b>.</li>
+            <li>Прозрачный Z-радар: статус каждого кандидата — почему пока нет входа.</li>
+            <li>AUTO-режим с мгновенной перепроверкой свечей, изоляция Paper/Demo/Live в журнале.</li>
+          </ul>
+        </div>
+        <div class="ver-card">
+          <div class="row between"><b>0.4 – 0.7 beta — Математика, свечные модели и бэктестер</b><span class="pill">Пройдено</span></div>
+          <ul class="ver-list"><li>Паттерны Нисона, зоны FVG, снятие ликвидности, честный симулятор комиссий Bybit.</li></ul>
+        </div>
+        <div class="ver-card">
+          <div class="row between"><b>0.3 beta — Подписки, админ-панель и права доступа</b><span class="pill">Пройдено</span></div>
+          <ul class="ver-list"><li>Тарифы и подписки, панель администратора, аудит действий.</li></ul>
+        </div>
+        <div class="ver-card">
+          <div class="row between"><b>0.2 beta — Свечи, локальная БД и коннект</b><span class="pill">Пройдено</span></div>
+          <ul class="ver-list"><li>Сканер на закрытии свечей, SQLite, стабильное соединение с Bybit V5 и Telegram.</li></ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= ПРОФИЛЬ ================= -->
+    <section class="page" id="pageProfile">
+      <div class="grid g2" style="align-items:start">
+        <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
+          <div class="card">
+            <div class="row between" style="margin-bottom:12px">
+              <div>
+                <b style="font-size:15px" id="profName">—</b>
+                <div class="note" style="margin-top:3px" id="profSub">Загрузка профиля…</div>
+              </div>
+              <span class="pill green" id="profTier">—</span>
+            </div>
+            <div class="grid g4" style="gap:9px">
+              <div class="sig-cell" style="margin:0"><span>Win Rate</span><b id="profWr">—</b></div>
+              <div class="sig-cell" style="margin:0"><span>Сделок</span><b id="profTrades">—</b></div>
+              <div class="sig-cell" style="margin:0"><span>Итоговый R</span><b class="pos" id="profRr">—</b></div>
+              <div class="sig-cell" style="margin:0"><span>Режим</span><b class="mono" id="profMode">—</b></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="label">Бюджет риска</div>
+            <div class="note" style="margin-bottom:12px" id="profBudgetNote">Бюджет — · PnL с момента сброса —</div>
+            <div class="row">
+              <button class="btn" id="btnResetBudget" type="button">♻ Сбросить баланс</button>
+              <button class="btn hidden" id="btnTestSignal" type="button">🧪 Тестовый сигнал</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="label">Ключи Bybit и Telegram</div>
+            <div class="lock-row">
+              <div><div class="note" style="font-size:10.5px">API Key</div><b id="valApiKey">Не задан</b></div>
+              <button class="chip" id="btnReveal" type="button">👁 Показать</button>
+            </div>
+            <div class="lock-row">
+              <div><div class="note" style="font-size:10.5px">Demo API Key</div><b id="valDemoApiKey">Не задан</b></div>
+            </div>
+            <div class="lock-row">
+              <div><div class="note" style="font-size:10.5px">TG Chat</div><b id="valTgChat" style="color:var(--acc)">Не привязан</b></div>
+            </div>
+            <div class="hidden" id="tgLinkBox" style="margin-top:12px">
+              <div class="note" id="tgLinkText" style="margin-bottom:6px"></div>
+              <div class="row" style="gap:8px">
+                <b class="mono" id="tgLinkCode" style="color:var(--acc)"></b>
+                <button class="chip" id="copyTgCode" type="button">Копировать</button>
+              </div>
+            </div>
+            <div class="chips" style="margin-top:12px">
+              <button class="btn btn-acc" id="btnEditKeys" type="button">🔑 Ключи</button>
+              <button class="btn" id="btnLinkTg" type="button">✈ TG</button>
+              <button class="btn hidden" id="btnClearKeys" type="button">Удалить ключи</button>
+              <button class="btn hidden" id="btnClearDemoKeys" type="button">Удалить demo</button>
+            </div>
+            <div class="note" style="margin-top:10px">Показ ключа фиксируется в журнале аудита (keys-reveal).</div>
+          </div>
+
+          <button class="btn btn-danger" id="btnLogout" type="button" style="width:100%">👋 Выйти</button>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
+          <div class="card">
+            <div class="card-head" style="margin-bottom:12px"><h2 class="big">Тарифы</h2></div>
+            <div id="plansList">
+              <div class="empty-state" style="padding:14px">Загрузка тарифов…</div>
+            </div>
+          </div>
+
+          <div class="card hidden" id="adminCard">
+            <div class="card-head" style="margin-bottom:10px">
+              <h2 class="big">Админка</h2>
+              <span class="pill gold" id="admRole">ADMIN</span>
+            </div>
+            <div class="row" style="gap:8px;margin-bottom:8px">
+              <input class="inp" type="text" id="admTarget" placeholder="Логин пользователя" style="flex:1">
+              <select class="inp" id="admPlan" style="max-width:180px"></select>
+              <button class="btn btn-acc" id="btnAdmGrant" type="button">Выдать</button>
+            </div>
+            <div class="note" id="admMsg" style="margin-bottom:10px"></div>
+            <input class="inp" type="text" id="admSearch" placeholder="Поиск пользователей..." style="width:100%;margin-bottom:8px">
+            <div id="admUsers" style="max-height:280px;overflow-y:auto">
+              <div class="empty-state" style="padding:12px">Пользователи загружаются…</div>
+            </div>
+            <div class="row between" style="margin:12px 0 6px">
+              <span class="note">Последние события аудита:</span>
+              <button class="chip" id="btnAudit" type="button">⟳ Обновить</button>
+            </div>
+            <div id="admAudit" style="max-height:240px;overflow-y:auto">
+              <div class="empty-state" style="padding:12px">Нажмите «Обновить»</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer>ApexFutures · торговый терминал · тема: <b id="themeName">Тёмная</b></footer>
   </div>
 </div>
 
-<div id="drawerScrim" class="scrim"></div><div id="drawer" class="drawer"><div class="row" style="margin-bottom:12px"><b id="drawerTitle">Детали</b><button id="drawerClose" class="chip" type="button">✕</button></div><div id="drawerBody"></div></div>
-<div id="btScrim" class="scrim"></div><div id="btModal" class="modal"><div class="row" style="margin-bottom:10px"><div><b>Бэктест стратегии</b><div id="btMeta" class="muted" style="font-size:12px"></div></div><button id="btnCloseBt" class="chip" type="button">✕</button></div><div class="grid g4" style="margin-bottom:12px"><div class="kpi"><div class="k-lbl">Итоговый R</div><div id="btTotalRr" class="k-val">—</div></div><div class="kpi"><div class="k-lbl">Win Rate</div><div id="btWr" class="k-val">—</div></div><div class="kpi"><div class="k-lbl">Avg R</div><div id="btAvgR" class="k-val">—</div></div><div class="kpi"><div class="k-lbl">Max DD</div><div id="btDd" class="k-val">—</div></div></div><button id="btRunBtn" class="btn btn-primary" style="width:100%" type="button">Запустить на свечах Bybit</button><button id="btSweepBtn" type="button" class="btn" style="margin-top:8px;width:100%;background:rgba(0,245,160,.08);color:#00f5a0;border:1px solid rgba(0,245,160,.35)">🧪 Проверка Train / Test (60д / 30д)</button><div id="btRanks" style="margin-top:10px"></div><div id="btSweepOut"></div></div>
-<div id="revealModal" class="modal-center hidden"><div class="card"><b>Пароль</b><input id="revealPassInput" class="inp" type="password"><div id="revealErr" class="err"></div><div class="row"><button id="btnDoReveal" class="btn btn-primary" type="button">OK</button><button id="btnCancelReveal" class="btn" type="button">Отмена</button></div></div></div>
-<div id="editKeysModal" class="modal-center hidden"><div class="card"><b>Ключи Bybit</b><select id="inKeyKind" class="inp"><option value="live">Live (основной счёт)</option><option value="demo">Demo (демо-счёт bybit.com)</option></select><input id="inApiKey" class="inp" placeholder="API Key"><input id="inApiSecret" class="inp" type="password" placeholder="API Secret"><div id="keysMsg"></div><div class="row"><button id="btnDoSaveKeys" class="btn btn-primary" type="button">Сохранить</button><button id="btnCancelKeys" class="btn" type="button">Отмена</button></div></div></div>
-<div id="viewNameModal" class="modal-center hidden"><div class="card"><b>Сохранить вид</b><div class="muted" style="margin:6px 0">Название (фильтры + сортировка)</div><input id="viewNameInput" class="inp" maxlength="40" autocomplete="off"><div class="row"><button id="viewNameOk" class="btn btn-primary" type="button">Сохранить</button><button id="viewNameCancel" class="btn" type="button">Отмена</button></div></div></div>
-<div id="confirmModal" class="modal-center hidden"><div class="card"><b id="confirmTitle">Подтвердите</b><div id="confirmText" class="muted" style="margin:8px 0"></div><div class="row"><button id="confirmOk" class="btn btn-danger" type="button">Да</button><button id="confirmCancel" class="btn" type="button">Нет</button></div></div></div>
-<div id="toast"><span id="toastMsg"></span><button id="toastAction" class="chip hidden" type="button"></button></div>
-<script src="app.js"></script>
-<script src="v2-ui.js"></script>
-<script src="theme-ui.js"></script>
-<link rel="stylesheet" href="design-v2.css">
+<!-- ================= МОДАЛЬНЫЕ ОКНА ================= -->
+<div id="modalScrim" class="modal-scrim hidden"></div>
 
+<div id="confirmModal" class="modal hidden">
+  <h3 id="confirmTitle">Подтвердите</h3>
+  <div class="note" id="confirmText" style="margin:8px 0 14px"></div>
+  <div class="row end" style="gap:8px">
+    <button id="confirmCancel" class="btn" type="button">Нет</button>
+    <button id="confirmOk" class="btn btn-danger" type="button">Да</button>
+  </div>
+</div>
+
+<div id="btModal" class="modal hidden">
+  <div class="row between" style="margin-bottom:10px">
+    <div><b style="font-size:14.5px">Бэктест стратегии</b><div class="note" id="btMeta" style="margin-top:3px"></div></div>
+    <button id="btnCloseBt" class="chip" type="button">✕</button>
+  </div>
+  <div class="grid g4" style="margin-bottom:12px">
+    <div class="sig-cell" style="margin:0"><span>Итоговый R</span><b id="btTotalRr">—</b></div>
+    <div class="sig-cell" style="margin:0"><span>Win Rate</span><b id="btWr">—</b></div>
+    <div class="sig-cell" style="margin:0"><span>Avg R</span><b id="btAvgR">—</b></div>
+    <div class="sig-cell" style="margin:0"><span>Max DD</span><b id="btDd">—</b></div>
+  </div>
+  <button id="btRunBtn" class="btn btn-acc" style="width:100%" type="button">Запустить на свечах Bybit</button>
+  <button id="btSweepBtn" class="btn" style="margin-top:8px;width:100%" type="button">🧪 Проверка Train / Test (60д / 30д)</button>
+  <div id="btRanks" style="margin-top:10px"></div>
+  <div id="btSweepOut"></div>
+</div>
+
+<div id="tradeModal" class="modal hidden">
+  <div class="row between" style="margin-bottom:10px">
+    <b style="font-size:14.5px" id="tradeTitle">Сделка</b>
+    <button id="btnCloseTrade" class="chip" type="button">✕</button>
+  </div>
+  <div id="tradeBody"></div>
+</div>
+
+<div id="revealModal" class="modal hidden">
+  <h3>Пароль</h3>
+  <input id="revealPassInput" class="inp" type="password" style="margin-top:8px">
+  <div class="note" id="revealErr" style="color:var(--neg);margin:6px 0;min-height:15px"></div>
+  <div class="row end" style="gap:8px">
+    <button id="btnCancelReveal" class="btn" type="button">Отмена</button>
+    <button id="btnDoReveal" class="btn btn-acc" type="button">OK</button>
+  </div>
+</div>
+
+<div id="keysModal" class="modal hidden">
+  <h3>Ключи Bybit</h3>
+  <select id="inKeyKind" class="inp" style="margin-top:8px">
+    <option value="live">Live (основной счёт)</option>
+    <option value="demo">Demo (демо-счёт bybit.com)</option>
+  </select>
+  <input id="inApiKey" class="inp" placeholder="API Key" style="margin-top:8px">
+  <input id="inApiSecret" class="inp" type="password" placeholder="API Secret" style="margin-top:8px">
+  <div class="note" id="keysMsg" style="margin:6px 0;min-height:15px"></div>
+  <div class="row end" style="gap:8px">
+    <button id="btnCancelKeys" class="btn" type="button">Отмена</button>
+    <button id="btnDoSaveKeys" class="btn btn-acc" type="button">Сохранить</button>
+  </div>
+</div>
+
+<div id="viewNameModal" class="modal hidden">
+  <h3>Сохранить вид</h3>
+  <div class="note" style="margin:6px 0">Название (фильтры + сортировка)</div>
+  <input id="viewNameInput" class="inp" maxlength="40" autocomplete="off">
+  <div class="row end" style="gap:8px;margin-top:10px">
+    <button id="viewNameCancel" class="btn" type="button">Отмена</button>
+    <button id="viewNameOk" class="btn btn-acc" type="button">Сохранить</button>
+  </div>
+</div>
+
+<div id="toast"></div>
+<script src="ui-kernel.js"></script>
+<script src="app.js"></script>
 </body>
 </html>

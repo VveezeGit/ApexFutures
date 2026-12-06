@@ -19,6 +19,15 @@ if (!isNewInstance)
     return;
 }
 
+// EF Core SQLite сравнивает decimal-колонки через кастомную коллацию, которая парсит строки
+// текущей культурой. Под ru-RU (разделитель '.': ',') сортировка по цене в SubscriptionPlans
+// падает с FormatException на '1390.0' (эндпоинты /api/plans, /api/admin/plans).
+// Весь парсинг в проекте и так явный (InvariantCulture), поэтому фиксируем инвариантную культуру
+// на старте: это чинит локальный запуск под русской культурой и не влияет на JSON-потоки.
+System.Globalization.CultureInfo.DefaultThreadCurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+System.Globalization.CultureInfo.DefaultThreadCurrentUICulture = System.Globalization.CultureInfo.InvariantCulture;
+System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+
 var builder = WebApplication.CreateBuilder(args);
 
 var port = builder.Configuration["PORT"];
