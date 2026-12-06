@@ -232,6 +232,24 @@ public sealed class BybitRestClient(BybitOptions options) : IDisposable
         return new OrderBookSnapshot(bestBid, bestAsk, bidVol, askVol, maxBidPrice, maxBidQty, maxAskPrice, maxAskQty);
     }
 
+    /// <summary>Текущие ставки фандинга всех линейных контрактов одним запросом (/v5/market/tickers, поле fundingRate).</summary>
+    public async Task<Dictionary<string, decimal>> GetAllFundingRatesAsync(CancellationToken ct = default)
+    {
+        var result = await SendAsync(HttpMethod.Get, "/v5/market/tickers", $"category={Category}", null, signed: false, ct);
+        var map = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+        if (result["list"] is System.Text.Json.Nodes.JsonArray arr)
+        {
+            foreach (var it in arr)
+            {
+                var sym = it?["symbol"]?.GetValue<string>();
+                var fr = it?["fundingRate"]?.GetValue<string>();
+                if (!string.IsNullOrEmpty(sym) && decimal.TryParse(fr, NumberStyles.Any, CultureInfo.InvariantCulture, out var v))
+                    map[sym] = v;
+            }
+        }
+        return map;
+    }
+
     public async Task<decimal> GetLastPriceAsync(string symbol, CancellationToken ct = default)
     {
         var result = await SendAsync(HttpMethod.Get, "/v5/market/tickers",

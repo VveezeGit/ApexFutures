@@ -29,7 +29,12 @@ public sealed class TradingEngine(
                 logger.LogWarning("Переполнение очереди тиков! Отброшено: {Count} ({Symbol})", total, dropped.Symbol);
         });
 
-        void Handler(MarketTick tick) => channel.Writer.TryWrite(tick);
+        // Пропускаем в канал только тики по символам с открытой позицией: иначе DropOldest может выбросить нужные тики.
+        void Handler(MarketTick tick)
+        {
+            if (registry.IsSymbolTracked(tick.Symbol))
+                channel.Writer.TryWrite(tick);
+        }
         feed.OnTick += Handler;
 
         var feedTask = Task.Run(async () =>

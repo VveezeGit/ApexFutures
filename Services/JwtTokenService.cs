@@ -8,6 +8,9 @@ namespace ApexFutures.Services;
 
 public sealed class JwtTokenService(string secret)
 {
+    public const string Issuer = "ApexFutures";
+    public const string Audience = "ApexFutures.Terminal";
+
     private readonly SymmetricSecurityKey _key = new(Encoding.UTF8.GetBytes(secret));
 
     public string Create(User user, TimeSpan lifetime)
@@ -19,6 +22,8 @@ public sealed class JwtTokenService(string secret)
                 new Claim("sub", user.Id.ToString()),
                 new Claim("username", user.Username)
             }),
+            Issuer = Issuer,
+            Audience = Audience,
             Expires = DateTime.UtcNow.Add(lifetime),
             SigningCredentials = new SigningCredentials(_key, SecurityAlgorithms.HmacSha256)
         };

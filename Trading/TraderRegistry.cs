@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using ApexFutures.Data;
+using ApexFutures.Data.Models;
 using ApexFutures.Exchange;
 using ApexFutures.Models;
 using ApexFutures.Services;
@@ -12,16 +13,37 @@ public sealed class TraderRegistry(
     BybitOptions options,
     EncryptionService crypto,
     SubscriptionService subscriptions,
+    ScannerLogService scannerLog,
     IServiceScopeFactory scopeFactory,
     ILoggerFactory loggerFactory)
 {
     private readonly ConcurrentDictionary<long, TraderService> _sessions = new();
     private readonly SemaphoreSlim _gate = new(1, 1);
+
+    // Индекс «символ → пользователи с открытой позицией по нему». Тик обрабатывается только этими сессиями.
+    private readonly ConcurrentDictionary<string, ConcurrentDictionary<long, byte>> _symbolUsers = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>true, если хотя бы у одного пользователя есть открытая позиция по символу (фильтр тиков на входе в канал).</summary>
+    public bool IsSymbolTracked(string symbol) =>
+        _symbolUsers.TryGetValue(symbol, out var users) && !users.IsEmpty;
+
+    private void OnPositionIndexChanged(long userId, string symbol, bool added)
+    {
+        if (added)
+        {
+            _symbolUsers.GetOrAdd(symbol, _ => new ConcurrentDictionary<long, byte>())[userId] = 0;
+        }
+        else if (_symbolUsers.TryGetValue(symbol, out var users))
+        {
+            users.TryRemove(userId, out _);
+        }
+    }
     private readonly ILogger _logger = loggerFactory.CreateLogger<TraderRegistry>();
 
     public event Action<long, Position>? OnPositionOpened;
     public event Action<long, Position>? OnPositionClosed;
     public event Action<long, PendingSignalItem>? OnSignalQueued;
+    public event Action<long, string>? OnNotice;
 
     public int OpenPositionsTotal => _sessions.Values.Sum(s => s.GetOpenPositions().Count);
     public int ActiveScanners => _sessions.Values.Count(s => s.IsScannerActive);
@@ -37,10 +59,12 @@ public sealed class TraderRegistry(
             if (_sessions.TryGetValue(userId, out existing))
                 return existing;
 
-            var session = new TraderService(userId, market, options, scopeFactory, loggerFactory.CreateLogger<TraderService>());
+            var session = new TraderService(userId, market, options, scopeFactory, loggerFactory.CreateLogger<TraderService>(), scannerLog);
+            session.OnPositionIndexChanged = OnPositionIndexChanged;
             session.OnPositionOpened += (u, p) => OnPositionOpened?.Invoke(u, p);
             session.OnPositionClosed += (u, p) => OnPositionClosed?.Invoke(u, p);
             session.OnSignalQueued += (u, s) => OnSignalQueued?.Invoke(u, s);
+            session.OnNotice += (u, t) => OnNotice?.Invoke(u, t);
 
             await ApplyCredentialsAsync(session, ct);
             _sessions[userId] = session;
@@ -64,37 +88,69 @@ public sealed class TraderRegistry(
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var st = await db.UserSettings.AsNoTracking().FirstOrDefaultAsync(x => x.UserId == session.UserId, ct);
 
-        BybitRestClient? client = null;
+        BybitRestClient? liveClient = null;
+        BybitRestClient? demoClient = null;
         if (st?.ApiKeyEncrypted is { Length: > 0 } k
             && st.ApiSecretEncrypted is { Length: > 0 } sec
             && st.ApiEncryptionSalt is { Length: > 0 } salt)
         {
             try
             {
-                client = new BybitRestClient(options with
+                liveClient = new BybitRestClient(options with
                 {
                     ApiKey = crypto.Decrypt(k, salt),
-                    ApiSecret = crypto.Decrypt(sec, salt)
+                    ApiSecret = crypto.Decrypt(sec, salt),
+                    Demo = false
                 });
             }
             catch (Exception ex)
             {
-                _logger.LogWarning("Не удалось расшифровать ключи пользователя {UserId}: {Message}", session.UserId, ex.Message);
+                _logger.LogWarning("Не удалось расшифровать live-ключи пользователя {UserId}: {Message}", session.UserId, ex.Message);
+            }
+        }
+
+        if (st?.DemoApiKeyEncrypted is { Length: > 0 } dk
+            && st.DemoApiSecretEncrypted is { Length: > 0 } dsec
+            && st.DemoApiEncryptionSalt is { Length: > 0 } dsalt)
+        {
+            try
+            {
+                demoClient = new BybitRestClient(options with
+                {
+                    ApiKey = crypto.Decrypt(dk, dsalt),
+                    ApiSecret = crypto.Decrypt(dsec, dsalt),
+                    Testnet = false,
+                    Demo = true
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning("Не удалось расшифровать demo-ключи пользователя {UserId}: {Message}", session.UserId, ex.Message);
             }
         }
 
         session.Configure(
-            client,
-            live: st is not null && !st.IsPaperTrading,
+            liveClient,
+            demoClient,
+            st?.TradingMode ?? TradingMode.Paper,
             riskUsdt: st?.RiskPerTrade ?? options.RiskUsdt,
-            prefsJson: st?.PrefsJson);
+            prefsJson: st?.PrefsJson,
+            scannerRunning: st?.IsScannerRunning ?? false);
     }
 
     public Task ProcessTickAsync(MarketTick tick, CancellationToken ct)
     {
-        if (_sessions.IsEmpty) return Task.CompletedTask;
+        if (!_symbolUsers.TryGetValue(tick.Symbol, out var users) || users.IsEmpty)
+            return Task.CompletedTask;
 
-        return Task.WhenAll(_sessions.Values.Select(async session =>
+        var targets = users.Keys
+            .Select(id => _sessions.TryGetValue(id, out var s) ? s : null)
+            .Where(s => s is not null)
+            .Select(s => s!)
+            .ToList();
+        if (targets.Count == 0) return Task.CompletedTask;
+
+        return Task.WhenAll(targets.Select(async session =>
         {
             try
             {
@@ -116,11 +172,21 @@ public sealed class TraderRegistry(
         {
             using var scope = scopeFactory.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-            var ids = await db.Trades.AsNoTracking()
-                .Where(t => t.ClosedAt == null && !t.IsPaper)
+            var withTrades = await db.Trades.AsNoTracking()
+                .Where(t => t.ClosedAt == null && t.TradingMode != TradingMode.Paper)
                 .Select(t => t.UserId).Distinct().ToListAsync(ct);
+            var withScanner = await db.UserSettings.AsNoTracking()
+                .Where(s => s.IsScannerRunning)
+                .Select(s => s.UserId).ToListAsync(ct);
+            var withPaper = await db.Trades.AsNoTracking()
+                .Where(t => t.ClosedAt == null && t.TradingMode == TradingMode.Paper && t.StopLoss != null)
+                .Select(t => t.UserId).Distinct().ToListAsync(ct);
+            var ids = withTrades.Union(withScanner).Union(withPaper).ToList();
             foreach (var id in ids)
-                await GetAsync(id, ct);
+            {
+                var session = await GetAsync(id, ct);
+                await session.EnsureStateRestoredAsync(ct); // paper-позиции поднимаются сразу, до первого скана
+            }
             if (ids.Count > 0)
                 _logger.LogInformation("Прогрето сессий с открытыми live-позициями: {Count}", ids.Count);
         }

@@ -14,11 +14,12 @@ public sealed record BybitOptions(
     int MinConfidence = 55,
     int MaxTradesPerDay = 10,
     bool UseCorrelationGuard = true,
-    int RecvWindowMs = 5000)
+    int RecvWindowMs = 5000,
+    bool Demo = false)
 {
     public bool HasCredentials => !string.IsNullOrWhiteSpace(ApiKey) && !string.IsNullOrWhiteSpace(ApiSecret);
 
-    public string RestBaseUrl => "https://" + (Testnet ? "api-testnet" : "api") + ".bybit" + ".com";
+    public string RestBaseUrl => "https://" + (Demo ? "api-demo" : Testnet ? "api-testnet" : "api") + ".bybit" + ".com";
 
     public string PublicWsUrl => "wss://" + (Testnet ? "stream-testnet" : "stream") + ".bybit" + ".com/v5/public/linear";
 

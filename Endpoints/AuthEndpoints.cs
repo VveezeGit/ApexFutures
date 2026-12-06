@@ -15,13 +15,31 @@ public static class AuthEndpoints
     private const int HashSize = 32;
     private static readonly byte[] DummySalt = new byte[32];
 
+    // Защита от replay: использованные hash initData хранятся 24 часа (равно окну auth_date).
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> UsedInitData = new();
+    private static long _lastInitDataSweep;
+
+    private static bool TryConsumeInitData(string hash)
+    {
+        var now = DateTime.UtcNow;
+        var nowTicks = now.Ticks;
+        var last = Interlocked.Read(ref _lastInitDataSweep);
+        if (nowTicks - last > TimeSpan.TicksPerMinute * 10
+            && Interlocked.CompareExchange(ref _lastInitDataSweep, nowTicks, last) == last)
+        {
+            foreach (var kv in UsedInitData)
+                if (kv.Value < now) UsedInitData.TryRemove(kv.Key, out _);
+        }
+        return UsedInitData.TryAdd(hash, now.AddHours(24));
+    }
+
     public static RouteGroupBuilder MapAuthEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/auth");
         group.MapPost("/register", RegisterUser);
         group.MapPost("/login", Login);
         group.MapPost("/telegram", LoginTelegram);
-        group.MapPost("/recover", RecoverAccount);
+        group.MapPost("/recover", RecoverAccount).RequireRateLimiting("recover");
         return group;
     }
 
@@ -235,6 +253,10 @@ public static class AuthEndpoints
                 return false;
 
             if (!items.TryGetValue("user", out var userJson) || string.IsNullOrWhiteSpace(userJson))
+                return false;
+
+            // hash проверен -> подпись настоящая; повторное использование того же initData запрещено
+            if (!TryConsumeInitData(computedHash))
                 return false;
 
             using var doc = JsonDocument.Parse(userJson);

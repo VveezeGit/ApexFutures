@@ -106,7 +106,7 @@ public static class AdminEndpoints
             if (actor is null)
                 return Results.Forbid();
 
-            if (!Enum.TryParse<UserRole>(req.Role, true, out var role) || !Enum.IsDefined(role))
+            if (!Enum.TryParse<UserRole>(req.Role, true, out var role) || !Enum.IsDefined(role) || role == UserRole.SuperAdmin)
                 return Results.BadRequest(new { error = "Роль: User или Admin" });
 
             var (ok, message) = await subs.SetRoleAsync(actor.Value, req.UserId, role, ct);

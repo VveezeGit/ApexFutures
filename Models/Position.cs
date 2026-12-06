@@ -16,4 +16,7 @@ public sealed class Position
     public bool IsPaper { get; set; }
     public decimal InitialRiskDistance { get; set; }
     public bool PartialTaken { get; set; }
+
+    /// <summary>Вход по лимитке (maker): комиссия входной ноги считается по maker-ставке, без проскальзывания.</summary>
+    public bool MakerEntry { get; set; }
 }

@@ -3,6 +3,8 @@ using System.ComponentModel.DataAnnotations.Schema;
 
 namespace ApexFutures.Data.Models;
 
+public enum TradingMode { Paper = 0, Demo = 1, Live = 2 }
+
 public class User
 {
     [Key]
@@ -76,6 +78,18 @@ public class UserSettings
     public decimal RiskPerTrade { get; set; } = 10m;
     public string PreferredSymbols { get; set; } = "BTCUSDT,ETHUSDT,SOLUSDT,XRPUSDT";
     public bool IsPaperTrading { get; set; } = true;
+
+    public TradingMode TradingMode { get; set; } = TradingMode.Paper;
+    public bool IsScannerRunning { get; set; }
+
+    [MaxLength(1024)]
+    public byte[]? DemoApiKeyEncrypted { get; set; }
+
+    [MaxLength(1024)]
+    public byte[]? DemoApiSecretEncrypted { get; set; }
+
+    [MaxLength(32)]
+    public byte[]? DemoApiEncryptionSalt { get; set; }
 
     public string? PrefsJson { get; set; }
 
@@ -169,4 +183,16 @@ public class TradeRecord
 
     [Required]
     public bool IsPaper { get; set; }
+
+    public TradingMode TradingMode { get; set; } = TradingMode.Paper;
+
+    // Параметры открытой позиции: нужны, чтобы paper-позиции переживали перезапуск сервера.
+    public decimal? StopLoss { get; set; }
+    public decimal? TakeProfit { get; set; }
+    public decimal? InitialRisk { get; set; }
+
+    [MaxLength(8)]
+    public string? Rank { get; set; }
+
+    public int? Confidence { get; set; }
 }

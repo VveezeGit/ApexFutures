@@ -28,10 +28,12 @@ public sealed class TelegramBotService(
         registry.OnPositionOpened += HandleOpened;
         registry.OnPositionClosed += HandleClosed;
         registry.OnSignalQueued += HandleQueued;
+        void HandleNotice(long userId, string text) => _ = SendToUserAsync(userId, text, stoppingToken, executions: true);
+        registry.OnNotice += HandleNotice;
 
         var receiverOptions = new ReceiverOptions
         {
-            AllowedUpdates = [UpdateType.Message],
+            AllowedUpdates = [UpdateType.Message, UpdateType.CallbackQuery],
             DropPendingUpdates = true
         };
 
@@ -48,11 +50,32 @@ public sealed class TelegramBotService(
             registry.OnPositionOpened -= HandleOpened;
             registry.OnPositionClosed -= HandleClosed;
             registry.OnSignalQueued -= HandleQueued;
+            registry.OnNotice -= HandleNotice;
         }
+    }
+
+    private async Task HandleCallbackAsync(ITelegramBotClient client, CallbackQuery cq, CancellationToken ct)
+    {
+        var data = cq.Data ?? "";
+        if (!data.StartsWith("acc:", StringComparison.Ordinal)) return;
+        var userId = await subscriptions.FindUserIdByTelegramAsync(cq.From.Id, ct);
+        if (userId is null)
+        {
+            await client.AnswerCallbackQuery(cq.Id, "Аккаунт не привязан", cancellationToken: ct);
+            return;
+        }
+        var session = await registry.GetAsync(userId.Value, ct);
+        var (ok, message) = await session.AcceptPendingSignalAsync(data[4..], ct);
+        await client.AnswerCallbackQuery(cq.Id, ok ? "⚡ Вход выполнен" : message, showAlert: !ok, cancellationToken: ct);
     }
 
     private async Task HandleUpdateAsync(ITelegramBotClient client, Update update, CancellationToken ct)
     {
+        if (update.CallbackQuery is { } cq)
+        {
+            await HandleCallbackAsync(client, cq, ct);
+            return;
+        }
         if (update.Message is not { Text: { } text, From: { } from } msg)
             return;
 
@@ -113,11 +136,13 @@ public sealed class TelegramBotService(
             if (cmd == "/stop")
             {
                 session.IsScannerActive = false;
+                await session.PersistScannerStateAsync(false, ct);
                 await client.SendMessage(msg.Chat.Id, "⏸ Сканер остановлен.", cancellationToken: ct);
             }
             else if (cmd == "/panic")
             {
                 session.IsScannerActive = false;
+                await session.PersistScannerStateAsync(false, ct);
                 var symbols = session.GetOpenPositions().Keys.ToList();
                 await Task.WhenAll(symbols.Select(symbol => session.ClosePositionAsync(symbol, "Panic", ct)));
                 await client.SendMessage(msg.Chat.Id, $"🛑 Сканер остановлен, закрыто позиций: {symbols.Count}", cancellationToken: ct);
@@ -188,17 +213,22 @@ public sealed class TelegramBotService(
         return SendToUserAsync(userId, text, ct, executions: true);
     }
 
-    private Task NotifyQueuedAsync(long userId, PendingSignalItem item, CancellationToken ct)
+    private async Task NotifyQueuedAsync(long userId, PendingSignalItem item, CancellationToken ct)
     {
         var s = item.Signal;
         var side = s.Side == "Buy" ? "🟢 LONG" : "🔴 SHORT";
         var text = string.Format(CultureInfo.InvariantCulture,
-            "🎯 НОВЫЙ СЕТАП · РАНГ {0}\n{1} {2}\nВход: {3} | SL: {4} | TP: {5}\n{6}\nПодтвердите в терминале.",
+            "🎯 НОВЫЙ СЕТАП · РАНГ {0}\n{1} {2}\nВход: {3} | SL: {4} | TP: {5}\n{6}\nПодтвердите в терминале или кнопкой ниже.",
             s.Rank, side, s.Symbol, s.EntryPrice, s.StopLoss, s.TakeProfit, s.Reason);
-        return SendToUserAsync(userId, text, ct, executions: false);
+        decimal risk = 0m;
+        try { risk = (await registry.GetAsync(userId, ct)).PreviewRiskUsdt(s.Side, s.Rank); } catch { }
+        var label = string.Format(CultureInfo.InvariantCulture, "⚡ Войти ({0:F2}$)", risk);
+        var markup = new Telegram.Bot.Types.ReplyMarkups.InlineKeyboardMarkup(
+            Telegram.Bot.Types.ReplyMarkups.InlineKeyboardButton.WithCallbackData(label, "acc:" + item.Id));
+        await SendToUserAsync(userId, text, ct, executions: false, markup);
     }
 
-    private async Task SendToUserAsync(long userId, string text, CancellationToken ct, bool executions)
+    private async Task SendToUserAsync(long userId, string text, CancellationToken ct, bool executions, Telegram.Bot.Types.ReplyMarkups.InlineKeyboardMarkup? markup = null)
     {
         try
         {
@@ -217,7 +247,7 @@ public sealed class TelegramBotService(
             if (string.IsNullOrWhiteSpace(chat) || !long.TryParse(chat.Trim(), out var chatId))
                 return;
 
-            await _bot.SendMessage(chatId, text, cancellationToken: ct);
+            await _bot.SendMessage(chatId, text, replyMarkup: markup, cancellationToken: ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

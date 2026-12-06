@@ -22,6 +22,10 @@ public static class TerminalEndpoints
         api.MapGet("/state", GetStateAsync);
         api.MapPost("/control", UpdateControlAsync);
         api.MapPost("/settings", UpdateSettingsAsync);
+        api.MapGet("/logs", GetLogsAsync);
+        api.MapPost("/logs/clear", ClearLogsAsync);
+        api.MapPost("/budget/reset", ResetBudgetAsync);
+        api.MapPost("/paper/test-signal", TestPaperSignalAsync);
         api.MapPost("/signals/{id}/accept", AcceptSignalAsync);
         api.MapPost("/signals/{id}/skip", SkipSignalAsync);
         api.MapPost("/positions/{symbol}/close", ClosePositionAsync);
@@ -29,9 +33,9 @@ public static class TerminalEndpoints
         api.MapGet("/plans", GetPlansAsync);
 
         api.MapGet("/profile", GetProfileAsync);
-        api.MapPost("/profile/keys", SaveKeysAsync);
-        api.MapPost("/profile/keys/clear", ClearKeysAsync);
-        api.MapPost("/profile/reveal", RevealKeysAsync).RequireRateLimiting("auth");
+        api.MapPost("/profile/keys", SaveKeysAsync).RequireRateLimiting("keys");
+        api.MapPost("/profile/keys/clear", ClearKeysAsync).RequireRateLimiting("keys");
+        api.MapPost("/profile/reveal", RevealKeysAsync).RequireRateLimiting("keys");
         api.MapPost("/telegram/link-code", CreateTelegramLinkCodeAsync);
 
         api.MapPost("/backtest", RunBacktestAsync).RequireRateLimiting("backtest");
@@ -52,10 +56,24 @@ public static class TerminalEndpoints
         if (userId <= 0) return Results.Unauthorized();
 
         var session = await registry.GetAsync(userId, ct);
-        var hasAccess = await subs.HasAccessAsync(userId, ct);
+        var tier = await subs.GetTierAsync(userId, ct);
+        var hasAccess = tier >= SubscriptionService.TierStart;
         var isAdmin = await subs.IsAdminUserAsync(userId, ct);
         var tgBound = await db.UserSettings.AsNoTracking()
             .AnyAsync(s => s.UserId == userId && s.TelegramChatId != null && s.TelegramChatId != "", ct);
+
+        // Страховка тиров: подписка понижена/истекла — возвращаем DEMO/LIVE в PAPER и сохраняем.
+        if (tier < SubscriptionService.TierPro && session.Mode != TradingMode.Paper)
+        {
+            session.SetTradingMode(TradingMode.Paper);
+            var stHeal = await db.UserSettings.FirstOrDefaultAsync(s => s.UserId == userId, ct);
+            if (stHeal is not null && stHeal.TradingMode != TradingMode.Paper)
+            {
+                stHeal.TradingMode = TradingMode.Paper;
+                stHeal.IsPaperTrading = true;
+                await db.SaveChangesAsync(ct);
+            }
+        }
 
         var lastTickSec = feed.LastTickAt == default ? -1 : (int)(DateTime.UtcNow - feed.LastTickAt).TotalSeconds;
 
@@ -90,6 +108,7 @@ public static class TerminalEndpoints
                 p.Confidence,
                 p.OpenedAt,
                 p.IsPaper,
+                tradingMode = p.IsPaper ? "PAPER" : session.Mode.ToString().ToUpperInvariant(),
                 p.PartialTaken,
                 currentPrice = cur > 0 ? cur : (decimal?)null,
                 unrealizedPnl,
@@ -105,21 +124,41 @@ public static class TerminalEndpoints
             tgBound,
             isAdmin,
             hasAccess,
-            mode = session.IsLive ? "LIVE" : "PAPER",
+            tier,
+            mode = session.Mode.ToString().ToUpperInvariant(),
+            tradingMode = session.Mode.ToString().ToUpperInvariant(),
             liveMode = session.IsLive,
+            hasLiveKeys = session.HasLiveClient,
+            hasDemoKeys = session.HasDemoClient,
             useMakerEntry = session.UseMakerEntry,
             hasKeys = session.HasTradeClient,
             isRunning = session.IsScannerActive,
             isAutoMode = session.IsAutoMode,
             timeframePair = session.TimeframePair,
             minRank = session.MinRank,
-            targetRr = session.TargetRr, strategyMode = session.Filters.Mode,
+                        targetRr = session.TargetRr, strategyMode = session.Filters.Mode,
+            zEntry = session.Filters.ZEntry,
+            zMax = session.Filters.ZMax,
+            zWindow = session.Filters.ZWindow,
+            btcMoveMax = session.Filters.BtcMoveMax,
+            regimeMaxPhi = session.Filters.RegimeMaxPhi,
+            btcTrendMax = session.Filters.BtcTrendMax,
+            betaAdjust = session.Filters.BetaAdjust,
+            scanLog = session.ScanLogSnapshot().Select(x => new { t = x.T, text = x.Text }).ToArray(),
+            scan = new { lastUtc = session.LastScanUtc, symbols = session.LastScanSymbols, bestAbsZ = Math.Round(session.BestAbsZ, 2), bestSymbol = session.BestZSymbol, topCandidates = session.TopCandidates, pause = session.PauseNote, blocked = session.BlockedSymbols.Where(x => x.Value > DateTime.UtcNow).Select(x => x.Key).ToArray() },
+            riskUsdt = session.RiskUsdt,
+            autoRiskMode = session.AutoRiskMode,
+            dailyLossLimitOn = session.DailyLossLimitOn,
+            riskBudgetUsdt = session.RiskBudgetUsdt,
+            baseRiskPct = session.BaseRiskPct,
+            budgetPnl = Math.Round(await session.GetBudgetPnlAsync(ct), 2),
+            partialCloseFraction = session.Filters.PartialCloseFraction,
+            partialTakeProfitR = session.Filters.PartialTakeProfitR,
+            moveStopToBeAfterPartial = session.Filters.MoveStopToBeAfterPartial,
             filters = new
             {
                 orderBook = session.Filters.UseOrderBook,
-                sweep = session.Filters.UseLiquiditySweep,
-                rsi = session.Filters.UseRsi,
-                macd = session.Filters.UseMacd
+                rsi = session.Filters.UseRsi
             },
             pendingSignal = session.GetLatestPendingSignal(),
             positions
@@ -139,33 +178,56 @@ public static class TerminalEndpoints
         if (userId <= 0) return Results.Unauthorized();
 
         var session = await registry.GetAsync(userId, ct);
+        var tier = await subs.GetTierAsync(userId, ct);
 
-        if (req.IsRunning == true && !await subs.HasAccessAsync(userId, ct))
-            return Results.Json(new { error = "Нужна активная подписка (вкладка «Профиль»)" }, statusCode: StatusCodes.Status403Forbidden);
+        if (req.IsRunning == true && tier < SubscriptionService.TierStart)
+            return Results.Json(new { error = "Сканер и paper-симуляция доступны с тарифа START (вкладка «Профиль»)" }, statusCode: StatusCodes.Status403Forbidden);
 
         var settings = await db.UserSettings.FirstOrDefaultAsync(s => s.UserId == userId, ct);
         var needSave = false;
 
-        if (req.LiveMode.HasValue)
+        TradingMode? requested = null;
+        if (!string.IsNullOrWhiteSpace(req.TradingMode))
         {
-            if (req.LiveMode.Value)
-            {
-                if (!options.TradingEnabled)
-                    return Results.BadRequest(new { error = "Реальная торговля отключена на сервере (TRADING_ENABLED=false)" });
-                if (!session.HasTradeClient)
-                    return Results.BadRequest(new { error = "Сначала сохраните API-ключи Bybit в профиле" });
-            }
+            if (!Enum.TryParse<TradingMode>(req.TradingMode.Trim(), ignoreCase: true, out var parsed))
+                return Results.BadRequest(new { error = "Неизвестный режим торговли" });
+            requested = parsed;
+        }
+        else if (req.LiveMode.HasValue)
+        {
+            requested = req.LiveMode.Value ? TradingMode.Live : TradingMode.Paper;
+        }
 
-            session.SetLive(req.LiveMode.Value);
+        if (requested is { } mode)
+        {
+            if (mode != TradingMode.Paper && tier < SubscriptionService.TierPro)
+                return Results.Json(new { error = "Доступно с тарифа PRO" }, statusCode: StatusCodes.Status403Forbidden);
+            if (mode != TradingMode.Paper && !options.TradingEnabled)
+                return Results.BadRequest(new { error = "Торговля на бирже отключена на сервере (TRADING_ENABLED=false)" });
+            if (mode == TradingMode.Live && !session.HasLiveClient)
+                return Results.BadRequest(new { error = "Сначала сохраните live API-ключи Bybit в профиле" });
+            if (mode == TradingMode.Demo && !session.HasDemoClient)
+                return Results.BadRequest(new { error = "Сначала сохраните demo API-ключи Bybit в профиле" });
+
+            session.SetTradingMode(mode);
             if (settings is not null)
             {
-                settings.IsPaperTrading = !req.LiveMode.Value;
+                settings.TradingMode = mode;
+                settings.IsPaperTrading = mode == TradingMode.Paper;
                 needSave = true;
             }
         }
 
         if (req.IsRunning.HasValue)
+            {
+            if (req.IsRunning.Value && !session.IsScannerActive) session.OnScannerStartedByUser();
             session.IsScannerActive = req.IsRunning.Value;
+            if (settings is not null)
+            {
+                settings.IsScannerRunning = req.IsRunning.Value;
+                needSave = true;
+            }
+        }
 
         if (req.IsAutoMode.HasValue)
         {
@@ -184,7 +246,8 @@ public static class TerminalEndpoints
         {
             isRunning = session.IsScannerActive,
             isAutoMode = session.IsAutoMode,
-            liveMode = session.IsLive
+            liveMode = session.IsLive,
+            tradingMode = session.Mode.ToString().ToUpperInvariant()
         });
     }
 
@@ -218,17 +281,37 @@ public static class TerminalEndpoints
         session.Filters = session.Filters with
         {
             UseOrderBook = req.OrderBook ?? session.Filters.UseOrderBook,
-            UseLiquiditySweep = req.Sweep ?? session.Filters.UseLiquiditySweep,
             UseRsi = req.Rsi ?? session.Filters.UseRsi,
-            UseMacd = req.Macd ?? session.Filters.UseMacd,
+            PartialCloseFraction = req.PartialCloseFraction is >= 0m and <= 0.9m ? req.PartialCloseFraction.Value : session.Filters.PartialCloseFraction,
+            PartialTakeProfitR = req.PartialTakeProfitR is >= 0.5m and <= 5m ? req.PartialTakeProfitR.Value : session.Filters.PartialTakeProfitR,
+            MoveStopToBeAfterPartial = req.MoveStopToBeAfterPartial ?? session.Filters.MoveStopToBeAfterPartial,
             Mode = AllowedModes.Contains(req.Mode ?? "") ? req.Mode! : session.Filters.Mode,
+            ZEntry = req.ZEntry is >= 1.5m and <= 4m ? req.ZEntry.Value : session.Filters.ZEntry,
+            ZWindow = req.ZWindow is >= QuantScalpStrategy.ZWindowMin and <= QuantScalpStrategy.ZWindowMax ? req.ZWindow.Value : session.Filters.ZWindow,
+            BtcMoveMax = req.BtcMoveMax is >= 0.003m and <= 0.05m ? req.BtcMoveMax.Value : session.Filters.BtcMoveMax,
+            RegimeMaxPhi = req.RegimeMaxPhi is >= 0m and <= 0.99m ? req.RegimeMaxPhi.Value : session.Filters.RegimeMaxPhi,
+            BtcTrendMax = req.BtcTrendMax is >= 0m and <= 0.2m ? req.BtcTrendMax.Value : session.Filters.BtcTrendMax,
+            BetaAdjust = req.BetaAdjust ?? session.Filters.BetaAdjust,
             RiskRewardRatio = session.TargetRr,
-            MinRank = session.MinRank
+                        MinRank = session.MinRank
         };
+        // ZMax проверяем после ZEntry: верхняя граница обязана быть выше порога входа хотя бы на 0.5
+        var zMaxWanted = req.ZMax is >= 3m and <= 7m ? req.ZMax.Value : session.Filters.ZMax;
+        session.Filters = session.Filters with { ZMax = zMaxWanted >= session.Filters.ZEntry + 0.5m ? zMaxWanted : session.Filters.ZEntry + 0.5m };
+
+        if (req.AutoRiskMode.HasValue) session.AutoRiskMode = req.AutoRiskMode.Value;
+        if (req.DailyLossLimitOn.HasValue) session.DailyLossLimitOn = req.DailyLossLimitOn.Value;
+        if (req.RiskBudgetUsdt is >= 1m and <= 1_000_000m) session.RiskBudgetUsdt = Math.Round(req.RiskBudgetUsdt.Value, 2);
+        if (req.BaseRiskPct is >= 0.5m and <= 25m) session.BaseRiskPct = req.BaseRiskPct.Value;
+
+        var riskChanged = req.RiskUsdt is >= 0.5m and <= 10_000m;
+        if (riskChanged)
+            session.SetRiskUsdt(Math.Round(req.RiskUsdt!.Value, 2));
 
         var settings = await db.UserSettings.FirstOrDefaultAsync(s => s.UserId == userId, ct);
         if (settings is not null)
         {
+            if (riskChanged) settings.RiskPerTrade = session.RiskUsdt;
             settings.PrefsJson = session.ToPrefsJson();
             await db.SaveChangesAsync(ct);
         }
@@ -236,10 +319,39 @@ public static class TerminalEndpoints
         return Results.Ok(new { ok = true });
     }
 
-    private static async Task<IResult> AcceptSignalAsync(string id, ClaimsPrincipal principal, AppDbContext db, TraderRegistry registry, CancellationToken ct)
+    private static async Task<IResult> TestPaperSignalAsync(ClaimsPrincipal principal, AppDbContext db, TraderRegistry registry, CancellationToken ct)
     {
         var userId = await ValidateUserIdAsync(principal, db, ct);
         if (userId <= 0) return Results.Unauthorized();
+
+        var session = await registry.GetAsync(userId, ct);
+        var (ok, message) = await session.TriggerTestPaperSignalAsync(ct);
+        return ok ? Results.Ok(new { message }) : Results.BadRequest(new { error = message });
+    }
+
+    private static async Task<IResult> ResetBudgetAsync(ClaimsPrincipal principal, AppDbContext db, TraderRegistry registry, CancellationToken ct)
+    {
+        var userId = await ValidateUserIdAsync(principal, db, ct);
+        if (userId <= 0) return Results.Unauthorized();
+
+        var session = await registry.GetAsync(userId, ct);
+        session.ResetBudget();
+        var settings = await db.UserSettings.FirstOrDefaultAsync(x => x.UserId == userId, ct);
+        if (settings is not null)
+        {
+            settings.PrefsJson = session.ToPrefsJson();
+            await db.SaveChangesAsync(ct);
+        }
+        return Results.Ok(new { ok = true });
+    }
+
+    private static async Task<IResult> AcceptSignalAsync(string id, ClaimsPrincipal principal, AppDbContext db, TraderRegistry registry, SubscriptionService subs, CancellationToken ct)
+    {
+        var userId = await ValidateUserIdAsync(principal, db, ct);
+        if (userId <= 0) return Results.Unauthorized();
+
+        if (await subs.GetTierAsync(userId, ct) < SubscriptionService.TierStart)
+            return Results.Json(new { error = "Принятие сигналов доступно с тарифа START (вкладка «Профиль»)" }, statusCode: StatusCodes.Status403Forbidden);
 
         var session = await registry.GetAsync(userId, ct);
         var (ok, message) = await session.AcceptPendingSignalAsync(id, ct);
@@ -254,6 +366,55 @@ public static class TerminalEndpoints
         var session = await registry.GetAsync(userId, ct);
         session.SkipPendingSignal(id);
         return Results.Ok(new { message = "Сигнал пропущен" });
+    }
+
+    // ---------- Журнал сканера (общий кольцевой буфер на сервере) ----------
+
+    private static async Task<IResult> GetLogsAsync(
+        ClaimsPrincipal principal,
+        AppDbContext db,
+        ScannerLogService logs,
+        string? category,
+        string? symbol,
+        int limit = 200,
+        CancellationToken ct = default)
+    {
+        var userId = await ValidateUserIdAsync(principal, db, ct);
+        if (userId <= 0) return Results.Unauthorized();
+
+        ScannerLogCategory? cat = (category ?? "ALL").Trim().ToUpperInvariant() switch
+        {
+            "ERROR" => ScannerLogCategory.Error,
+            "ACTION" => ScannerLogCategory.Action,
+            "SCANNER" => ScannerLogCategory.Scanner,
+            _ => null // ALL
+        };
+
+        var entries = logs.Query(cat, symbol, limit);
+        return Results.Ok(new
+        {
+            total = logs.Count,
+            entries = entries.Select(e => new
+            {
+                e.Id,
+                timestamp = e.Timestamp,
+                category = e.Category.ToString(),
+                e.Symbol,
+                e.Message
+            }).ToArray()
+        });
+    }
+
+    private static async Task<IResult> ClearLogsAsync(
+        ClaimsPrincipal principal,
+        AppDbContext db,
+        ScannerLogService logs,
+        CancellationToken ct)
+    {
+        var userId = await ValidateUserIdAsync(principal, db, ct);
+        if (userId <= 0) return Results.Unauthorized();
+        logs.Clear();
+        return Results.Ok(new { ok = true, message = "Журнал очищен" });
     }
 
     private static async Task<IResult> ClosePositionAsync(string symbol, ClaimsPrincipal principal, AppDbContext db, TraderRegistry registry, CancellationToken ct)
@@ -286,10 +447,15 @@ t.Pnl,
 t.OpenedAt,
 t.ClosedAt,
 t.Reason,
-t.IsPaper
+t.IsPaper,
+t.TradingMode
 })
 .ToListAsync(ct);
-return Results.Ok(list);
+return Results.Ok(list.Select(t => new
+{
+t.Id, t.Symbol, t.Side, t.Qty, t.Entry, t.Exit, t.Pnl, t.OpenedAt, t.ClosedAt, t.Reason, t.IsPaper,
+tradingMode = t.TradingMode.ToString().ToUpperInvariant()
+}));
 }
 private static async Task<IResult> GetPlansAsync(AppDbContext db, CancellationToken ct)
 {
@@ -317,7 +483,8 @@ if (user is null) return Results.Unauthorized();
 var session = await registry.GetAsync(userId, ct);
 var role = subs.EffectiveRole(user);
 var isAdmin = role >= UserRole.Admin;
-var hasAccess = await subs.HasAccessAsync(userId, ct);
+var tier = await subs.GetTierAsync(userId, ct);
+var hasAccess = tier >= SubscriptionService.TierStart;
 var planTitle = isAdmin
 ? (role == UserRole.SuperAdmin ? "APEX SUPERADMIN" : "APEX ADMIN")
 : user.IsLifetime
@@ -325,14 +492,21 @@ var planTitle = isAdmin
 : user.HasActiveSubscription
 ? $"{user.Plan?.PlanName} (до {user.PlanExpiresAt:dd.MM})"
 : hasAccess ? "DEV ACCESS" : "НЕТ ПОДПИСКИ";
-var pnls = await db.Trades.AsNoTracking()
-.Where(t => t.UserId == userId && t.ClosedAt != null)
-.Select(t => t.Pnl ?? 0m)
+// Только закрытые сделки текущего режима с известным результатом; частичные закрытия и остаток
+// одной позиции (одинаковые Symbol/Side/OpenedAt) складываются в одну сделку.
+var curMode = session.Mode;
+var rows = await db.Trades.AsNoTracking()
+.Where(t => t.UserId == userId && t.ClosedAt != null && t.Pnl != null && t.TradingMode == curMode)
+.Select(t => new { t.Symbol, t.Side, t.OpenedAt, Pnl = t.Pnl!.Value })
 .ToListAsync(ct);
+var pnls = rows
+.GroupBy(t => new { t.Symbol, t.Side, t.OpenedAt })
+.Select(g => g.Sum(x => x.Pnl))
+.ToList();
 var total = pnls.Count;
 var wins = pnls.Count(p => p > 0);
 var winRate = total > 0 ? Math.Round(100.0 * wins / total, 1) : 0.0;
-var risk = session.RiskUsdt > 0 ? session.RiskUsdt : 10m;
+var risk = session.BaseRiskForR;
 var netRr = total > 0 ? Math.Round((double)(pnls.Sum() / risk), 1) : 0.0;
 return Results.Ok(new
 {
@@ -340,11 +514,14 @@ username = user.Username,
 isAdmin,
 plan = planTitle,
 hasAccess,
+tier,
 winRate,
 tradesCount = total,
 netRr,
 targetRr = session.TargetRr, strategyMode = session.Filters.Mode,
 hasApiKey = user.Settings?.ApiKeyEncrypted is { Length: > 0 },
+hasDemoApiKey = user.Settings?.DemoApiKeyEncrypted is { Length: > 0 },
+tradingMode = session.Mode.ToString().ToUpperInvariant(),
 hasApiSecret = user.Settings?.ApiSecretEncrypted is { Length: > 0 },
 hasTgChat = !string.IsNullOrWhiteSpace(user.Settings?.TelegramChatId),
 tgBotUsername = config["TG_BOT_USERNAME"],
@@ -364,6 +541,7 @@ var userId = GetUserId(principal);
 if (userId <= 0) return Results.Unauthorized();
 var user = await db.Users.Include(u => u.Settings).FirstOrDefaultAsync(u => u.Id == userId, ct);
 if (user is null) return Results.Unauthorized();
+var isDemoKey = string.Equals(req.Kind, "demo", StringComparison.OrdinalIgnoreCase);
 var key = req.BybitApiKey?.Trim();
 var secret = req.BybitApiSecret?.Trim();
 if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(secret))
@@ -371,7 +549,7 @@ return Results.BadRequest(new { error = "Укажите и API Key, и API Secre
 // Ключ с правом вывода средств не принимаем: боту оно не нужно, а утечка стоила бы денег.
 try
 {
-    using var check = new BybitRestClient(options with { ApiKey = key, ApiSecret = secret });
+    using var check = new BybitRestClient(options with { ApiKey = key, ApiSecret = secret, Demo = isDemoKey, Testnet = isDemoKey ? false : options.Testnet });
     var info = await check.GetApiKeyInfoAsync(ct);
     var withdraw = info?["permissions"]?["Wallet"]?.AsArray()
         .Any(x => string.Equals(x?.GetValue<string>(), "Withdraw", StringComparison.OrdinalIgnoreCase)) ?? false;
@@ -382,9 +560,18 @@ catch (Exception ex) when (ex is not OperationCanceledException) { /* прове
 
 user.Settings ??= new UserSettings { UserId = user.Id };
 var (cipher, salt) = crypto.Encrypt(key);
-user.Settings.ApiEncryptionSalt = salt;
-user.Settings.ApiKeyEncrypted = cipher;
-user.Settings.ApiSecretEncrypted = crypto.EncryptWithSalt(secret, salt);
+if (isDemoKey)
+{
+    user.Settings.DemoApiEncryptionSalt = salt;
+    user.Settings.DemoApiKeyEncrypted = cipher;
+    user.Settings.DemoApiSecretEncrypted = crypto.EncryptWithSalt(secret, salt);
+}
+else
+{
+    user.Settings.ApiEncryptionSalt = salt;
+    user.Settings.ApiKeyEncrypted = cipher;
+    user.Settings.ApiSecretEncrypted = crypto.EncryptWithSalt(secret, salt);
+}
 user.UpdatedAt = DateTime.UtcNow;
 await db.SaveChangesAsync(ct);
 await registry.RefreshCredentialsAsync(userId, ct);
@@ -392,7 +579,7 @@ var verified = false;
 string? warning = null;
 try
 {
-using var probe = new BybitRestClient(options with { ApiKey = key, ApiSecret = secret });
+using var probe = new BybitRestClient(options with { ApiKey = key, ApiSecret = secret, Demo = isDemoKey, Testnet = isDemoKey ? false : options.Testnet });
 await probe.GetWalletBalanceAsync(ct);
 verified = true;
 }
@@ -407,19 +594,29 @@ verified,
 warning
 });
 }
-private static async Task<IResult> ClearKeysAsync(ClaimsPrincipal principal, AppDbContext db, TraderRegistry registry, CancellationToken ct)
+private static async Task<IResult> ClearKeysAsync(ClaimsPrincipal principal, AppDbContext db, TraderRegistry registry, ClearKeysRequest req, CancellationToken ct)
 {
 var userId = await ValidateUserIdAsync(principal, db, ct);
 if (userId <= 0) return Results.Unauthorized();
 var settings = await db.UserSettings.FirstOrDefaultAsync(s => s.UserId == userId, ct);
 if (settings is null) return Results.Ok(new { message = "Ключей нет" });
-settings.ApiKeyEncrypted = null;
-settings.ApiSecretEncrypted = null;
-settings.ApiEncryptionSalt = null;
-settings.IsPaperTrading = true;
+if (string.Equals(req?.Kind, "demo", StringComparison.OrdinalIgnoreCase))
+{
+    settings.DemoApiKeyEncrypted = null;
+    settings.DemoApiSecretEncrypted = null;
+    settings.DemoApiEncryptionSalt = null;
+    if (settings.TradingMode == TradingMode.Demo) { settings.TradingMode = TradingMode.Paper; settings.IsPaperTrading = true; }
+}
+else
+{
+    settings.ApiKeyEncrypted = null;
+    settings.ApiSecretEncrypted = null;
+    settings.ApiEncryptionSalt = null;
+    if (settings.TradingMode == TradingMode.Live) { settings.TradingMode = TradingMode.Paper; settings.IsPaperTrading = true; }
+}
 await db.SaveChangesAsync(ct);
 await registry.RefreshCredentialsAsync(userId, ct);
-return Results.Ok(new { message = "Ключи удалены, режим PAPER" });
+return Results.Ok(new { message = "Ключи удалены" });
 }
 private static async Task<IResult> RevealKeysAsync(
 ClaimsPrincipal principal,
@@ -494,21 +691,31 @@ return Results.Json(new { error = "Бэктест доступен по акти
 var session = await registry.GetAsync(userId, ct);
 var rows = new List<SweepRow>();
 var split = DateTime.UtcNow.AddDays(-30); // train = всё до split, test = последние 30 дней
-var combos = new (string Pair, string Mode)[] { ("1h + 15m", "ZScore") };
+var pair = "1h + 15m";
+var rr = Math.Min(session.TargetRr, 1.2m);
+var baseF = session.Filters with { BetaAdjust = false, RegimeMaxPhi = 0m, BtcTrendMax = 0m };
+var variants = new (string Label, ScalpFilterSettings F)[]
+{
+    ("База (ln alt/BTC)", baseF),
+    ("β-спред", baseF with { BetaAdjust = true }),
+    ("β + режим 0.92", baseF with { BetaAdjust = true, RegimeMaxPhi = 0.92m }),
+    ("β + тренд BTC 3%", baseF with { BetaAdjust = true, BtcTrendMax = 0.03m }),
+    ("β + режим + тренд", baseF with { BetaAdjust = true, RegimeMaxPhi = 0.92m, BtcTrendMax = 0.03m }),
+    ("β + ход/стоп ≥ 0.8", baseF with { BetaAdjust = true, MinReversionToRisk = 0.8m }),
+    ("β, вход |Z| ≥ 3.0", baseF with { BetaAdjust = true, ZEntry = 3.0m, ZMax = Math.Max(baseF.ZMax, 4.5m) }),
+};
 try
 {
-foreach (var (pair, mode) in combos)
-foreach (var rr in new[] { 1.5m, 2.0m, 2.5m })
+foreach (var (label, vf) in variants)
 {
-// Чистый SL/TP без частичных фиксаций и тайм-стопов (так считает бэктест), без сессионного фильтра, все ранги.
-var cfg = session.Filters with
+// Частичные фиксации и безубыток моделируются как в live; без сессионного фильтра, все ранги. Тайм-стоп и Z-выходы как в live.
+var cfg = vf with
 {
-Mode = mode, RiskRewardRatio = rr, MinRank = "C", UseOrderBook = false, UseSessionFilter = false,
-PartialCloseFraction = 0m, MoveStopToBeAfterPartial = false, TimeStopBars = 0
+Mode = "ZScore", RiskRewardRatio = rr, MinRank = "C", UseOrderBook = false, UseSessionFilter = false
 };
 var train = await engine.RunAsync(pair, cfg, ct, useMakerEntry: maker, periodToUtc: split);
 var test = await engine.RunAsync(pair, cfg, ct, useMakerEntry: maker, periodFromUtc: split);
-rows.Add(new SweepRow(pair, mode, rr, train.TotalTrades, train.ExpectancyR, train.ProfitFactor,
+rows.Add(new SweepRow(pair, label, rr, train.TotalTrades, train.ExpectancyR, train.ProfitFactor,
 test.TotalTrades, test.ExpectancyR, test.ProfitFactor, test.TotalR, test.MaxDrawdownR));
 }
 // Сортировка по худшему из двух периодов: ценится стабильность, а не лучший срез.
@@ -529,9 +736,10 @@ return exists ? userId : 0;
 private static long GetUserId(ClaimsPrincipal p) =>
 long.TryParse(p.FindFirstValue(ClaimTypes.NameIdentifier) ?? p.FindFirstValue("sub"), out var id) ? id : 0;
 }
-public sealed record ControlRequest(bool? IsRunning, bool? IsAutoMode, bool? LiveMode);
-public sealed record SettingsRequest(string? TimeframePair, string? MinRank, decimal? TargetRr, bool? UseMakerEntry, bool? OrderBook, bool? Sweep, bool? Rsi, bool? Macd, string? Mode = null);
-public sealed record SaveKeysRequest(string? BybitApiKey, string? BybitApiSecret);
+public sealed record ControlRequest(bool? IsRunning, bool? IsAutoMode, bool? LiveMode, string? TradingMode = null);
+public sealed record SettingsRequest(string? TimeframePair, string? MinRank, decimal? TargetRr, bool? UseMakerEntry, bool? OrderBook, bool? Rsi, string? Mode = null, decimal? ZEntry = null, decimal? ZMax = null, int? ZWindow = null, decimal? BtcMoveMax = null, decimal? RegimeMaxPhi = null, decimal? BtcTrendMax = null, bool? BetaAdjust = null, decimal? RiskUsdt = null, decimal? PartialCloseFraction = null, decimal? PartialTakeProfitR = null, bool? MoveStopToBeAfterPartial = null, bool? AutoRiskMode = null, decimal? RiskBudgetUsdt = null, decimal? BaseRiskPct = null, bool? DailyLossLimitOn = null);
+public sealed record SaveKeysRequest(string? BybitApiKey, string? BybitApiSecret, string? Kind = null);
+public sealed record ClearKeysRequest(string? Kind = null);
 public sealed record RevealRequest(string Password);
 public sealed record SweepRow(string Pair, string Mode, decimal Rr, int TrainTrades, double TrainExpectancyR, double TrainProfitFactor, int TestTrades, double TestExpectancyR, double TestProfitFactor, double TestTotalR, double TestMaxDrawdownR);
 

@@ -60,16 +60,55 @@ public sealed class SubscriptionService
     public async Task<bool> IsSuperAdminUserAsync(long userId, CancellationToken ct = default)
         => await GetRoleAsync(userId, ct) == UserRole.SuperAdmin;
 
-    public async Task<bool> HasAccessAsync(long userId, CancellationToken ct = default)
+    // ---------- Уровни доступа ----------
+    // 0 = нет подписки (всё закрыто, видны только «Профиль» и «Обновления»)
+    // 1 = START (сканер, paper-симуляция, бэктест; DEMO/LIVE закрыты)
+    // 2 = PRO и выше (всё без ограничений: DEMO/LIVE, все функции)
+    public const int TierNone = 0;
+    public const int TierStart = 1;
+    public const int TierPro = 2;
+
+    private static int PlanTier(string? planName) => planName?.Trim().ToUpperInvariant() switch
     {
-        if (_devFreeAccess) return true;
+        "START" => TierStart,
+        "PRO" or "QUARTER" or "HALF-YEAR" or "YEAR" or "TWO-YEAR" or "PRIVATE LIFETIME" => TierPro,
+        _ => TierNone
+    };
+
+    private int ResolveTier(User? user)
+    {
+        if (user is null) return TierNone;
+        if (EffectiveRole(user) >= UserRole.Admin) return TierPro;
+        if (user.IsLifetime) return TierPro;
+        if (user.PlanId is null || user.PlanExpiresAt is null || user.PlanExpiresAt <= DateTime.UtcNow) return TierNone;
+        return PlanTier(user.Plan?.PlanName);
+    }
+
+    /// <summary>Уровень доступа пользователя (0/1/2). Кэш 20 секунд — сканер и /api/state спрашивают очень часто.</summary>
+    public async Task<int> GetTierAsync(long userId, CancellationToken ct = default)
+    {
+        if (_devFreeAccess) return TierPro;
+        if (_tierCache.TryGetValue(userId, out var hit) && DateTime.UtcNow - hit.At < TimeSpan.FromSeconds(20))
+            return hit.Tier;
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, ct);
-        if (user is null) return false;
-
-        return EffectiveRole(user) >= UserRole.Admin || user.HasActiveSubscription;
+        var user = await db.Users.AsNoTracking()
+            .Include(u => u.Plan)
+            .FirstOrDefaultAsync(u => u.Id == userId, ct);
+        var tier = ResolveTier(user);
+        _tierCache[userId] = (tier, DateTime.UtcNow);
+        return tier;
     }
+
+    /// <summary>Доступ к сканеру / paper-торговле / бэктесту: тариф START и выше.</summary>
+    public async Task<bool> HasAccessAsync(long userId, CancellationToken ct = default)
+        => await GetTierAsync(userId, ct) >= TierStart;
+
+    /// <summary>Доступ к DEMO/LIVE-торговле: тариф PRO и выше.</summary>
+    public async Task<bool> HasExchangeAccessAsync(long userId, CancellationToken ct = default)
+        => await GetTierAsync(userId, ct) >= TierPro;
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, (int Tier, DateTime At)> _tierCache = new();
 
     public async Task<string?> CreateTelegramLinkCodeAsync(long userId, CancellationToken ct = default)
     {

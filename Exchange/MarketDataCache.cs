@@ -13,6 +13,34 @@ public sealed class MarketDataCache(BybitRestClient rest)
 
     public BybitRestClient Rest => rest;
 
+    private static readonly TimeSpan FundingTtl = TimeSpan.FromMinutes(20);
+    private readonly SemaphoreSlim _fundingLock = new(1, 1);
+    private Dictionary<string, decimal> _funding = new(StringComparer.OrdinalIgnoreCase);
+    private DateTime _fundingAt = DateTime.MinValue;
+
+    /// <summary>Ставка фандинга символа (кэш 20 минут, один запрос на все символы). null — данных нет.</summary>
+    public async Task<decimal?> GetFundingRateAsync(string symbol, CancellationToken ct)
+    {
+        if (DateTime.UtcNow - _fundingAt >= FundingTtl)
+        {
+            await _fundingLock.WaitAsync(ct);
+            try
+            {
+                if (DateTime.UtcNow - _fundingAt >= FundingTtl)
+                {
+                    try
+                    {
+                        _funding = await rest.GetAllFundingRatesAsync(ct);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException) { /* оставим прежний кэш */ }
+                    _fundingAt = DateTime.UtcNow; // при ошибке тоже: не долбим API на каждой свече
+                }
+            }
+            finally { _fundingLock.Release(); }
+        }
+        return _funding.TryGetValue(symbol, out var v) ? v : null;
+    }
+
     public async Task<Candle[]> GetCandlesAsync(string symbol, string interval, int limit, TimeSpan ttl, CancellationToken ct)
     {
         var key = $"{symbol}|{interval}|{limit}";
