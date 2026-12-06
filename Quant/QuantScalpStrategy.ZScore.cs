@@ -186,21 +186,31 @@ public sealed partial class QuantScalpStrategy
         //   низкая автокорреляция спреда (phi < 0.80, ряд реально возвращается к среднему): +4
         //   всплеск объёма на свече разворота (>= 1.5x от среднего за 20 свечей): +4
         //   дисбаланс стакана в сторону сделки (>= BookBonusRatio): +5
-        var score = 60;
+        // Новая шкала (v1.7): база 55 (любой прошедший фильтры сигнал = B), ранги B>=55, A>=65, S+>=75, SS>=85. Вес дают факторы, реально связанные с
+        // возвратом к среднему (глубина, скорость возврата phi, сила разворота, запас хода к стопу), а бинарные
+        // подтверждения (объём, стакан, паттерны) ограничены суммарно +12, чтобы не раздувать ранг «шумом».
+        var score = 55;
+        var confirm = 0;
         var absZ = Math.Abs(zNow);
-        if (absZ >= 3.0) score += 6;
-        if (absZ >= 3.5) { score += 4; reasons.Add("|Z|>3.5"); }
-        if (cfg.UseRsi && (bull ? rsi < 35m : rsi > 65m)) { score += 4; reasons.Add($"RSI={rsi:F0}"); }
+        var depth = (int)Math.Min(12, Math.Max(0, Math.Floor((absZ - zEntry) / 0.25) * 3));
+        if (depth > 0) { score += depth; reasons.Add($"Глубина +{depth}"); }
+        var bounceStrength = zDelta >= 0.30 ? 6 : zDelta >= 0.18 ? 4 : zDelta >= 0.10 ? 2 : 0;
+        if (bounceStrength > 0) { score += bounceStrength; reasons.Add($"Разворот Z {zDelta:F2}"); }
+        var reversionToRisk = revPct / (double)(actualStopDist / curr.Close);
+        var runway = reversionToRisk >= 1.5 ? 8 : reversionToRisk >= 1.0 ? 5 : reversionToRisk >= 0.7 ? 2 : 0;
+        if (runway > 0) { score += runway; reasons.Add($"Запас {reversionToRisk:F1}R"); }
+        if (cfg.UseRsi && (bull ? rsi < 35m : rsi > 65m)) { confirm += 4; reasons.Add($"RSI={rsi:F0}"); }
 
         var phi = Ar1(ratio.Slice(1, zw));
-        if (phi < 0.80) { score += 4; reasons.Add($"phi={phi:F2}"); }
+        var phiPts = phi < 0.60 ? 8 : phi < 0.80 ? 5 : phi < 0.90 ? 2 : 0;
+        if (phiPts > 0) { score += phiPts; reasons.Add($"phi={phi:F2}"); }
 
         if (hist.Length >= 22)
         {
             decimal volSum = 0m;
             for (var k = hist.Length - 21; k < hist.Length - 1; k++) volSum += hist[k].Volume;
             var volAvg = volSum / 20m;
-            if (volAvg > 0 && curr.Volume >= volAvg * 1.5m) { score += 4; reasons.Add("Vol x" + (curr.Volume / volAvg).ToString("F1")); }
+            if (volAvg > 0 && curr.Volume >= volAvg * 1.5m) { confirm += 4; reasons.Add("Vol x" + (curr.Volume / volAvg).ToString("F1")); }
         }
 
         if (book is not null)
@@ -209,7 +219,7 @@ public sealed partial class QuantScalpStrategy
             var ratioNeed = cfg.BookBonusRatio > 1m ? cfg.BookBonusRatio : 1.25m;
             if (bull ? imb >= ratioNeed : imb > 0m && imb <= 1m / ratioNeed)
             {
-                score += 5;
+                confirm += 5;
                 reasons.Add($"Book {imb:F2}");
             }
         }
@@ -221,11 +231,12 @@ public sealed partial class QuantScalpStrategy
         // Всё считается по закрытым свечам — look-ahead нет.
         var pattern = CandlePatterns.DetectReversal(hist, bull);
         var hasPattern = pattern != CandlePatterns.Kind.None;
-        if (hasPattern) { score += 3; reasons.Add(CandlePatterns.Label(pattern)); }
+        if (hasPattern) { confirm += 3; reasons.Add(CandlePatterns.Label(pattern)); }
         var hasFvg = bull ? CandlePatterns.BullishFvg(hist) : CandlePatterns.BearishFvg(hist);
-        if (hasFvg) { score += 2; reasons.Add(bull ? "FVG↑" : "FVG↓"); }
+        if (hasFvg) { confirm += 2; reasons.Add(bull ? "FVG↑" : "FVG↓"); }
         var hasSweep = bull ? CandlePatterns.SweepLow(hist) : CandlePatterns.SweepHigh(hist);
-        if (hasSweep) { score += 2; reasons.Add(bull ? "Sweep Low" : "Sweep High"); }
+        if (hasSweep) { confirm += 2; reasons.Add(bull ? "Sweep Low" : "Sweep High"); }
+        score += Math.Min(12, confirm);
 
         // Funding Rate Edge: попутный фандинг — бонус, встречный аномальный — штраф. Нет данных (бэктест) — скоринг без изменений.
         if (fundingRate is { } fr)

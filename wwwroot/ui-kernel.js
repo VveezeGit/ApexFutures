@@ -583,7 +583,7 @@
   });
 
   /* ================= ВКЛАДКИ ================= */
-  var TABS = ['terminal', 'analytics', 'journal', 'settings', 'style', 'changelog', 'profile'];
+  var TABS = ['terminal', 'analytics', 'journal', 'settings', 'style', 'help', 'changelog', 'profile'];
   function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
 
   function countUps(scope) {
