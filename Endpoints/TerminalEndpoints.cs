@@ -447,13 +447,14 @@ t.Pnl,
 t.OpenedAt,
 t.ClosedAt,
 t.Reason,
+t.Rank,
 t.IsPaper,
 t.TradingMode
 })
 .ToListAsync(ct);
 return Results.Ok(list.Select(t => new
 {
-t.Id, t.Symbol, t.Side, t.Qty, t.Entry, t.Exit, t.Pnl, t.OpenedAt, t.ClosedAt, t.Reason, t.IsPaper,
+t.Id, t.Symbol, t.Side, t.Qty, t.Entry, t.Exit, t.Pnl, t.OpenedAt, t.ClosedAt, t.Reason, t.Rank, t.IsPaper,
 tradingMode = t.TradingMode.ToString().ToUpperInvariant()
 }));
 }

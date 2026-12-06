@@ -598,8 +598,8 @@ function renderRadar() {
     const long = c.zScore < 0;
     let stCls = '', stTxt = '';
     if (blocked.includes(c.symbol)) { stCls = ' risk'; stTxt = 'импульс BTC'; }
-    else if (hot) { stCls = ' ready'; stTxt = 'готов к входу'; }
-    else stTxt = 'ждёт разворот Z';
+    else if (hot) { stCls = ' ready'; stTxt = 'близко к порогу (' + fmt(c.absZ, 2) + ' из ' + fmt(Number((state.filters && state.filters.zEntry) || 2.5), 1) + ') · ждём разворот'; }
+    else stTxt = 'далеко от порога';
     return '<div class="r-row">' +
       '<div class="r-sym"><b>' + esc(c.symbol) + '</b><span class="dir ' + (long ? 'long' : 'short') + '">' + (long ? 'LONG' : 'SHORT') + '</span></div>' +
       '<div class="r-z">Z ' + (c.zScore > 0 ? '+' : '') + fmt(c.zScore, 2) + '</div>' +
@@ -931,7 +931,7 @@ function renderJournal() {
     return '<tr class="jrow-sel' + (sel ? ' sel' : '') + '" data-k="' + esc(k) + '" data-i="' + i + '">' +
       '<td><input type="checkbox" class="jchk"' + (sel ? ' checked' : '') + ' data-sel="' + esc(k) + '"></td>' +
       '<td class="mono">' + esc(new Date(t.closedAt || t.openedAt).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })) + '</td>' +
-      '<td><b>' + esc(t.symbol) + '</b></td>' +
+      '<td><b>' + esc(t.symbol) + '</b>' + (t.rank ? ' <span class="rank-badge">' + esc(t.rank) + '</span>' : '') + '</td>' +
       '<td><span class="dir ' + (t.side === 'Buy' ? 'long' : 'short') + '">' + (t.side === 'Buy' ? 'LONG' : 'SHORT') + '</span></td>' +
       '<td class="mono ' + (pnl >= 0 ? 'pos' : 'negc') + '">' + (t.closedAt ? signed(pnl) : 'OPEN') + '</td>' +
       '<td class="mono mut">' + esc(t.entry) + ' → ' + esc(t.exit ?? '—') + '</td>' +
@@ -1812,3 +1812,15 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (token) showTerminal();
   else await tryTelegramAuth();
 });
+
+const PRESETS = {
+  safe: { zEntry: 2.75, zMax: 4, zWindow: 48, btcMoveMax: 0.01, regimeMaxPhi: 0.9, btcTrendMax: 0.03, note: 'Осторожно: сигналов мало, но они сильнее; BTC-фильтры строже.' },
+  bal: { zEntry: 2.5, zMax: 4, zWindow: 48, btcMoveMax: 0.012, regimeMaxPhi: 0.95, btcTrendMax: 0.04, note: 'Баланс: значения по умолчанию.' },
+  more: { zEntry: 2.25, zMax: 4.5, zWindow: 36, btcMoveMax: 0.015, regimeMaxPhi: 0.95, btcTrendMax: 0.04, note: 'Больше сигналов: порог ниже, фильтры мягче, качество сделок ниже.' }
+};
+function applyPreset(key) {
+  const p = PRESETS[key]; if (!p) return;
+  setSetting({ zEntry: p.zEntry, zMax: p.zMax, zWindow: p.zWindow, btcMoveMax: p.btcMoveMax, regimeMaxPhi: p.regimeMaxPhi, btcTrendMax: p.btcTrendMax }, null, 'Пресет применён');
+  const n = el('presetNote'); if (n) n.textContent = p.note;
+}
+document.querySelectorAll('[data-preset]').forEach((b) => { b.onclick = () => applyPreset(b.dataset.preset); });
