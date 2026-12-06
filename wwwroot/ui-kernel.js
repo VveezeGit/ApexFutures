@@ -230,14 +230,90 @@
     buildThemeGrid();
     applyThemeAnimated('custom', true);
   });
-  var btnSaveCustom = document.getElementById('btnSaveCustom');
-  if (btnSaveCustom) btnSaveCustom.addEventListener('click', function () {
+  /* ===== Библиотека «Свои темы» + коды обмена #APEX... ===== */
+  var LIB_KEY = 'apex-theme-lib';
+  var customName = '';
+  function loadLib() { try { return JSON.parse(localStorage.getItem(LIB_KEY) || '[]') || []; } catch (e) { return []; } }
+  function saveLib(a) { try { localStorage.setItem(LIB_KEY, JSON.stringify(a)); } catch (e) { } }
+  function vals2bytes(v) {
+    var out = [];
+    ['cBg', 'cAcc', 'cAcc2', 'cText', 'cMut'].forEach(function (k) {
+      var c = hexToRgb(v[k]); out.push(c.r, c.g, c.b);
+    });
+    return out;
+  }
+  function themeCode(v) {
+    var b = vals2bytes(v), bin = '';
+    for (var i = 0; i < b.length; i++) bin += String.fromCharCode(b[i]);
+    return '#APEX' + btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  function parseCode(code) {
+    code = String(code || '').trim();
+    if (code.slice(0, 5).toUpperCase() !== '#APEX') return null;
+    var b64 = code.slice(5).replace(/-/g, '+').replace(/_/g, '/');
+    while (b64.length % 4) b64 += '=';
+    var bin;
+    try { bin = atob(b64); } catch (e) { return null; }
+    if (bin.length !== 15) return null;
+    var h = function (i) { return '#' + [0, 1, 2].map(function (j) { return ('0' + bin.charCodeAt(i * 3 + j).toString(16)).slice(-2); }).join(''); };
+    return { cBg: h(0), cAcc: h(1), cAcc2: h(2), cText: h(3), cMut: h(4) };
+  }
+  function copyText(t) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(t).then(function () { toast('📋 Код скопирован: ' + t); }, function () { window.prompt('Скопируйте код:', t); });
+    } else window.prompt('Скопируйте код:', t);
+  }
+  function esc2(x) { return String(x).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function renderLib() {
+    var box = document.getElementById('myThemes'); if (!box) return;
+    var lib = loadLib();
+    if (!lib.length) { box.innerHTML = '<div class="note">Пока пусто. Соберите палитру, введите название и нажмите «Сохранить».</div>'; return; }
+    box.innerHTML = lib.map(function (t, i) {
+      return '<div class="row between" style="padding:8px 0;border-top:1px solid var(--line);gap:8px">' +
+        '<span style="display:flex;align-items:center;gap:8px;min-width:0"><span class="tc-dots"><i style="background:' + t.v.cBg + ';border:1px solid var(--line-hi)"></i><i style="background:' + t.v.cAcc + '"></i><i style="background:' + t.v.cAcc2 + '"></i></span><b style="overflow:hidden;text-overflow:ellipsis">' + esc2(t.n) + '</b></span>' +
+        '<span class="row" style="gap:6px;flex-wrap:nowrap"><button class="chip" data-lib="use" data-i="' + i + '" type="button">Применить</button><button class="chip" data-lib="code" data-i="' + i + '" type="button">Код</button><button class="chip" data-lib="del" data-i="' + i + '" type="button">✕</button></span></div>';
+    }).join('');
+  }
+  function useVals(v, name) {
+    setPickers(v); customName = name || '';
     THEMES.custom = buildCustomTheme();
+    if (customName) THEMES.custom.label = customName;
     buildThemeGrid();
     applyThemeAnimated('custom', true);
-    try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(pickerVals())); } catch (e) { }
-    toast('💾 Своя тема сохранена — вернётся при следующем открытии');
+  }
+  var btnSaveCustom = document.getElementById('btnSaveCustom');
+  if (btnSaveCustom) btnSaveCustom.addEventListener('click', function () {
+    var inp = document.getElementById('cName');
+    var name = inp ? inp.value.trim() : '';
+    if (!name) { toast('✍️ Введите название темы'); if (inp) inp.focus(); return; }
+    var v = pickerVals(), lib = loadLib();
+    var ix = -1; lib.forEach(function (t, i) { if (t.n.toLowerCase() === name.toLowerCase()) ix = i; });
+    if (ix >= 0) lib[ix] = { n: name, v: v }; else lib.push({ n: name, v: v });
+    saveLib(lib);
+    try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(v)); } catch (e) { }
+    useVals(v, name); renderLib();
+    toast('💾 Тема «' + name + '» сохранена. Код: ' + themeCode(v));
   });
+  var myThemes = document.getElementById('myThemes');
+  if (myThemes) myThemes.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-lib]'); if (!b) return;
+    var lib = loadLib(), t = lib[Number(b.dataset.i)]; if (!t) return;
+    if (b.dataset.lib === 'use') useVals(t.v, t.n);
+    else if (b.dataset.lib === 'code') copyText(themeCode(t.v));
+    else if (b.dataset.lib === 'del') { lib.splice(Number(b.dataset.i), 1); saveLib(lib); renderLib(); }
+  });
+  var btnImport = document.getElementById('btnImportTheme');
+  if (btnImport) btnImport.addEventListener('click', function () {
+    var inp = document.getElementById('importCode');
+    var v = parseCode(inp ? inp.value : '');
+    if (!v) { toast('❌ Неверный код. Он должен начинаться с #APEX'); return; }
+    var nm = document.getElementById('cName'); var name = (nm && nm.value.trim()) || ('Чужая ' + themeCode(v).slice(5, 9));
+    var lib = loadLib(); lib.push({ n: name, v: v }); saveLib(lib);
+    useVals(v, name); renderLib();
+    if (inp) inp.value = '';
+    toast('✅ Тема «' + name + '» добавлена в «Свои темы»');
+  });
+  renderLib();
 
   /* ---------- построение выбора тем ---------- */
   var themeGrid = document.getElementById('themeGrid');
@@ -495,7 +571,7 @@
   function applyThemeAnimated(name) {
     if (!THEMES[name]) return;
     var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reduced) { setThemeNow(name); return; }
+    if (reduced || window.__lite) { setThemeNow(name); try { localStorage.setItem('apex-theme', name); } catch (e) { } return; }
     if (name === cur && !trans) { markActiveTheme(name); return; }
     if (trans && trans.toName === name) { markActiveTheme(name); return; }
 
@@ -583,7 +659,7 @@
   });
 
   /* ================= ВКЛАДКИ ================= */
-  var TABS = ['terminal', 'analytics', 'journal', 'settings', 'style', 'changelog', 'profile'];
+  var TABS = ['terminal', 'analytics', 'journal', 'settings', 'style', 'app', 'help', 'changelog', 'profile'];
   function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
 
   function countUps(scope) {
@@ -940,6 +1016,8 @@
 
   var last = performance.now();
   function frame(now) {
+    if (window.__lite) { last = now; if (canvas) canvas.style.display = 'none'; setTimeout(function () { requestAnimationFrame(frame); }, 700); return; }
+    if (canvas && canvas.style.display === 'none') canvas.style.display = '';
     var dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     t += dt;
@@ -1006,4 +1084,21 @@
     setCalcBudget: setCalcBudget,
     setCalcPace: setCalcPace
   };
+})();
+
+(function () {
+  function setPerf(mode) {
+    var lite = mode === 'lite';
+    window.__lite = lite;
+    document.documentElement.classList.toggle('lite', lite);
+    try { localStorage.setItem('apex-perf', lite ? 'lite' : 'full'); } catch (e) { }
+    var seg = document.getElementById('perfSeg');
+    if (seg) seg.querySelectorAll('button').forEach(function (b) { b.classList.toggle('active', b.dataset.perf === (lite ? 'lite' : 'full')); });
+    var n = document.getElementById('perfNote');
+    if (n) n.textContent = lite ? 'Включена упрощённая тема: фон без анимации, переключение темы мгновенное.' : 'Включена полная тема: фоновый график, анимации и волна смены темы.';
+  }
+  var seg = document.getElementById('perfSeg');
+  if (seg) seg.addEventListener('click', function (e) { var b = e.target.closest('[data-perf]'); if (b) setPerf(b.dataset.perf); });
+  var cur = 'full'; try { cur = localStorage.getItem('apex-perf') === 'lite' ? 'lite' : 'full'; } catch (e) { }
+  setPerf(cur);
 })();

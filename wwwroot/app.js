@@ -362,6 +362,7 @@ function goTab(tab) {
   if (tab === 'analytics') renderAnalytics();
   if (tab === 'journal') renderJournal();
   if (tab === 'settings') syncControls();
+  if (tab === 'app') loadPromoTab();
   updateMainButton();
   haptic('light');
 }
@@ -598,8 +599,8 @@ function renderRadar() {
     const long = c.zScore < 0;
     let stCls = '', stTxt = '';
     if (blocked.includes(c.symbol)) { stCls = ' risk'; stTxt = 'импульс BTC'; }
-    else if (hot) { stCls = ' ready'; stTxt = 'готов к входу'; }
-    else stTxt = 'ждёт разворот Z';
+    else if (hot) { stCls = ' ready'; stTxt = 'близко к порогу (' + fmt(c.absZ, 2) + ' из ' + fmt(Number((state.filters && state.filters.zEntry) || 2.5), 1) + ') · ждём разворот'; }
+    else stTxt = 'далеко от порога';
     return '<div class="r-row">' +
       '<div class="r-sym"><b>' + esc(c.symbol) + '</b><span class="dir ' + (long ? 'long' : 'short') + '">' + (long ? 'LONG' : 'SHORT') + '</span></div>' +
       '<div class="r-z">Z ' + (c.zScore > 0 ? '+' : '') + fmt(c.zScore, 2) + '</div>' +
@@ -698,10 +699,10 @@ function applyTierUi() {
   const noSub = tier === 0;
   document.querySelectorAll('.nav-btn').forEach((b) => {
     const t = b.dataset.tab;
-    const allowed = !noSub || t === 'profile' || t === 'changelog';
+    const allowed = !noSub || t === 'profile' || t === 'changelog' || t === 'help' || t === 'app';
     b.classList.toggle('hidden', !allowed);
   });
-  if (noSub && activeTab !== 'profile' && activeTab !== 'changelog') goTab('profile');
+  if (noSub && activeTab !== 'profile' && activeTab !== 'changelog' && activeTab !== 'help' && activeTab !== 'app') goTab('profile');
   updateScanBtn();
   // DEMO/LIVE: замок для тарифов ниже PRO.
   const locked = tier < 2;
@@ -931,7 +932,7 @@ function renderJournal() {
     return '<tr class="jrow-sel' + (sel ? ' sel' : '') + '" data-k="' + esc(k) + '" data-i="' + i + '">' +
       '<td><input type="checkbox" class="jchk"' + (sel ? ' checked' : '') + ' data-sel="' + esc(k) + '"></td>' +
       '<td class="mono">' + esc(new Date(t.closedAt || t.openedAt).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })) + '</td>' +
-      '<td><b>' + esc(t.symbol) + '</b></td>' +
+      '<td><b>' + esc(t.symbol) + '</b>' + (t.rank ? ' <span class="rank-badge">' + esc(t.rank) + '</span>' : '') + '</td>' +
       '<td><span class="dir ' + (t.side === 'Buy' ? 'long' : 'short') + '">' + (t.side === 'Buy' ? 'LONG' : 'SHORT') + '</span></td>' +
       '<td class="mono ' + (pnl >= 0 ? 'pos' : 'negc') + '">' + (t.closedAt ? signed(pnl) : 'OPEN') + '</td>' +
       '<td class="mono mut">' + esc(t.entry) + ' → ' + esc(t.exit ?? '—') + '</td>' +
@@ -1812,3 +1813,74 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (token) showTerminal();
   else await tryTelegramAuth();
 });
+
+const PRESETS = {
+  safe: { zEntry: 2.75, zMax: 4, zWindow: 48, btcMoveMax: 0.01, regimeMaxPhi: 0.9, btcTrendMax: 0.03, note: 'Осторожно: сигналов мало, но они сильнее; BTC-фильтры строже.' },
+  bal: { zEntry: 2.5, zMax: 4, zWindow: 48, btcMoveMax: 0.012, regimeMaxPhi: 0.95, btcTrendMax: 0.04, note: 'Баланс: значения по умолчанию.' },
+  more: { zEntry: 2.25, zMax: 4.5, zWindow: 36, btcMoveMax: 0.015, regimeMaxPhi: 0.95, btcTrendMax: 0.04, note: 'Больше сигналов: порог ниже, фильтры мягче, качество сделок ниже.' }
+};
+function applyPreset(key) {
+  const p = PRESETS[key]; if (!p) return;
+  setSetting({ zEntry: p.zEntry, zMax: p.zMax, zWindow: p.zWindow, btcMoveMax: p.btcMoveMax, regimeMaxPhi: p.regimeMaxPhi, btcTrendMax: p.btcTrendMax }, null, 'Пресет применён');
+  const n = el('presetNote'); if (n) n.textContent = p.note;
+}
+document.querySelectorAll('[data-preset]').forEach((b) => { b.onclick = () => applyPreset(b.dataset.preset); });
+
+/* ===== Промокоды ===== */
+let promoAdminLoaded = false;
+function promoCalc() {
+  const sel = el('promoPlan'); const pl = (admState.plans || []).find((p) => p.planName === (sel && sel.value));
+  const pct = Math.min(100, Math.max(0, Number(el('promoPct').value) || 0));
+  const box = el('promoCalc'); if (!box) return;
+  if (!pl) { box.textContent = ''; return; }
+  const price = Number(pl.priceRUB || 0), fin = Math.round(price * (100 - pct)) / 100;
+  box.textContent = 'Цена ' + price + ' ₽ → со скидкой ' + pct + '%: ' + fin + ' ₽' + (pct >= 100 ? ' (тариф выдаётся бесплатно)' : '');
+}
+async function loadPromoTab() {
+  if (!promoAdminLoaded) { await detectAdmin(); promoAdminLoaded = true; }
+  const sup = !!admState.isSuper;
+  el('promoAdmin').classList.toggle('hidden', !sup);
+  el('promoList').classList.toggle('hidden', !sup);
+  if (!sup) return;
+  const plans = admState.plans || [];
+  el('promoPlan').innerHTML = plans.map((p) => '<option value="' + esc(p.planName) + '">' + esc(p.planName) + ' — ' + esc(p.priceRUB) + ' ₽</option>').join('');
+  promoCalc(); loadPromos();
+}
+async function loadPromos() {
+  const r = await apiJson('/api/admin/promos');
+  const box = el('promoRows'); if (!box) return;
+  if (!r.ok || !Array.isArray(r.data) || !r.data.length) { box.innerHTML = '<div class="note">Пока нет кодов</div>'; return; }
+  box.innerHTML = r.data.map((p) =>
+    '<div style="padding:8px 0;border-top:1px solid var(--line)"><div class="row between" style="gap:8px"><b class="mono" style="font-size:12px;word-break:break-all">' + esc(p.code) + '</b>' +
+    '<span class="row" style="gap:6px;flex-wrap:nowrap"><button class="chip" data-pc="copy" data-c="' + esc(p.code) + '" type="button">Копия</button><button class="chip" data-pc="del" data-id="' + esc(p.id) + '" type="button">✕</button></span></div>' +
+    '<div class="note">' + esc(p.plan || '—') + ' · -' + esc(p.discount) + '% · ' + esc(p.usedCount) + '/' + esc(p.maxUses) + ' · до ' + new Date(p.expiresAt).toLocaleDateString('ru-RU') + ' · ' + (p.active ? '🟢 активен' : '⚪ неактивен') + '</div></div>').join('');
+}
+function bindPromo() {
+  const pr = el('btnPromoRedeem'); if (!pr) return;
+  pr.onclick = async () => {
+    const code = el('promoCodeInp').value.trim();
+    if (!code) { el('promoMsg').textContent = 'Введите промокод'; return; }
+    pr.disabled = true;
+    const r = await apiJson('/api/promo/redeem', { code });
+    pr.disabled = false;
+    el('promoMsg').textContent = r.ok ? r.data.message : ((r.data && r.data.error) || 'Ошибка');
+    el('promoMsg').className = 'note ' + (r.ok ? 'pos' : 'negc');
+    if (r.ok) { el('promoCodeInp').value = ''; try { refreshState && refreshState(); } catch (e) { } }
+  };
+  el('promoPlan').onchange = promoCalc; el('promoPct').oninput = promoCalc;
+  document.querySelectorAll('#promoPctChips .chip').forEach((c) => { c.onclick = () => { el('promoPct').value = c.dataset.p; promoCalc(); }; });
+  el('btnPromoCreate').onclick = async () => {
+    const body = { planName: el('promoPlan').value, discountPercent: Number(el('promoPct').value), maxUses: Number(el('promoUses').value) || 1, validDays: Number(el('promoDays').value) || 30 };
+    const r = await apiJson('/api/admin/promos', body);
+    if (!r.ok) { toast((r.data && r.data.error) || 'Ошибка'); return; }
+    el('promoNew').textContent = r.data.code;
+    try { navigator.clipboard.writeText(r.data.code); toast('Код создан и скопирован'); } catch (e) { toast('Код создан'); }
+    loadPromos();
+  };
+  el('promoRows').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-pc]'); if (!b) return;
+    if (b.dataset.pc === 'copy') { try { navigator.clipboard.writeText(b.dataset.c); toast('Скопировано'); } catch (x) { } }
+    else if (b.dataset.pc === 'del') { const r = await apiJson('/api/admin/promos/' + b.dataset.id, undefined, 'DELETE'); if (r.ok) loadPromos(); }
+  });
+}
+bindPromo();

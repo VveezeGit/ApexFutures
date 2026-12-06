@@ -126,6 +126,33 @@ public static class AdminEndpoints
             return Results.Ok(log);
         });
 
+        // Промокоды: только суперпользователь
+        group.MapGet("/promos", async (ClaimsPrincipal p, SubscriptionService subs, CancellationToken ct) =>
+        {
+            if (await RequireAsync(p, subs, UserRole.SuperAdmin, ct) is null) return Results.Forbid();
+            return Results.Ok(await subs.ListPromosAsync(ct));
+        });
+        group.MapPost("/promos", async (ClaimsPrincipal p, SubscriptionService subs, CreatePromoRequest req, CancellationToken ct) =>
+        {
+            if (await RequireAsync(p, subs, UserRole.SuperAdmin, ct) is null) return Results.Forbid();
+            var (ok, message, code) = await subs.CreateGeneratedPromoAsync(req.PlanName ?? "", req.DiscountPercent, req.MaxUses ?? 1, req.ValidDays ?? 30, ct);
+            return ok ? Results.Ok(new { message, code }) : Results.BadRequest(new { error = message });
+        });
+        group.MapDelete("/promos/{id:long}", async (ClaimsPrincipal p, SubscriptionService subs, long id, CancellationToken ct) =>
+        {
+            if (await RequireAsync(p, subs, UserRole.SuperAdmin, ct) is null) return Results.Forbid();
+            return await subs.DeletePromoAsync(id, ct) ? Results.Ok(new { message = "Удалён" }) : Results.NotFound(new { error = "Не найден" });
+        });
+
+        // Активация промокода: любой вошедший пользователь
+        app.MapPost("/api/promo/redeem", async (ClaimsPrincipal p, SubscriptionService subs, RedeemPromoRequest req, CancellationToken ct) =>
+        {
+            var rawId = p.FindFirstValue(ClaimTypes.NameIdentifier) ?? p.FindFirstValue("sub");
+            if (!long.TryParse(rawId, out var userId)) return Results.Unauthorized();
+            var (ok, message) = await subs.RedeemPromoAsync(userId, req.Code, ct);
+            return ok ? Results.Ok(new { message }) : Results.BadRequest(new { error = message });
+        }).RequireAuthorization().RequireRateLimiting("keys");
+
         return group;
     }
 
@@ -141,3 +168,5 @@ public static class AdminEndpoints
 public sealed record GrantPlanRequest(string? TargetUser, string PlanName, long? UserId = null);
 public sealed record RevokePlanRequest(long UserId);
 public sealed record SetRoleRequest(long UserId, string Role);
+public sealed record CreatePromoRequest(string? PlanName, decimal DiscountPercent, int? MaxUses = null, int? ValidDays = null);
+public sealed record RedeemPromoRequest(string? Code);

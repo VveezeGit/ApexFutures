@@ -362,4 +362,114 @@ public sealed class SubscriptionService
         await db.SaveChangesAsync(ct);
         return (true, $"🎟 Промокод создан: `{code}` (тариф {plan.PlanName}, скидка {discountPct}%, активаций: {maxUses})");
     }
+
+    // ---------- Промокоды v1.1: #APEX-PROMO + 14 символов (буквы и цифры) ----------
+
+    private const string PromoAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    private const string PromoPrefix = "#APEX-PROMO";
+
+    private static string NormalizePromo(string? code)
+    {
+        var c = (code ?? "").Trim().ToUpperInvariant().Replace(" ", "");
+        if (c.Length > 0 && c[0] != '#') c = "#" + c;
+        return c;
+    }
+
+    public async Task<(bool Ok, string Message, string? Code)> CreateGeneratedPromoAsync(
+        string planName, decimal discountPct, int maxUses, int validDays, CancellationToken ct = default)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var plan = await db.SubscriptionPlans.FirstOrDefaultAsync(p => p.PlanName.ToLower() == planName.Trim().ToLower(), ct);
+        if (plan is null) return (false, $"Тариф '{planName}' не найден", null);
+        if (discountPct is < 1m or > 100m) return (false, "Скидка: от 1 до 100%", null);
+
+        string code;
+        do
+        {
+            var chars = new char[14];
+            for (var i = 0; i < chars.Length; i++)
+                chars[i] = PromoAlphabet[RandomNumberGenerator.GetInt32(PromoAlphabet.Length)];
+            code = PromoPrefix + new string(chars);
+        } while (await db.PromoCodes.AnyAsync(x => x.Code == code, ct));
+
+        db.PromoCodes.Add(new PromoCode
+        {
+            Code = code,
+            ParentPlanId = plan.Id,
+            DiscountPercent = Math.Round(discountPct, 2),
+            MaxUses = Math.Clamp(maxUses, 1, 100000),
+            ExpiresAt = DateTime.UtcNow.AddDays(Math.Clamp(validDays, 1, 3650))
+        });
+        await db.SaveChangesAsync(ct);
+        return (true, $"Промокод создан: {code}", code);
+    }
+
+    public async Task<object[]> ListPromosAsync(CancellationToken ct = default)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var rows = await db.PromoCodes.AsNoTracking().Include(x => x.ParentPlan)
+            .OrderByDescending(x => x.Id).Take(200).ToListAsync(ct);
+        return rows.Select(x => (object)new
+        {
+            x.Id, x.Code, plan = x.ParentPlan?.PlanName, discount = x.DiscountPercent,
+            x.MaxUses, x.UsedCount, x.ExpiresAt, active = x.IsActive
+        }).ToArray();
+    }
+
+    public async Task<bool> DeletePromoAsync(long id, CancellationToken ct = default)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var promo = await db.PromoCodes.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (promo is null) return false;
+        db.PromoCodes.Remove(promo);
+        await db.SaveChangesAsync(ct);
+        return true;
+    }
+
+    public async Task<(bool Ok, string Message)> RedeemPromoAsync(long userId, string? rawCode, CancellationToken ct = default)
+    {
+        var code = NormalizePromo(rawCode);
+        if (code.Length < 6) return (false, "Введите промокод");
+
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var promo = await db.PromoCodes.Include(x => x.ParentPlan).FirstOrDefaultAsync(x => x.Code == code, ct);
+        if (promo?.ParentPlan is null) return (false, "Промокод не найден");
+        if (promo.ExpiresAt <= DateTime.UtcNow) return (false, "Срок действия промокода истёк");
+        if (promo.UsedCount >= promo.MaxUses) return (false, "Промокод уже использован");
+
+        var already = await db.AuditLogs.AnyAsync(a => a.Action == "promo" && a.ActorUserId == userId && a.Details.StartsWith(code), ct);
+        if (already) return (false, "Вы уже активировали этот промокод");
+
+        var user = await db.Users.FirstOrDefaultAsync(u => u.Id == userId, ct);
+        if (user is null) return (false, "Пользователь не найден");
+
+        // атомарно занимаем активацию (защита от гонки)
+        var taken = await db.PromoCodes.Where(x => x.Id == promo.Id && x.UsedCount < x.MaxUses)
+            .ExecuteUpdateAsync(u => u.SetProperty(x => x.UsedCount, x => x.UsedCount + 1), ct);
+        if (taken == 0) return (false, "Промокод уже использован");
+
+        var plan = promo.ParentPlan;
+        var pct = promo.DiscountPercent;
+        var finalPrice = Math.Round(plan.PriceRUB * (100m - pct) / 100m, 2);
+
+        if (pct >= 100m)
+        {
+            var (ok, msg) = await GrantCoreAsync(db, 0, user, plan.PlanName, ct);
+            db.AuditLogs.Add(new AuditLog { ActorUserId = userId, Action = "promo", TargetUserId = userId, Details = $"{code} 100% {plan.PlanName}" });
+            await db.SaveChangesAsync(ct);
+            return ok ? (true, $"🎉 Промокод активирован: тариф {plan.PlanName} выдан бесплатно") : (false, msg);
+        }
+
+        db.AuditLogs.Add(new AuditLog
+        {
+            ActorUserId = userId, Action = "promo", TargetUserId = userId,
+            Details = $"{code} -{pct}% {plan.PlanName} к оплате {finalPrice} RUB"
+        });
+        await db.SaveChangesAsync(ct);
+        return (true, $"✅ Скидка {pct}% на тариф {plan.PlanName}: к оплате {finalPrice} ₽ вместо {plan.PriceRUB} ₽. Сообщите администратору код {code}, чтобы он выдал тариф по этой цене.");
+    }
 }
