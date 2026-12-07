@@ -358,8 +358,10 @@
       border-right:none;border-top:1px solid var(--line);
     }
     .sidebar-brand,.dock-actions{display:none}
-    .nav-list{flex-direction:row;gap:2px;overflow:visible}
-    .nav-btn{flex:1;flex-direction:column;gap:3px;padding:7px 2px;font-size:9.5px;justify-content:center}
+    .sidebar{min-width:0;overflow:hidden}
+    .nav-list{flex-direction:row;gap:2px;overflow-x:auto;overflow-y:hidden;min-width:0;width:100%;-webkit-overflow-scrolling:touch;scroll-snap-type:x proximity;scrollbar-width:none}
+    .nav-list::-webkit-scrollbar{display:none}
+    .nav-btn{flex:0 0 auto;min-width:64px;scroll-snap-align:center;flex-direction:column;gap:3px;padding:7px 8px;font-size:9.5px;justify-content:center}
     .nav-btn i{font-size:17px;width:auto}
     .nav-btn .lg{display:none}
     .nav-btn .sh{display:block}
@@ -1017,6 +1019,8 @@ html.lite body{background:var(--bg)!important}html.lite body::before{display:non
             <li><b>Быстрые пресеты фильтров.</b> «Осторожно», «Баланс», «Больше сигналов»: одним нажатием выставляют все Z-фильтры.</li>
             <li><b>Честная метка радара.</b> Вместо «готов к входу» теперь «близко к порогу (2.36 из 2.5) · ждём разворот».</li>
             <li><b>Дневной лимит убытка.</b> Выключен по умолчанию; включается переключателем в блоке «Риск и фиксация» (если он есть в сборке).</li>
+            <li><b>Нижнее меню на телефоне.</b> Панель вкладок больше не вылезает за экран: теперь она прокручивается пальцем вбок, активная вкладка центрируется.</li>
+            <li><b>Статистика без тестовых сделок.</b> Тестовые сигналы PAPER и сделки, прерванные перезапуском, не учитываются в статистике, но остаются в журнале.</li>
             <li><b>Исправление на телефоне.</b> Окно ввода пароля и ключей больше не уходит под клавиатуру.</li>
           </ul>
         </div>

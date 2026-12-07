@@ -1102,3 +1102,12 @@
   var cur = 'full'; try { cur = localStorage.getItem('apex-perf') === 'lite' ? 'lite' : 'full'; } catch (e) { }
   setPerf(cur);
 })();
+
+
+(function () {
+  var nav = document.querySelector('.nav-list'); if (!nav) return;
+  nav.addEventListener('click', function (e) {
+    var b = e.target.closest('.nav-btn'); if (!b) return;
+    setTimeout(function () { try { b.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' }); } catch (_) { } }, 50);
+  });
+})();

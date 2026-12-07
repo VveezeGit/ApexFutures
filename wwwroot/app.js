@@ -69,7 +69,7 @@ let state = {
 let trades = [];
 let analyticsModeFilter = 'all';
 // Сделки, закрытые из-за перезапуска сервера, — не торговый результат, в статистику не входят.
-const isAborted = (t) => String(t.reason || '').includes('прервана перезапуском');
+const isAborted = (t) => { const r = String(t.reason || ''); return r.includes('прервана перезапуском') || r.includes('[TEST]'); };
 let journal = { q: '', side: 'all', mode: 'all', sort: 'date_desc', filterPnl: 'all', selected: new Set() };
 let savedViews = [];
 try { savedViews = JSON.parse(localStorage.getItem('apex_views') || '[]'); } catch { savedViews = []; }
