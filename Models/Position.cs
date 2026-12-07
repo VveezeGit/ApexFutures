@@ -10,6 +10,8 @@ public sealed class Position
     public decimal StopLoss { get; set; }
     public decimal TakeProfit { get; set; }
     public string Rank { get; set; } = "A";
+    /// <summary>β, зафиксированная при входе (null — старые позиции).</summary>
+    public double? Beta { get; set; }
     public string Reason { get; set; } = string.Empty;
     public int Confidence { get; set; }
     public DateTime OpenedAt { get; set; }

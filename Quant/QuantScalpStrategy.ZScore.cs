@@ -13,6 +13,8 @@ public sealed partial class QuantScalpStrategy
 
     /// <summary>Выход по возврату: |Z| не выше этого значения. Единый для live и бэктеста.</summary>
     public const double ZExitBand = 0.2;
+    /// <summary>Порог «мягкого» выхода по Z: за средней (−0.25), чтобы не резать профит до тейка (аудит v9).</summary>
+    public const double ZSoftExit = -0.25;
 
     /// <summary>
     /// Уровень «срыва» связи с BTC. Должен лежать строго выше максимального входного |Z| (ZMax), иначе сделки с |Z| между
@@ -27,7 +29,12 @@ public sealed partial class QuantScalpStrategy
     /// доля движения альта, которая объясняется самим BTC — стандартный подход парного арбитража.
     /// </summary>
     private static bool FillSpread(ReadOnlySpan<Candle> alt, ReadOnlySpan<Candle> btc, int count, bool betaAdjust, Span<double> spread)
+        => FillSpread(alt, btc, count, betaAdjust, spread, null, out _);
+
+    /// <summary>fixedBeta — β, зафиксированная при входе (не пересчитывается в открытой сделке, аудит v9 п.3).</summary>
+    private static bool FillSpread(ReadOnlySpan<Candle> alt, ReadOnlySpan<Candle> btc, int count, bool betaAdjust, Span<double> spread, double? fixedBeta, out double betaUsed)
     {
+        betaUsed = 1.0;
         if (btc.IsEmpty || alt.Length < count || count < 8) return false;
         Span<double> la = stackalloc double[count];
         Span<double> lb = stackalloc double[count];
@@ -41,7 +48,8 @@ public sealed partial class QuantScalpStrategy
             lb[k] = Math.Log((double)btc[j].Close);
         }
         var beta = 1.0;
-        if (betaAdjust)
+        if (betaAdjust && fixedBeta is { } fb) beta = fb;
+        else if (betaAdjust)
         {
             double sxy = 0, sxx = 0;
             for (var i = 1; i < count; i++)
@@ -53,18 +61,19 @@ public sealed partial class QuantScalpStrategy
             }
             if (sxx > 0) beta = Math.Clamp(sxy / sxx, 0.3, 2.5);
         }
+        betaUsed = beta;
         for (var k = 0; k < count; k++) spread[k] = la[k] - beta * lb[k];
         return true;
     }
 
-    public static bool TryGetCurrentZScore(ReadOnlySpan<Candle> ltf, ReadOnlySpan<Candle> btcLtf, out double zNow, int window = 48, bool betaAdjust = false)
+    public static bool TryGetCurrentZScore(ReadOnlySpan<Candle> ltf, ReadOnlySpan<Candle> btcLtf, out double zNow, int window = 48, bool betaAdjust = false, double? fixedBeta = null)
     {
         zNow = double.NaN;
         var zw = Math.Clamp(window, ZWindowMin, ZWindowMax);
         if (btcLtf.IsEmpty || ltf.Length < zw) return false;
 
         Span<double> ratio = stackalloc double[zw];
-        if (!FillSpread(ltf, btcLtf, zw, betaAdjust, ratio)) return false;
+        if (!FillSpread(ltf, btcLtf, zw, betaAdjust, ratio, fixedBeta, out _)) return false;
 
         zNow = ZScoreOf(ratio);
         return !double.IsNaN(zNow);
@@ -104,7 +113,7 @@ public sealed partial class QuantScalpStrategy
 
         // Синхронизация по времени: отношение alt/BTC для последних zw+1 свечей.
         Span<double> ratio = stackalloc double[zw + 1];
-        if (!FillSpread(hist, btcLtf, zw + 1, cfg.BetaAdjust, ratio)) return null;
+        if (!FillSpread(hist, btcLtf, zw + 1, cfg.BetaAdjust, ratio, null, out var betaEntry)) return null;
 
         var zNow = ZScoreOf(ratio.Slice(1, zw));
         var zPrev = ZScoreOf(ratio.Slice(0, zw));
@@ -131,8 +140,8 @@ public sealed partial class QuantScalpStrategy
         var deepPrev = Math.Abs(zPrev) >= zEntry + 0.3;
         var bullBounce = zDelta >= 0.08 || (deepPrev && zNow > zPrev && zDelta >= 0.05);
         var bearBounce = zDelta >= 0.08 || (deepPrev && zNow < zPrev && zDelta >= 0.05);
-        var bull = zNow <= -zEntry && zNow > zPrev && bullBounce && bullCandle;
-        var bear = zNow >= zEntry && zNow < zPrev && bearBounce && bearCandle;
+        var bull = zNow <= -zEntry && zNow > zPrev && bullBounce;
+        var bear = zNow >= zEntry && zNow < zPrev && bearBounce;
         if (bull == bear) return null;
 
         // Защита от импульса BTC за последние 3 свечи — теперь НАПРАВЛЕННАЯ. Mean reversion торгует против
@@ -175,7 +184,7 @@ public sealed partial class QuantScalpStrategy
             return null;
 
         // Фактический стоп (структурный, не уже минимального) считаем ДО проверки MinReversionToRisk.
-        var structSl = bull ? curr.Low - atr * 0.3m : curr.High + atr * 0.3m;
+        var structSl = bull ? curr.Low - atr * 0.6m : curr.High + atr * 0.6m;
         var actualStopDist = Math.Max(minStopDist, Math.Abs(curr.Close - structSl));
         if (cfg.MinReversionToRisk > 0m && revPct / (double)(actualStopDist / curr.Close) < (double)cfg.MinReversionToRisk) return null;
 
@@ -251,6 +260,7 @@ public sealed partial class QuantScalpStrategy
 
         var sig = BuildSignal(symbol, bull, curr.Close, structSl, minStopDist, atr, zCfg, score, reasons);
         if (sig is null) return null;
+        if (cfg.BetaAdjust) sig = sig with { Beta = betaEntry };
         // PatternFamily попадает в отчёт бэктеста (секции «Паттерны» и «Контекст SMC»).
         var family = hasPattern ? "ZScore·" + CandlePatterns.Label(pattern) : "ZScore";
         return new DetailedSignal(sig, family, hasFvg, hasSweep);
@@ -285,15 +295,18 @@ public sealed partial class QuantScalpStrategy
         return Math.Sqrt(v / n);
     }
 
+    /// <summary>Несмещённый Z: среднее и σ считаются по окну БЕЗ текущей свечи (аудит v9, п.2).</summary>
     private static double ZScoreOf(ReadOnlySpan<double> w)
     {
         var n = w.Length;
+        if (n < 4) return double.NaN;
+        var m = n - 1;
         double mean = 0;
-        for (var i = 0; i < n; i++) mean += w[i];
-        mean /= n;
+        for (var i = 0; i < m; i++) mean += w[i];
+        mean /= m;
         double v = 0;
-        for (var i = 0; i < n; i++) v += (w[i] - mean) * (w[i] - mean);
-        var sd = Math.Sqrt(v / n);
+        for (var i = 0; i < m; i++) v += (w[i] - mean) * (w[i] - mean);
+        var sd = Math.Sqrt(v / m);
         return sd > 0 ? (w[n - 1] - mean) / sd : double.NaN;
     }
 }

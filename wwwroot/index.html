@@ -505,7 +505,7 @@ html.lite body{background:var(--bg)!important}html.lite body::before{display:non
     <button class="nav-btn" data-tab="app" type="button"><i>🛠</i><span class="lg">Настройки</span><span class="sh">Настр.</span></button>
     <button class="nav-btn" data-tab="help" type="button"><i>❔</i><span class="lg">Справка</span><span class="sh">Справка</span></button>
     <button class="nav-btn" data-tab="changelog" type="button"><i>📜</i><span class="lg">Обновления</span><span class="sh">Обновл.</span><em class="nav-pill">1.1 ЗБТ</em></button>
-    <button class="nav-btn" data-tab="profile" type="button"><i>👤</i><span class="lg">Профиль и API</span><span class="sh">Профиль</span></button>
+    <button class="nav-btn" data-tab="profile" type="button"><i>👤</i><span class="lg">Профиль и API</span><span class="sh">Профиль</span><b id="profBang" class="hidden" style="margin-left:4px;color:#fff;background:#2ecc71;border-radius:50%;width:16px;height:16px;line-height:16px;font-size:11px;text-align:center;display:inline-block">!</b></button>
   </nav>
   <div class="dock-actions">
     <button class="btn" id="soundBtn" type="button" style="flex:1">🔊</button>
@@ -607,7 +607,7 @@ html.lite body{background:var(--bg)!important}html.lite body::before{display:non
               <button type="button" data-mode="DEMO">🧪 DEMO</button>
               <button type="button" data-mode="LIVE">💰 LIVE</button>
             </div>
-            <div class="lock-plate hidden" id="modeLockPlate">🔒 DEMO и LIVE — с тарифа PRO
+            <div class="lock-plate hidden" id="modeLockPlate">🔒 Реальный счёт (LIVE) — с тарифа BEGINNER, DEMO — с любым тарифом
               <div style="margin-top:6px"><button class="chip" id="modeLockGo" type="button">Посмотреть тарифы</button></div>
             </div>
             <div class="seg" id="segMaker">
@@ -790,7 +790,7 @@ html.lite body{background:var(--bg)!important}html.lite body::before{display:non
                 <button class="chip active" data-pct="5" type="button">Баланс (5%)</button>
                 <button class="chip" data-pct="10" type="button">Разгон (10%)</button>
               </div>
-              <div class="note" style="margin-bottom:8px" id="paceHint">Ставки по рангам: SS 1.5% · S+ 1.2% · A 1.0% · B 0.8% · C 0.5% бюджета.</div>
+              <div class="note" style="margin-bottom:8px" id="paceHint">Ставки по рангам: ZN ×1.75 · SS ×1.5 · S+ ×1.25 · S ×1.0 · A ×0.75 от базовой.</div>
               <div class="note" style="margin-bottom:6px" id="budgetInfo">Бюджет — · PnL с момента сброса —</div>
               <div class="note" id="paperBalance" style="margin-bottom:10px"></div>
             </div>
@@ -826,11 +826,11 @@ html.lite body{background:var(--bg)!important}html.lite body::before{display:non
           <div class="card">
             <div class="label">Минимальный ранг</div>
             <div class="chips" id="rankChips">
+              <button class="chip" data-r="ZN" type="button">ZN</button>
               <button class="chip" data-r="SS" type="button">SS</button>
               <button class="chip" data-r="S+" type="button">S+</button>
-              <button class="chip" data-r="A" type="button">A</button>
-              <button class="chip active" data-r="B" type="button">B</button>
-              <button class="chip" data-r="C" type="button">C</button>
+              <button class="chip" data-r="S" type="button">S</button>
+              <button class="chip active" data-r="A" type="button">A</button>
             </div>
           </div>
 
@@ -983,7 +983,7 @@ html.lite body{background:var(--bg)!important}html.lite body::before{display:non
               <div><b>R:R.</b> Во сколько раз цель больше риска. 1:1.2 — рискуете 1, берёте 1.2. Больше R:R — прибыль крупнее, но цель достигается реже.</div>
               <div><b>Частичная фиксация.</b> Когда цена прошла часть пути (например 0.75R), бот закрывает долю позиции (50%) и фиксирует прибыль, остаток держит до цели. «Стоп в безубыток» после этого переносит стоп на вход: остаток уже не принесёт убыток.</div>
               <div><b>Авто-риск.</b> Вы задаёте бюджет (сколько готовы потерять всего, например 20$). Ставка на сделку считается сама: 3% осторожно, 5% баланс, 10% разгон. Сильным рангам ставка больше. Бюджет потерян — сканер останавливается. <b>Ручной</b> — сумму риска на сделку задаёте сами.</div>
-              <div><b>Ранг (B, A, S+, SS).</b> Оценка качества сигнала. Мин. ранг B — берёт почти всё; A — только хорошие; S+ — редкие и сильные.</div>
+              <div><b>Ранг (ZN, SS, S+, S, A).</b> Оценка качества сигнала. ZN — самый сильный и редкий, SS — очень сильный, S+ — сильный, S — хороший, A — минимально допустимый. Мин. ранг A берёт все допустимые; S+ и выше — только лучшие.</div>
               <div><b>Таймфреймы.</b> 1h+15m — медленно, сигналов мало. 15m+5m — золотая середина. 5m+1m — быстро, много шума и комиссий.</div>
               <div><b>Авто / Ручной вход.</b> Авто — бот сам открывает сделки. Ручной — сигнал приходит в очередь и в Telegram с кнопками «Принять / Пропустить».</div>
               <div><b>PAPER / DEMO / LIVE.</b> PAPER — виртуально, на биржу ничего не уходит (для проверки). DEMO — демо-счёт Bybit. LIVE — настоящие деньги. Начинайте с PAPER.</div>
@@ -1011,7 +1011,10 @@ html.lite body{background:var(--bg)!important}html.lite body::before{display:non
         <div class="ver-card latest">
           <div class="row between"><b>1.1 ЗБТ — Ранги с реальным смыслом, справка и пресеты</b><span class="pill green">Актуально</span></div>
           <ul class="ver-list">
-            <li><b>Новые ранги сигналов.</b> B / A / S+ / SS считаются по глубине Z, силе разворота, скорости возврата (phi) и запасу хода до стопа. Объём, стакан, паттерны и фандинг дают ограниченный бонус (до +12). Любой сигнал, прошедший фильтры, получает минимум B. Эффективность рангов смотрите в таблице «по рангам» на вкладке «Аналитика и тест».</li>
+            <li><b>Аудит v9 (по бэктестам).</b> Z-Score несмещённый: среднее и σ считаются без текущей свечи. Тайм-стоп 8 → 15 свечей. «Z вернулся к 0» теперь выходит за средней (−0.25), а не на 0.2. Фильтр «ход к среднему / стоп» по умолчанию 0.8. Стоп за экстремумом 0.3 → 0.6 ATR. Убрано требование закрытия всей свечи против импульса. После закрытия позиции нет перезахода на той же свече. β спреда фиксируется при входе и не пересчитывается в сделке. Бэктест: лимитка maker считается исполненной только при пробое на 0.05%. Частичная фиксация по умолчанию 0 (как в LIVE). Сверка позиций с биржей защищена блокировкой по символу. SQLite: таймаут блокировки 5 с. ВАЖНО: пресеты подбирались на старом Z — перезапустите бэктест, пороги могут стать мягче.</li>
+            <li><b>Новые тарифы.</b> START (1 д, 39 ₽: PAPER/DEMO, «Ядро 1h»), BEGINNER (3 д, 89 ₽: настройки, реальный счёт, 2 стратегии), STARTUP (7 д, 159 ₽: все стратегии, полная тема), STARTUP+ (10 д, 209 ₽: защита от слива за день, фильтры разворота), EXPERT (30 д, 359 ₽: всё), INSANE (90 д, 800 ₽), CRAZY (360 д, 2500 ₽). Безлимит теперь UNSTOPPABLE — админы и суперпользователь получают его автоматически. Недоступное закрыто замком; DEMO/LIVE, настройки, глубокие параметры, дневной лимит и частичный фикс проверяются и на сервере.</li>
+            <li><b>Оплата переводом в интерфейсе.</b> Профиль → тариф → промокод (необязательно) → номер для перевода (пока тестовый) → «Подтвердить оплату». Суперпользователь получает уведомление и список заявок, проверяет и выдаёт тариф; у пользователя в профиле загорается зелёный «!».</li>
+            <li><b>Новые ранги сигналов.</b> ZN / SS / S+ / S / A считаются по глубине Z, силе разворота, скорости возврата (phi) и запасу хода до стопа. Объём, стакан, паттерны и фандинг дают ограниченный бонус (до +12). Любой сигнал, прошедший фильтры, получает минимум B. Эффективность рангов смотрите в таблице «по рангам» на вкладке «Аналитика и тест».</li>
             <li><b>Ранг в журнале сделок.</b> Бейдж ранга рядом с названием пары (у старых сделок может отсутствовать).</li>
             <li><b>Вкладка «Настройки».</b> Режим оформления «ПОЛНАЯ ТЕМА / УПРОЩЁННАЯ ТЕМА»: упрощённая отключает фоновый график, анимации, размытие и волну смены темы для слабых устройств. Выбор запоминается на устройстве. Сюда же перенесены промокоды и панель администратора.</li>
             <li><b>Промокоды.</b> Суперпользователь выбирает тариф и процент скидки, система создаёт код #APEX-PROMO + 14 символов (буквы и цифры), задаёт число активаций и срок, видит список и может удалить код. Любой пользователь активирует код: 100% сразу выдаёт тариф, меньшая скидка показывает цену к оплате. Один код нельзя активировать дважды одним человеком; активации пишутся в журнал действий.</li>
@@ -1022,6 +1025,8 @@ html.lite body{background:var(--bg)!important}html.lite body::before{display:non
             <li><b>Дневной лимит убытка.</b> Выключен по умолчанию; включается переключателем в блоке «Риск и фиксация» (если он есть в сборке).</li>
             <li><b>Ранги по данным бэктестов.</b> Глубина |Z| в ранге теперь считается по абсолютным значениям: 3.0–3.5 даёт максимум, ниже 2.6 — ноль; «мало хода до среднего» (&lt;0.6R) снижает ранг. В бэктестах ранг S+ при |Z|&lt;3.0 терял −34.8R, а при |Z|≥3.0 давал +12.2R, то есть решала глубина Z, а не ранг.</li>
             <li><b>Пресет «Ядро (бэктест)».</b> |Z| 3.0–3.5, ранг S+, жёсткий phi 0.82, стакан и RSI включены. Аналог бэктеста №4. Предупреждение про младшие таймфреймы на вкладке «Стратегия».</li>
+            <li><b>Исправление пресетов.</b> После выбора стратегии экран настроек сразу показывает новые значения, а не старые до обновления. Отчёт бэктеста на экране остаётся от прошлых настроек: после смены стратегии его нужно запустить заново.</li>
+            <li><b>Новая лестница рангов.</b> ZN (сильнейший, ≥95 баллов) → SS (≥85) → S+ (≥75) → S (≥65) → A (≥55). Ранги B и C удалены: слабые сигналы (&lt;55) теперь вообще не торгуются. Множители ставки в авто-риске: ZN ×1.75, SS ×1.5, S+ ×1.25, S ×1.0, A ×0.75. Старые настройки «B/C» автоматически считаются как «A».</li>
             <li><b>Переключатель стратегий.</b> Кнопки «Ядро 1h», «Ядро+ 1h», «🧪 15m+5m», «🧪 5m+1m» переключают сразу таймфрейм, пороги Z, фильтры и ранг. Две младшие стратегии экспериментальные и не проверены бэктестом.</li>
             <li><b>Плавная лента меню.</b> Нижнее меню на телефоне прокручивается свободно, без «прилипания» к кнопкам.</li>
             <li><b>Шапка и меню на телефоне.</b> Верхняя панель и нижнее меню теперь непрозрачные: контент больше не просвечивает сквозь них в Telegram.</li>
@@ -1146,6 +1151,20 @@ html.lite body{background:var(--bg)!important}html.lite body::before{display:non
             <div id="plansList">
               <div class="empty-state" style="padding:14px">Загрузка тарифов…</div>
             </div>
+            <div id="payNotice" class="hidden" style="margin-top:10px"></div>
+            <div id="payBox" class="hidden" style="margin-top:12px;padding:12px;border-radius:12px;background:rgba(255,255,255,.04)">
+              <div class="label">Оплата тарифа <b id="payPlan"></b></div>
+              <input class="inp" id="payPromo" placeholder="Промокод (необязательно)" autocomplete="off" style="margin:8px 0">
+              <div class="mono" id="payAmount" style="margin-bottom:8px"></div>
+              <div class="note">Оплата только переводом на номер:</div>
+              <div class="mono" id="payPhone" style="font-size:18px;margin:6px 0 10px"></div>
+              <button class="btn big" id="payConfirm" type="button" style="width:100%">Подтвердить оплату</button>
+              <div class="note" style="margin-top:8px">После подтверждения администратор проверит перевод и выдаст тариф — в профиле загорится зелёный «!».</div>
+            </div>
+          </div>
+          <div class="card hidden" id="payAdminCard">
+            <div class="card-head" style="margin-bottom:10px"><h2 class="big">Заявки на оплату</h2></div>
+            <div id="payAdminList"></div>
           </div>
 
         </div>

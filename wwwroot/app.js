@@ -59,7 +59,7 @@ let pendingSettingsPatch = {};
 
 let state = {
   isRunning: false, isAutoMode: true, liveMode: false, tradingMode: 'PAPER', useMakerEntry: false,
-  timeframePair: '1h + 15m', minRank: 'B', targetRr: 2.0,
+  timeframePair: '1h + 15m', minRank: 'A', targetRr: 2.0,
   wsConnected: false, lastTickSec: -1, mode: 'PAPER', hasKeys: false, hasLiveKeys: false, hasDemoKeys: false,
   tier: null, // 0 = нет подписки, 1 = START, 2 = PRO и выше (приходит из /api/state и /api/profile)
   filters: { orderBook: true, rsi: true },
@@ -352,7 +352,7 @@ function logout() {
 function goTab(tab) {
   activeTab = tab;
   UI.switchTab(tab);
-  if (tab === 'profile') { loadProfile(); loadPlans(); }
+  if (tab === 'profile') { loadProfile(); loadPlans(); setTimeout(payMarkSeen, 3500); }
   if (tab === 'analytics' || tab === 'journal') {
     refreshTrades().then(() => {
       if (activeTab === 'analytics') renderAnalytics();
@@ -704,24 +704,40 @@ function applyTierUi() {
   });
   if (noSub && activeTab !== 'profile' && activeTab !== 'changelog' && activeTab !== 'help' && activeTab !== 'app') goTab('profile');
   updateScanBtn();
-  // DEMO/LIVE: замок для тарифов ниже PRO.
-  const locked = tier < 2;
+  // Права тарифа (приходят с сервера; запасной расчёт — по номеру уровня)
+  const c = state.caps || {
+    live: tier >= 2, demo: tier >= 1, settings: tier >= 2, deep: tier >= 5, fullTheme: tier === 3 || tier >= 5,
+    dailyLimit: tier >= 4, reversal: tier >= 4,
+    presets: tier >= 3 ? ['core', 'core2', 'm15', 'm5', 'safe', 'bal', 'more'] : tier === 2 ? ['core', 'core2'] : tier === 1 ? ['core'] : []
+  };
+  const lockEl = (node, on, why) => { if (!node) return; node.classList.toggle('tier-locked', !!on); if (on) node.title = why; else node.removeAttribute('title'); };
   document.querySelectorAll('#segMode button').forEach((btn) => {
     const m = btn.dataset.mode;
-    if (m === 'DEMO' || m === 'LIVE') {
-      btn.classList.toggle('tier-locked', locked);
-      btn.title = locked ? 'Доступно с тарифа PRO' : '';
-    }
+    if (m === 'DEMO') lockEl(btn, !c.demo, 'Нужна подписка');
+    if (m === 'LIVE') lockEl(btn, !c.live, 'Реальный счёт — с тарифа BEGINNER');
   });
-  if (locked) show('modeLockPlate'); else hide('modeLockPlate');
+  if (!c.live) show('modeLockPlate'); else hide('modeLockPlate');
+  // Настройки: на START закрыто всё (кроме «Ядро 1h»); пресеты по тарифу
+  ['rankChips', 'filterChips', 'segRisk'].forEach((id) => lockEl(el(id) && el(id).closest('.card'), !c.settings, 'Настройки — с тарифа BEGINNER'));
+  document.querySelectorAll('[data-preset]').forEach((b) => lockEl(b, !(c.presets || []).includes(b.dataset.preset), 'Стратегия недоступна на вашем тарифе'));
+  // Глубокие настройки (Z-параметры и частичный фикс) — EXPERT+, фильтры разворота и дневной лимит — STARTUP+
+  ['zEntrySel', 'zMaxSel', 'zWindowSel'].forEach((id) => lockEl(el(id) && el(id).closest('label'), !c.deep, 'Глубокие настройки — с тарифа EXPERT'));
+  ['btcMoveSel', 'regimeSel', 'btcTrendSel', 'betaSel'].forEach((id) => lockEl(el(id) && el(id).closest('label'), !c.reversal, 'Фильтры разворота — с тарифа STARTUP+'));
+  lockEl(el('segDll') && el('segDll').closest('.card'), !c.dailyLimit, 'Защита от слива за день — с тарифа STARTUP+');
+  lockEl(el('calcFrac') && el('calcFrac').closest('.card'), !c.deep, 'Калькулятор частичного фикса — с тарифа EXPERT');
+  // Полная тема: STARTUP и EXPERT+; иначе принудительно упрощённая
+  const fullBtn = document.querySelector('#perfSeg [data-perf="full"]');
+  lockEl(fullBtn, !c.fullTheme, 'Полная тема — с тарифа STARTUP (кроме STARTUP+)');
+  if (!c.fullTheme && !window.__lite) { const lb = document.querySelector('#perfSeg [data-perf="lite"]'); if (lb) lb.click(); }
 }
 
 // Переключение DEMO/LIVE с учётом тарифа: ниже PRO — плашка «Доступно с тарифа PRO» (сервер тоже вернёт 403).
 function tryExchangeMode(mode) {
-  if (state.tier !== null && state.tier !== undefined && state.tier < 2) {
+  const need = mode === 'LIVE' ? 2 : 1;
+  if (state.tier !== null && state.tier !== undefined && state.tier < need) {
     renderState();
     show('modeLockPlate');
-    toast('🔒 Доступно с тарифа PRO');
+    toast(mode === 'LIVE' ? '🔒 Реальный счёт — с тарифа BEGINNER' : '🔒 Нужна подписка');
     haptic('error');
     return;
   }
@@ -1281,7 +1297,7 @@ function syncControls() {
   syncSegs(curMode());
   syncRrControls();
   document.querySelectorAll('#tfChips .chip').forEach((c) => c.classList.toggle('active', c.dataset.tf === state.timeframePair));
-  document.querySelectorAll('#rankChips .chip').forEach((c) => c.classList.toggle('active', c.dataset.r === state.minRank));
+  document.querySelectorAll('#rankChips .chip').forEach((c) => c.classList.toggle('active', c.dataset.r === ((['B','C'].includes(state.minRank)) ? 'A' : state.minRank)));
   document.querySelectorAll('#filterChips .chip').forEach((c) => c.classList.toggle('active', !!(state.filters || {})[c.dataset.f]));
   document.querySelectorAll('#anModeChips .chip').forEach((c) => c.classList.toggle('active', c.dataset.m === analyticsModeFilter));
   document.querySelectorAll('#jfChips .chip').forEach((c) => c.classList.toggle('active', c.dataset.jf === journal.filterPnl));
@@ -1323,7 +1339,7 @@ function renderAutoRisk() {
   const R = budget * pct / 100;
   const ph = el('paceHint');
   if (ph) ph.textContent = auto
-    ? 'Ставки по рангам: SS ' + fmt(R * 1.5, 2) + '$ · S+ ' + fmt(R * 1.25, 2) + '$ · A ' + fmt(R, 2) + '$ · B ' + fmt(R * 0.5, 2) + '$. Стоп сканера при −' + fmt(budget, 2) + '$'
+    ? 'Ставки по рангам: ZN ' + fmt(R * 1.75, 2) + '$ · SS ' + fmt(R * 1.5, 2) + '$ · S+ ' + fmt(R * 1.25, 2) + '$ · S ' + fmt(R, 2) + '$ · A ' + fmt(R * 0.75, 2) + '$. Стоп сканера при −' + fmt(budget, 2) + '$'
     : 'Авто-риск выключен: фиксированный риск на сделку в USDT.';
   const pnl = Number(state.budgetPnl || 0);
   const pb = el('paperBalance');
@@ -1374,10 +1390,9 @@ async function loadProfile() {
   curProfile = p;
   el('profName').textContent = p.username;
   el('profTier').textContent = p.plan;
-  if (p.tier !== undefined && p.tier !== null) { state.tier = p.tier; applyTierUi(); }
+  if (p.tier !== undefined && p.tier !== null) { state.tier = p.tier; if (p.caps) state.caps = p.caps; applyTierUi(); }
   el('profSub').textContent =
-    p.tier >= 2 ? 'Полный доступ: DEMO и LIVE, все функции' :
-    p.tier === 1 ? 'Тариф START: сканер, paper-симуляция и бэктест' :
+    p.tier >= 1 ? 'Тариф ' + (p.tierName || '') + (p.tier >= 6 ? ': всё без ограничений' : '') :
     'Требуется подписка — выберите тариф ниже';
   el('profWr').textContent = p.winRate + '%';
   el('profTrades').textContent = p.tradesCount;
@@ -1392,18 +1407,88 @@ async function loadProfile() {
   detectAdmin();
 }
 
+// ===== Тарифы и оплата переводом =====
+const pay = { plan: null, phone: '+7 *** *** ** **', isAdmin: false, pending: null };
+const TIER_PERKS = {
+  'START': 'PAPER и DEMO, только «Ядро 1h», настройки закрыты',
+  'BEGINNER': 'Настройки, реальный счёт, 2 стратегии',
+  'STARTUP': 'Все стратегии + полная тема',
+  'STARTUP+': '+ защита от слива за день, фильтры разворота (без полной темы)',
+  'EXPERT': 'Полный функционал',
+  'INSANE': 'Полный функционал, 90 дней',
+  'CRAZY': 'Полный функционал, 360 дней'
+};
 async function loadPlans() {
-  const res = await apiFetch('/api/plans');
-  if (!res.ok) return;
-  const plans = await res.json();
-  el('plansList').innerHTML = (plans || []).map((pl) =>
-    '<div class="plan-row' + (curProfile.plan === pl.planName ? ' active' : '') + '">' +
-      '<div><b>' + esc(pl.planName) + '</b><div class="note">' + esc(pl.description || '') + '</div></div>' +
-      '<div style="text-align:right"><div class="plan-price">' + esc(pl.priceRUB) + ' ₽' +
-      (pl.durationDays ? ' / ' + esc(pl.durationDays) + ' дн.' : ' / бессрочно') + '</div></div>' +
-    '</div>'
-  ).join('') || '<div class="empty-state">Тарифов пока нет</div>';
+  const r = await apiJson('/api/billing/info');
+  const box = el('plansList');
+  if (!r.ok || !r.data) { box.innerHTML = '<div class="empty-state">Не удалось загрузить тарифы</div>'; return; }
+  const d = r.data; pay.phone = d.phone || pay.phone; pay.isAdmin = !!d.isAdmin;
+  if (d.isAdmin) { box.innerHTML = '<div class="plan-row active"><div><b>UNSTOPPABLE</b><div class="note">Безлимит выдан автоматически (админ)</div></div></div>'; hide('payBox'); loadPayAdmin(); return; }
+  box.innerHTML = (d.plans || []).map((pl) =>
+    '<div class="plan-row' + (curProfile && curProfile.plan && curProfile.plan.indexOf(pl.planName + ' ') === 0 ? ' active' : '') + '" data-plan="' + esc(pl.planName) + '" style="cursor:pointer">' +
+      '<div><b>' + esc(pl.planName) + '</b><div class="note">' + esc(TIER_PERKS[pl.planName] || pl.description || '') + '</div></div>' +
+      '<div style="text-align:right"><div class="plan-price">' + esc(pl.priceRUB) + ' ₽ / ' + esc(pl.durationDays) + ' дн.</div></div>' +
+    '</div>').join('') || '<div class="empty-state">Тарифов пока нет</div>';
+  box.querySelectorAll('[data-plan]').forEach((row) => { row.onclick = () => openPay(row.dataset.plan); });
+  refreshPayStatus();
 }
+async function openPay(plan) {
+  pay.plan = plan;
+  el('payPlan').textContent = plan;
+  el('payPromo').value = '';
+  el('payPhone').textContent = pay.phone;
+  show('payBox');
+  await payQuote();
+  el('payBox').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+async function payQuote() {
+  const promo = el('payPromo').value.trim();
+  const r = await apiJson('/api/billing/quote', { planName: pay.plan, promo });
+  const out = el('payAmount');
+  if (!r.ok) { out.textContent = (r.data && r.data.error) || 'Ошибка'; el('payConfirm').disabled = true; return; }
+  out.textContent = 'К оплате: ' + r.data.amount + ' ₽' + (r.data.amount !== r.data.price ? ' (вместо ' + r.data.price + ' ₽)' : '');
+  el('payConfirm').disabled = !!pay.pending;
+}
+async function payConfirm() {
+  const promo = el('payPromo').value.trim();
+  el('payConfirm').disabled = true;
+  const r = await apiJson('/api/billing/request', { planName: pay.plan, promo });
+  if (!r.ok) { toast((r.data && r.data.error) || 'Ошибка'); el('payConfirm').disabled = false; return; }
+  toast('Заявка отправлена: ждите проверки');
+  hide('payBox'); refreshPayStatus();
+}
+async function refreshPayStatus() {
+  const r = await apiJson('/api/billing/status');
+  if (!r.ok || !r.data) return;
+  pay.pending = r.data.pending;
+  const unseen = r.data.unseen || [];
+  const nb = el('payNotice');
+  let html = '';
+  if (r.data.pending) html += '<div class="note">⏳ Заявка на ' + esc(r.data.pending.planName) + ' (' + esc(r.data.pending.amountRUB) + ' ₽) на проверке</div>';
+  unseen.forEach((u) => { html += '<div class="note" style="color:' + (u.status === 'approved' ? 'var(--green,#2ecc71)' : 'var(--red,#e74c3c)') + '">' + (u.status === 'approved' ? '✅ Оплата подтверждена: ' + esc(u.planName) : '❌ Заявка отклонена: ' + esc(u.planName)) + '</div>'; });
+  if (nb) { nb.innerHTML = html; nb.classList.toggle('hidden', !html); }
+  const bang = el('profBang'); if (bang) bang.classList.toggle('hidden', !unseen.some((u) => u.status === 'approved'));
+}
+async function payMarkSeen() {
+  await apiJson('/api/billing/seen', {});
+  const bang = el('profBang'); if (bang) bang.classList.add('hidden');
+}
+async function loadPayAdmin() {
+  const r = await apiJson('/api/billing/admin/pending');
+  const card = el('payAdminCard');
+  if (!card) return;
+  if (!r.ok || !Array.isArray(r.data)) { card.classList.add('hidden'); return; }
+  card.classList.remove('hidden');
+  el('payAdminList').innerHTML = r.data.map((x) =>
+    '<div class="plan-row"><div><b>#' + x.id + ' ' + esc(x.username) + '</b><div class="note">' + esc(x.planName) + ' · ' + esc(x.amountRUB) + ' ₽' + (x.promoCode ? ' · ' + esc(x.promoCode) : '') + '</div></div>' +
+    '<div class="row" style="gap:6px"><button class="btn" data-pay-ok="' + x.id + '" type="button">✅ Выдать</button><button class="btn btn-danger" data-pay-no="' + x.id + '" type="button">✖</button></div></div>'
+  ).join('') || '<div class="note">Заявок нет</div>';
+  card.querySelectorAll('[data-pay-ok]').forEach((b) => { b.onclick = async () => { const q = await apiJson('/api/billing/admin/' + b.dataset.payOk + '/approve', {}); toast(q.ok ? 'Тариф выдан' : ((q.data && q.data.error) || 'Ошибка')); loadPayAdmin(); }; });
+  card.querySelectorAll('[data-pay-no]').forEach((b) => { b.onclick = async () => { await apiJson('/api/billing/admin/' + b.dataset.payNo + '/reject', {}); loadPayAdmin(); }; });
+}
+setTimeout(() => { const pb = el('payConfirm'); if (pb) pb.onclick = payConfirm; const pp = el('payPromo'); if (pp) pp.addEventListener('change', payQuote); }, 0);
+setTimeout(refreshPayStatus, 3000);
+setInterval(() => { if (state.tier !== null && state.tier !== undefined) refreshPayStatus(); }, 60000);
 
 // ===== Админка =====
 const admState = { isAdmin: false, isSuper: false, plans: [], timer: null };
@@ -1440,7 +1525,7 @@ async function loadAdminUsers() {
   if (!r.ok || !Array.isArray(r.data)) { el('admUsers').innerHTML = '<div class="empty-state">Нет доступа</div>'; return; }
   if (!r.data.length) { el('admUsers').innerHTML = '<div class="empty-state">Никого не найдено</div>'; return; }
   el('admUsers').innerHTML = r.data.map((u) => {
-    const until = u.plan === 'PRIVATE LIFETIME' ? 'бессрочно' : (u.planExpiresAt ? 'до ' + new Date(u.planExpiresAt).toLocaleDateString('ru-RU') : '—');
+    const until = u.plan === 'UNSTOPPABLE' ? 'бессрочно' : (u.planExpiresAt ? 'до ' + new Date(u.planExpiresAt).toLocaleDateString('ru-RU') : '—');
     const roleBadge = u.role === 'SuperAdmin' ? '<span class="rank-badge">SUPER</span> ' : (u.role === 'Admin' ? '<span class="rank-badge">ADMIN</span> ' : '');
     const canRole = admState.isSuper && u.role !== 'SuperAdmin';
     return '<div class="lock-row" data-uid="' + esc(u.id) + '" data-name="' + esc(u.username) + '" style="align-items:flex-start;flex-wrap:wrap">' +
@@ -1825,7 +1910,8 @@ const PRESETS = {
 };
 function applyPreset(key) {
   const p = PRESETS[key]; if (!p) return;
-  setSetting({ ...(p.tf ? { timeframePair: p.tf } : {}), zEntry: p.zEntry, zMax: p.zMax, zWindow: p.zWindow, btcMoveMax: p.btcMoveMax, regimeMaxPhi: p.regimeMaxPhi, btcTrendMax: p.btcTrendMax, ...(p.minRank ? { minRank: p.minRank, orderBook: p.orderBook, rsi: p.rsi } : {}) }, null, 'Пресет применён');
+  state.filters = { ...(state.filters || {}), zEntry: p.zEntry, zMax: p.zMax, zWindow: p.zWindow, btcMoveMax: p.btcMoveMax, regimeMaxPhi: p.regimeMaxPhi, btcTrendMax: p.btcTrendMax, ...(p.minRank ? { orderBook: p.orderBook, rsi: p.rsi } : {}) };
+  setSetting({ ...(p.tf ? { timeframePair: p.tf } : {}), zEntry: p.zEntry, zMax: p.zMax, zWindow: p.zWindow, btcMoveMax: p.btcMoveMax, regimeMaxPhi: p.regimeMaxPhi, btcTrendMax: p.btcTrendMax, ...(p.minRank ? { minRank: p.minRank, orderBook: p.orderBook, rsi: p.rsi } : {}) }, null, 'Стратегия применена. Бэктест запустите заново: старый отчёт на экране от прошлых настроек');
   const n = el('presetNote'); if (n) n.textContent = p.note;
 }
 document.querySelectorAll('[data-preset]').forEach((b) => { b.onclick = () => applyPreset(b.dataset.preset); });

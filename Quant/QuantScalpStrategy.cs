@@ -7,13 +7,13 @@ public sealed record ScalpFilterSettings(
     bool UseOrderBook = true,
     bool UseRsi = true,
     decimal RiskRewardRatio = 2.0m,
-    string MinRank = "B",
+    string MinRank = "A",
     string Mode = "ZScore",
     bool UseSessionFilter = false,
     decimal PartialTakeProfitR = 0.75m,
     decimal PartialCloseFraction = 0.5m,
     bool MoveStopToBeAfterPartial = true,
-    int TimeStopBars = 8,
+    int TimeStopBars = 15,
     decimal TimeStopMinProgressR = 0.25m,
     decimal BookBonusRatio = 1.25m,
     decimal Session1From = 8.0m, decimal Session1To = 13.0m,
@@ -25,7 +25,7 @@ public sealed record ScalpFilterSettings(
     decimal RegimeMaxPhi = 0m,
     decimal BtcTrendMax = 0m,
     bool BetaAdjust = false,
-    decimal MinReversionToRisk = 0m);
+    decimal MinReversionToRisk = 0.8m);
 
 public sealed record DetailedSignal(
     TradingSignal Signal,
@@ -126,13 +126,13 @@ public sealed partial class QuantScalpStrategy(int maxTradesPerDay = 10)
 
     public static string ToRank(int confidence) => confidence switch
     {
-        >= 85 => "SS", >= 75 => "S+", >= 65 => "A", >= 55 => "B", _ => "C"
+        >= 95 => "ZN", >= 85 => "SS", >= 75 => "S+", >= 65 => "S", >= 55 => "A", _ => "-"
     };
 
     public static bool MeetsMinRank(string rank, string minRank) => RankWeight(rank) >= RankWeight(minRank);
 
     private static int RankWeight(string rank) => rank.ToUpperInvariant() switch
     {
-        "SS" => 5, "S+" => 4, "A" => 3, "B" => 2, "C" => 1, _ => 1
+        "ZN" => 6, "SS" => 5, "S+" => 4, "S" => 3, "A" => 2, "B" => 2, "C" => 0, _ => 0
     };
 }

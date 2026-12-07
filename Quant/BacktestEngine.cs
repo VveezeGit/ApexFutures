@@ -44,7 +44,7 @@ public sealed record BacktestReport(
     DateTime ToUtc,
     bool WithOrderBook,
     IReadOnlyList<RankBacktestRow> Ranks,
-    string MinRank = "B",
+    string MinRank = "A",
     int SkippedByRules = 0,
     int RawSignals = 0,
     BacktestBreakdown? Breakdown = null,
@@ -145,8 +145,8 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
         var ltfDur = Timeframes.Duration(lowerTf);
 
         var userCfg = cfg with { UseOrderBook = false };
-        var diagCfg = cfg with { UseOrderBook = false, MinRank = "C" };
-        var sameRank = string.Equals(userCfg.MinRank, "C", StringComparison.OrdinalIgnoreCase);
+        var diagCfg = cfg with { UseOrderBook = false, MinRank = "-" };
+        var sameRank = string.Equals(userCfg.MinRank, "-", StringComparison.OrdinalIgnoreCase);
 
         var main = new List<SimResult>();
         var diag = new List<SimResult>();
@@ -214,7 +214,7 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
         var pf = grossLossR > 0 ? Math.Round(grossWinR / grossLossR, 2) : (grossWinR > 0 ? 99.0 : 0.0);
         var expectancy = n > 0 ? Math.Round((grossWinR - grossLossR) / n, 3) : 0.0;
 
-        var rows = new[] { "SS", "S+", "A", "B", "C" }.Select(rank =>
+        var rows = new[] { "ZN", "SS", "S+", "S", "A", "-" }.Select(rank =>
         {
             var g = rawTrades.Where(t => t.Rank == rank).ToList();
             if (g.Count == 0) return null;
@@ -556,7 +556,8 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
             var crossesBook = buy ? c.Open < limit : c.Open > limit;
             var windowShare = (decimal)Math.Clamp(TraderService.MakerTimeoutSeconds / Math.Max(1.0, ltfDur.TotalSeconds), 0.01, 1.0);
             var reach = buy ? c.Open - windowShare * (c.Open - c.Low) : c.Open + windowShare * (c.High - c.Open);
-            var filled = !crossesBook && (buy ? reach < limit : reach > limit);
+            var through = limit * 0.0005m; // пробой лимитки минимум на 0.05% (аудит v9)
+            var filled = !crossesBook && (buy ? reach < limit - through : reach > limit + through);
             if (!filled)
                 return (null, k, false);
             fillBar = k; entry = limit; makerEntry = true;
@@ -655,9 +656,9 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
                 // Выходы как в live: возврат Z к нулю, срыв Z, стоп по времени (на закрытии свечи).
                 string? soft = null;
                 if (zExits && btcIndex!.TryGetValue(c.Timestamp, out var bj) && j + 1 >= zw && bj + 1 >= zw
-                    && QuantScalpStrategy.TryGetCurrentZScore(ltf.AsSpan(j - zw + 1, zw), btc!.AsSpan(bj - zw + 1, zw), out var zj, zw, cfg.BetaAdjust))
+                    && QuantScalpStrategy.TryGetCurrentZScore(ltf.AsSpan(j - zw + 1, zw), btc!.AsSpan(bj - zw + 1, zw), out var zj, zw, cfg.BetaAdjust, sig.Beta))
                 {
-                    if (buy ? zj >= -QuantScalpStrategy.ZExitBand : zj <= QuantScalpStrategy.ZExitBand) soft = "Z вернулся к 0";
+                    if (buy ? zj >= -QuantScalpStrategy.ZSoftExit : zj <= QuantScalpStrategy.ZSoftExit) soft = "Z вернулся к 0";
                     else if (buy ? zj <= -zBreak : zj >= zBreak) soft = "Z сорвался";
                 }
                 if (soft is null && !partialDone && cfg.TimeStopBars > 0 && j - fillBar >= cfg.TimeStopBars)
@@ -738,7 +739,7 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
             var buy = rnd.Next(2) == 0;
             var sl = buy ? close - stopDist : close + stopDist;
             var tp = buy ? close + stopDist * rr : close - stopDist * rr;
-            var sig = new TradingSignal(symbol, buy ? "Buy" : "Sell", close, sl, tp, 60, "B", "Random", DateTime.UtcNow);
+            var sig = new TradingSignal(symbol, buy ? "Buy" : "Sell", close, sl, tp, 60, "A", "Random", DateTime.UtcNow);
 
             var (stat, _, open) = SimulateTrade(symbol, ltf, i, sig, ltf[i].Timestamp + ltfDur, ltfDur, cfg,
                 useMakerEntry, "Random", false, false);

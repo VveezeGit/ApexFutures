@@ -12,7 +12,7 @@ namespace ApexFutures.Endpoints;
 
 public static class TerminalEndpoints
 {
-    private static readonly string[] AllowedRanks = ["SS", "S+", "A", "B", "C"];
+    private static readonly string[] AllowedRanks = ["ZN", "SS", "S+", "S", "A"];
     private static readonly string[] AllowedModes = ["ZScore"];
 
     public static RouteGroupBuilder MapTerminalEndpoints(this IEndpointRouteBuilder app)
@@ -63,7 +63,7 @@ public static class TerminalEndpoints
             .AnyAsync(s => s.UserId == userId && s.TelegramChatId != null && s.TelegramChatId != "", ct);
 
         // Страховка тиров: подписка понижена/истекла — возвращаем DEMO/LIVE в PAPER и сохраняем.
-        if (tier < SubscriptionService.TierPro && session.Mode != TradingMode.Paper)
+        if ((session.Mode == TradingMode.Live && tier < SubscriptionService.TierPro) || (session.Mode == TradingMode.Demo && tier < SubscriptionService.TierStart))
         {
             session.SetTradingMode(TradingMode.Paper);
             var stHeal = await db.UserSettings.FirstOrDefaultAsync(s => s.UserId == userId, ct);
@@ -125,6 +125,8 @@ public static class TerminalEndpoints
             isAdmin,
             hasAccess,
             tier,
+            tierName = SubscriptionService.TierName(tier),
+            caps = SubscriptionService.Caps(tier),
             mode = session.Mode.ToString().ToUpperInvariant(),
             tradingMode = session.Mode.ToString().ToUpperInvariant(),
             liveMode = session.IsLive,
@@ -200,8 +202,10 @@ public static class TerminalEndpoints
 
         if (requested is { } mode)
         {
-            if (mode != TradingMode.Paper && tier < SubscriptionService.TierPro)
-                return Results.Json(new { error = "Доступно с тарифа PRO" }, statusCode: StatusCodes.Status403Forbidden);
+            if (mode == TradingMode.Demo && tier < SubscriptionService.TierStart)
+                return Results.Json(new { error = "Нужна подписка (вкладка «Профиль»)" }, statusCode: StatusCodes.Status403Forbidden);
+            if (mode == TradingMode.Live && tier < SubscriptionService.TierPro)
+                return Results.Json(new { error = "Реальный счёт доступен с тарифа BEGINNER" }, statusCode: StatusCodes.Status403Forbidden);
             if (mode != TradingMode.Paper && !options.TradingEnabled)
                 return Results.BadRequest(new { error = "Торговля на бирже отключена на сервере (TRADING_ENABLED=false)" });
             if (mode == TradingMode.Live && !session.HasLiveClient)
@@ -255,6 +259,7 @@ public static class TerminalEndpoints
         ClaimsPrincipal principal,
         AppDbContext db,
         TraderRegistry registry,
+        SubscriptionService subs,
         SettingsRequest req,
         CancellationToken ct)
     {
@@ -262,6 +267,19 @@ public static class TerminalEndpoints
         if (userId <= 0) return Results.Unauthorized();
 
         var session = await registry.GetAsync(userId, ct);
+        var tier = await subs.GetTierAsync(userId, ct);
+        if (tier == SubscriptionService.TierNone)
+            return Results.Json(new { error = "Нужна подписка" }, statusCode: StatusCodes.Status403Forbidden);
+        if (tier == SubscriptionService.TierStart)
+        {
+            // START: настройки закрыты, жёстко «Ядро 1h»
+            req = new SettingsRequest("1h + 15m", "S+", null, null, true, true, "ZScore", 3.0m, 3.5m, 36, 0.015m, 0.82m, 0.04m)
+                { RiskUsdt = req.RiskUsdt, DailyLossLimitOn = false };
+        }
+        if (tier < SubscriptionService.TierExpert)
+            req = req with { PartialCloseFraction = null, PartialTakeProfitR = null, MoveStopToBeAfterPartial = null };
+        if (tier < SubscriptionService.TierStartupPlus)
+            req = req with { DailyLossLimitOn = false };
 
         if (!string.IsNullOrWhiteSpace(req.TimeframePair) && Timeframes.AllowedPairs.Contains(req.TimeframePair))
             session.TimeframePair = req.TimeframePair;
@@ -487,9 +505,9 @@ var isAdmin = role >= UserRole.Admin;
 var tier = await subs.GetTierAsync(userId, ct);
 var hasAccess = tier >= SubscriptionService.TierStart;
 var planTitle = isAdmin
-? (role == UserRole.SuperAdmin ? "APEX SUPERADMIN" : "APEX ADMIN")
+? (role == UserRole.SuperAdmin ? "UNSTOPPABLE · SUPERADMIN" : "UNSTOPPABLE · ADMIN")
 : user.IsLifetime
-? "PRIVATE LIFETIME"
+? "UNSTOPPABLE"
 : user.HasActiveSubscription
 ? $"{user.Plan?.PlanName} (до {user.PlanExpiresAt:dd.MM})"
 : hasAccess ? "DEV ACCESS" : "НЕТ ПОДПИСКИ";
@@ -516,6 +534,8 @@ isAdmin,
 plan = planTitle,
 hasAccess,
 tier,
+tierName = SubscriptionService.TierName(tier),
+caps = SubscriptionService.Caps(tier),
 winRate,
 tradesCount = total,
 netRr,
@@ -712,7 +732,7 @@ foreach (var (label, vf) in variants)
 // Частичные фиксации и безубыток моделируются как в live; без сессионного фильтра, все ранги. Тайм-стоп и Z-выходы как в live.
 var cfg = vf with
 {
-Mode = "ZScore", RiskRewardRatio = rr, MinRank = "C", UseOrderBook = false, UseSessionFilter = false
+Mode = "ZScore", RiskRewardRatio = rr, MinRank = "-", UseOrderBook = false, UseSessionFilter = false
 };
 var train = await engine.RunAsync(pair, cfg, ct, useMakerEntry: maker, periodToUtc: split);
 var test = await engine.RunAsync(pair, cfg, ct, useMakerEntry: maker, periodFromUtc: split);

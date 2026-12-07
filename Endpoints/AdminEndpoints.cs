@@ -52,7 +52,7 @@ public static class AdminEndpoints
                 u.Username,
                 u.TelegramId,
                 u.TelegramUsername,
-                plan = u.IsLifetime ? "PRIVATE LIFETIME" : (u.PlanName ?? "NONE"),
+                plan = u.IsLifetime ? "UNSTOPPABLE" : (u.PlanName ?? "NONE"),
                 u.PlanExpiresAt,
                 active = u.IsLifetime || (u.PlanName != null && u.PlanExpiresAt != null && u.PlanExpiresAt > DateTime.UtcNow),
                 role = u.Role.ToString()

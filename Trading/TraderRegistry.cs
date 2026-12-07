@@ -44,6 +44,7 @@ public sealed class TraderRegistry(
     public event Action<long, Position>? OnPositionClosed;
     public event Action<long, PendingSignalItem>? OnSignalQueued;
     public event Action<long, string>? OnNotice;
+    public void Notify(long userId, string text) { try { OnNotice?.Invoke(userId, text); } catch { } }
 
     public int OpenPositionsTotal => _sessions.Values.Sum(s => s.GetOpenPositions().Count);
     public int ActiveScanners => _sessions.Values.Count(s => s.IsScannerActive);

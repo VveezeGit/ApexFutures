@@ -196,7 +196,10 @@ using (var scope = app.Services.CreateScope())
     db.Database.EnsureCreated();
     SchemaPatcher.Apply(db);
     if (db.Database.IsSqlite())
+    {
         db.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
+        db.Database.ExecuteSqlRaw("PRAGMA busy_timeout=5000;");
+    }
     await DbSeeder.SeedAsync(db);
 }
 
@@ -224,5 +227,6 @@ app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 app.MapAuthEndpoints().RequireRateLimiting("auth");
 app.MapTerminalEndpoints();
 app.MapAdminEndpoints();
+app.MapBillingEndpoints();
 
 app.Run();

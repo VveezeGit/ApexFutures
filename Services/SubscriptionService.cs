@@ -54,6 +54,18 @@ public sealed class SubscriptionService
         return user is null ? UserRole.User : EffectiveRole(user);
     }
 
+    public async Task<List<long>> GetSuperAdminIdsAsync(CancellationToken ct = default)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var users = await db.Users.AsNoTracking()
+            .Where(u => u.Role == UserRole.SuperAdmin || u.TelegramId != null)
+            .Select(u => new { u.Id, u.Role, u.TelegramId, u.TelegramUsername })
+            .ToListAsync(ct);
+        return users.Where(u => u.Role == UserRole.SuperAdmin || IsAdmin(u.TelegramId, u.TelegramUsername))
+            .Select(u => u.Id).ToList();
+    }
+
     public async Task<bool> IsAdminUserAsync(long userId, CancellationToken ct = default)
         => await GetRoleAsync(userId, ct) >= UserRole.Admin;
 
@@ -61,33 +73,63 @@ public sealed class SubscriptionService
         => await GetRoleAsync(userId, ct) == UserRole.SuperAdmin;
 
     // ---------- Уровни доступа ----------
-    // 0 = нет подписки (всё закрыто, видны только «Профиль» и «Обновления»)
-    // 1 = START (сканер, paper-симуляция, бэктест; DEMO/LIVE закрыты)
-    // 2 = PRO и выше (всё без ограничений: DEMO/LIVE, все функции)
+    // 0 = нет подписки, 1 = START (PAPER+DEMO, только «Ядро 1h»), 2 = BEGINNER (LIVE, настройки, 2 пресета),
+    // 3 = STARTUP (все пресеты + полная тема), 4 = STARTUP+ (+ дневной лимит, фильтры разворота, без тем),
+    // 5 = EXPERT/INSANE/CRAZY (полный функционал), 6 = UNSTOPPABLE (бессрочно, админы и суперпользователь).
     public const int TierNone = 0;
     public const int TierStart = 1;
-    public const int TierPro = 2;
+    public const int TierPro = 2;       // с этого уровня разрешён LIVE (BEGINNER)
+    public const int TierStartup = 3;
+    public const int TierStartupPlus = 4;
+    public const int TierExpert = 5;
+    public const int TierUnstoppable = 6;
 
     private static int PlanTier(string? planName) => planName?.Trim().ToUpperInvariant() switch
     {
         "START" => TierStart,
-        "PRO" or "QUARTER" or "HALF-YEAR" or "YEAR" or "TWO-YEAR" or "PRIVATE LIFETIME" => TierPro,
+        "BEGINNER" => TierPro,
+        "STARTUP" => TierStartup,
+        "STARTUP+" => TierStartupPlus,
+        "EXPERT" or "INSANE" or "CRAZY" or "PRO" or "QUARTER" or "HALF-YEAR" or "YEAR" or "TWO-YEAR" => TierExpert,
+        "UNSTOPPABLE" or "PRIVATE LIFETIME" => TierUnstoppable,
         _ => TierNone
+    };
+
+    public static string TierName(int tier) => tier switch
+    {
+        1 => "START", 2 => "BEGINNER", 3 => "STARTUP", 4 => "STARTUP+", 5 => "EXPERT", 6 => "UNSTOPPABLE", _ => "—"
+    };
+
+    /// <summary>Что открыто на уровне: live, settings, deep (Z-параметры), presets (список), fullTheme, dailyLimit, reversal.</summary>
+    public static object Caps(int tier) => new
+    {
+        live = tier >= TierPro,
+        demo = tier >= TierStart,
+        settings = tier >= TierPro,
+        deep = tier >= TierExpert,
+        presets = tier >= TierStartup ? new[] { "core", "core2", "m15", "m5", "safe", "bal", "more" }
+            : tier == TierPro ? new[] { "core", "core2" }
+            : tier == TierStart ? new[] { "core" } : Array.Empty<string>(),
+        fullTheme = tier == TierStartup || tier >= TierExpert,
+        dailyLimit = tier >= TierStartupPlus,
+        reversal = tier >= TierStartupPlus
     };
 
     private int ResolveTier(User? user)
     {
         if (user is null) return TierNone;
-        if (EffectiveRole(user) >= UserRole.Admin) return TierPro;
-        if (user.IsLifetime) return TierPro;
+        if (EffectiveRole(user) >= UserRole.Admin) return TierUnstoppable;
+        if (user.IsLifetime) return TierUnstoppable;
         if (user.PlanId is null || user.PlanExpiresAt is null || user.PlanExpiresAt <= DateTime.UtcNow) return TierNone;
         return PlanTier(user.Plan?.PlanName);
     }
 
+    public static void InvalidateTier(long userId) => _tierCache.TryRemove(userId, out _);
+
     /// <summary>Уровень доступа пользователя (0/1/2). Кэш 20 секунд — сканер и /api/state спрашивают очень часто.</summary>
     public async Task<int> GetTierAsync(long userId, CancellationToken ct = default)
     {
-        if (_devFreeAccess) return TierPro;
+        if (_devFreeAccess) return TierUnstoppable;
         if (_tierCache.TryGetValue(userId, out var hit) && DateTime.UtcNow - hit.At < TimeSpan.FromSeconds(20))
             return hit.Tier;
         using var scope = _scopeFactory.CreateScope();
@@ -106,7 +148,7 @@ public sealed class SubscriptionService
 
     /// <summary>Доступ к DEMO/LIVE-торговле: тариф PRO и выше.</summary>
     public async Task<bool> HasExchangeAccessAsync(long userId, CancellationToken ct = default)
-        => await GetTierAsync(userId, ct) >= TierPro;
+        => await GetTierAsync(userId, ct) >= TierStart;
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, (int Tier, DateTime At)> _tierCache = new();
 
@@ -275,6 +317,7 @@ public sealed class SubscriptionService
             Details = $"{plan.PlanName} ({till})"
         });
         await db.SaveChangesAsync(ct);
+        InvalidateTier(user.Id);
 
         return (true, $"✅ Пользователю {user.Username} выдан тариф {plan.PlanName} ({till})");
     }
@@ -368,7 +411,7 @@ public sealed class SubscriptionService
     private const string PromoAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private const string PromoPrefix = "#APEX-PROMO";
 
-    private static string NormalizePromo(string? code)
+    public static string NormalizePromo(string? code)
     {
         var c = (code ?? "").Trim().ToUpperInvariant().Replace(" ", "");
         if (c.Length > 0 && c[0] != '#') c = "#" + c;

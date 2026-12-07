@@ -16,7 +16,7 @@ public sealed record SessionPrefs(
     bool IsAutoMode = true,
     bool UseMakerEntry = false,
     string TimeframePair = "15m + 5m",
-    string MinRank = "B",
+    string MinRank = "A",
     decimal TargetRr = 2.0m,
     bool OrderBook = true,
     bool Rsi = true,
@@ -28,7 +28,7 @@ public sealed record SessionPrefs(
     decimal RegimeMaxPhi = 0m,
     decimal BtcTrendMax = 0m,
     bool BetaAdjust = false,
-    decimal PartialCloseFraction = 0.5m,
+    decimal PartialCloseFraction = 0m,
     decimal PartialTakeProfitR = 0.75m,
     bool MoveStopToBeAfterPartial = true,
     bool AutoRiskMode = true,
@@ -134,7 +134,7 @@ public sealed class TraderService
     public bool IsAutoMode { get; set; } = true;
     public bool UseMakerEntry { get; set; }
     public string TimeframePair { get; set; }
-    public string MinRank { get; set; } = "B";
+    public string MinRank { get; set; } = "A";
     public decimal TargetRr { get; set; }
     public decimal RiskUsdt { get; private set; }
     public bool AutoRiskMode { get; set; } = true;
@@ -412,8 +412,8 @@ public sealed class TraderService
 
         var stopDist = price * 0.012m;
         var rr = TargetRr > 0 ? TargetRr : 1.2m;
-        var rank = new[] { "B", "A", "S+" }[Random.Shared.Next(3)];
-        var score = rank switch { "S+" => 78, "A" => 68, _ => 58 };
+        var rank = new[] { "A", "S", "S+" }[Random.Shared.Next(3)];
+        var score = rank switch { "S+" => 78, "S" => 68, _ => 58 };
         var signal = new TradingSignal(symbol, "Buy", price, price - stopDist, price + stopDist * rr, score, rank,
             "Z-Score Long [TEST] · Z=-2.65", DateTime.UtcNow);
 
@@ -776,7 +776,7 @@ public sealed class TraderService
                             EntryPrice = t.Entry,
                             StopLoss = t.StopLoss.Value,
                             TakeProfit = t.TakeProfit.Value,
-                            Rank = t.Rank ?? "B",
+                            Rank = t.Rank ?? "A",
                             Reason = t.Reason,
                             Confidence = t.Confidence ?? 60,
                             OpenedAt = t.OpenedAt,
@@ -895,10 +895,10 @@ public sealed class TraderService
                 {
                     var closedLtf = ltf.AsSpan(0, ltf.Length - 1);
                     var closedBtc = btcLtf.AsSpan(0, btcLtf.Length - 1);
-                    if (QuantScalpStrategy.TryGetCurrentZScore(closedLtf, closedBtc, out var zNow, Filters.ZWindow, Filters.BetaAdjust))
+                    if (QuantScalpStrategy.TryGetCurrentZScore(closedLtf, closedBtc, out var zNow, Filters.ZWindow, Filters.BetaAdjust, pos.Beta))
                     {
                         var buy = string.Equals(pos.Side, "Buy", StringComparison.OrdinalIgnoreCase);
-                        if (buy ? zNow >= -QuantScalpStrategy.ZExitBand : zNow <= QuantScalpStrategy.ZExitBand)
+                        if (buy ? zNow >= -QuantScalpStrategy.ZSoftExit : zNow <= QuantScalpStrategy.ZSoftExit)
                         {
                             await CloseLockedAsync(pos, $"ZScore MeanRevert (Z={zNow:F2})", ct);
                             continue;
@@ -1056,6 +1056,7 @@ public sealed class TraderService
                 StopLoss = sl,
                 TakeProfit = finalTp,
                 Rank = signal.Rank,
+                Beta = signal.Beta,
                 Reason = signal.Reason,
                 Confidence = signal.Confidence,
                 OpenedAt = DateTime.UtcNow,
@@ -1257,6 +1258,8 @@ public sealed class TraderService
 
     private async Task FinalizeCloseAsync(Position pos, decimal exitPrice, string closeReason, bool sendExchangeOrder, CancellationToken ct, decimal? realPnl = null)
     {
+        // после закрытия не перезаходим на той же свече (аудит v9)
+        _lastScannedBarClose[pos.Symbol] = DateTime.UtcNow;
         if (sendExchangeOrder && !pos.IsPaper && _tradeClient is not null)
         {
             try
@@ -1369,7 +1372,14 @@ public sealed class TraderService
                         InitialRiskDistance = initRisk > 0 ? initRisk : Math.Abs(info.Entry - sl),
                         PartialTaken = meta.PartialTaken
                     };
-                    AddPosition(restored);
+                    var restoreLock = _symbolLocks.GetOrAdd(sym, _ => new SemaphoreSlim(1, 1));
+                    await restoreLock.WaitAsync(ct);
+                    try
+                    {
+                        if (_positions.ContainsKey(sym)) continue;
+                        AddPosition(restored);
+                    }
+                    finally { restoreLock.Release(); }
                     _logger.LogInformation("User {UserId} [{Mode}]: восстановлена позиция {Symbol} ({Side} {Qty} @ {Entry})",
                         UserId, Mode, sym, info.Side, info.Qty, info.Entry);
                 }
@@ -1384,7 +1394,15 @@ public sealed class TraderService
                 decimal? exchangePnl = closedInfo is { AvgExitPrice: > 0 } ? closedInfo.Value.ClosedPnl : null;
                 var buy = string.Equals(pos.Side, "Buy", StringComparison.OrdinalIgnoreCase);
                 var reason = (buy ? exitPrice >= pos.EntryPrice : exitPrice <= pos.EntryPrice) ? "Exchange TP/BE" : "Exchange SL";
-                await FinalizeCloseAsync(pos, exitPrice, reason, sendExchangeOrder: false, ct, exchangePnl);
+                var finLock = _symbolLocks.GetOrAdd(pos.Symbol, _ => new SemaphoreSlim(1, 1));
+                await finLock.WaitAsync(ct);
+                try
+                {
+                    // позицию могли уже закрыть тики/сопровождение, пока шли запросы к бирже
+                    if (!_positions.ContainsKey(pos.Symbol)) continue;
+                    await FinalizeCloseAsync(pos, exitPrice, reason, sendExchangeOrder: false, ct, exchangePnl);
+                }
+                finally { finLock.Release(); }
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -1400,10 +1418,12 @@ public sealed class TraderService
 
     private static decimal RankMultiplier(string? rank) => (rank ?? "").Trim().ToUpperInvariant() switch
     {
+        "ZN" => 1.75m,
         "SS" => 1.5m,
         "S+" => 1.25m,
-        "A" => 1.0m,
-        "B" => 0.5m,
+        "S" => 1.0m,
+        "A" => 0.75m,
+        "B" => 0.75m,
         _ => 0m
     };
 

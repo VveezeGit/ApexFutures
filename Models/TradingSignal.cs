@@ -9,4 +9,8 @@ public sealed record TradingSignal(
     int Confidence,
     string Rank,
     string Reason,
-    DateTime Timestamp);
+    DateTime Timestamp)
+{
+    /// <summary>β спреда на момент сигнала (если включена β-коррекция).</summary>
+    public double? Beta { get; init; }
+}
