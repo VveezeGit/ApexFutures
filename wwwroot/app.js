@@ -1815,13 +1815,17 @@ document.addEventListener('DOMContentLoaded', async () => {
 });
 
 const PRESETS = {
+  core2: { tf: '1h + 15m', zEntry: 3.0, zMax: 4.0, zWindow: 36, btcMoveMax: 0.015, regimeMaxPhi: 0.82, btcTrendMax: 0.04, minRank: 'S+', orderBook: true, rsi: true, note: 'Ядро+ (как бэктест №3): |Z| 3.0–4.0, S+. Больше сделок (≈46 за 94 дня), t=1.48: плюс есть, значимость ниже. Проверяйте в PAPER.' },
+  m15: { tf: '15m + 5m', zEntry: 3.0, zMax: 3.8, zWindow: 48, btcMoveMax: 0.01, regimeMaxPhi: 0.82, btcTrendMax: 0.03, minRank: 'S+', orderBook: true, rsi: true, note: 'ЭКСПЕРИМЕНТ 15m+5m: порог выше и фильтры строже, чтобы комиссии не съедали ход. Не проверено бэктестом: прогоните «Бэктест» и только в PAPER.' },
+  m5: { tf: '5m + 1m', zEntry: 3.3, zMax: 4.2, zWindow: 60, btcMoveMax: 0.008, regimeMaxPhi: 0.80, btcTrendMax: 0.03, minRank: 'SS', orderBook: true, rsi: true, note: 'ЭКСПЕРИМЕНТ 5m+1m: только очень сильные перекосы (ранг SS). Сигналов будет мало; не проверено бэктестом, только PAPER.' },
+  core: { zEntry: 3.0, zMax: 3.5, zWindow: 36, btcMoveMax: 0.015, regimeMaxPhi: 0.82, btcTrendMax: 0.04, minRank: 'S+', orderBook: true, rsi: true, note: 'Ядро (как бэктест №4): |Z| 3.0–3.5, ранг S+, жёсткий phi, стакан и RSI. Сделок мало (≈0.4 в день), но единственная конфигурация со значимым плюсом (t=2.2). Проверьте 2 недели в PAPER.' },
   safe: { zEntry: 2.75, zMax: 4, zWindow: 48, btcMoveMax: 0.01, regimeMaxPhi: 0.9, btcTrendMax: 0.03, note: 'Осторожно: сигналов мало, но они сильнее; BTC-фильтры строже.' },
   bal: { zEntry: 2.5, zMax: 4, zWindow: 48, btcMoveMax: 0.012, regimeMaxPhi: 0.95, btcTrendMax: 0.04, note: 'Баланс: значения по умолчанию.' },
   more: { zEntry: 2.25, zMax: 4.5, zWindow: 36, btcMoveMax: 0.015, regimeMaxPhi: 0.95, btcTrendMax: 0.04, note: 'Больше сигналов: порог ниже, фильтры мягче, качество сделок ниже.' }
 };
 function applyPreset(key) {
   const p = PRESETS[key]; if (!p) return;
-  setSetting({ zEntry: p.zEntry, zMax: p.zMax, zWindow: p.zWindow, btcMoveMax: p.btcMoveMax, regimeMaxPhi: p.regimeMaxPhi, btcTrendMax: p.btcTrendMax }, null, 'Пресет применён');
+  setSetting({ ...(p.tf ? { timeframePair: p.tf } : {}), zEntry: p.zEntry, zMax: p.zMax, zWindow: p.zWindow, btcMoveMax: p.btcMoveMax, regimeMaxPhi: p.regimeMaxPhi, btcTrendMax: p.btcTrendMax, ...(p.minRank ? { minRank: p.minRank, orderBook: p.orderBook, rsi: p.rsi } : {}) }, null, 'Пресет применён');
   const n = el('presetNote'); if (n) n.textContent = p.note;
 }
 document.querySelectorAll('[data-preset]').forEach((b) => { b.onclick = () => applyPreset(b.dataset.preset); });

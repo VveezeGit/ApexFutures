@@ -192,13 +192,16 @@ public sealed partial class QuantScalpStrategy
         var score = 55;
         var confirm = 0;
         var absZ = Math.Abs(zNow);
-        var depth = (int)Math.Min(12, Math.Max(0, Math.Floor((absZ - zEntry) / 0.25) * 3));
+        // По бэктестам (94 дня) единственный устойчивый фактор — абсолютная глубина |Z|: <3.0 = -34.7R (t=-2.6),
+        // 3.0–3.5 = +5.1R, >3.5 почти нулевой. Ранг на это опирается, а не на «глубину относительно порога».
+        var depth = absZ >= 3.0 && absZ <= 3.5 ? 12 : absZ > 3.5 ? 6 : absZ >= 2.6 ? 3 : 0;
         if (depth > 0) { score += depth; reasons.Add($"Глубина +{depth}"); }
         var bounceStrength = zDelta >= 0.30 ? 6 : zDelta >= 0.18 ? 4 : zDelta >= 0.10 ? 2 : 0;
         if (bounceStrength > 0) { score += bounceStrength; reasons.Add($"Разворот Z {zDelta:F2}"); }
         var reversionToRisk = revPct / (double)(actualStopDist / curr.Close);
         var runway = reversionToRisk >= 1.5 ? 8 : reversionToRisk >= 1.0 ? 5 : reversionToRisk >= 0.7 ? 2 : 0;
         if (runway > 0) { score += runway; reasons.Add($"Запас {reversionToRisk:F1}R"); }
+        else if (reversionToRisk < 0.6) { score -= 6; reasons.Add($"Мало хода {reversionToRisk:F2}R"); } // ход/стоп ≤0.59: -16.3R, t=-2.4
         if (cfg.UseRsi && (bull ? rsi < 35m : rsi > 65m)) { confirm += 4; reasons.Add($"RSI={rsi:F0}"); }
 
         var phi = Ar1(ratio.Slice(1, zw));

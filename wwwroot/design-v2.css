@@ -3,8 +3,8 @@ body{background:radial-gradient(130% 100% at 50% 0%,var(--bg2) 0%,var(--bg) 62%)
 body::before{content:'';position:fixed;inset:0;pointer-events:none;z-index:0;background:linear-gradient(rgba(255,255,255,.025) 1px,transparent 1px) 0 0/100% 56px,linear-gradient(90deg,rgba(255,255,255,.025) 1px,transparent 1px) 0 0/56px 100%;-webkit-mask-image:radial-gradient(80% 60% at 50% 20%,#000,transparent);mask-image:radial-gradient(80% 60% at 50% 20%,#000,transparent)}
 .app-shell,.main-area{position:relative;z-index:2}
 .mono{font-variant-numeric:tabular-nums}
-.sidebar,.topbar{background:rgba(8,10,16,.55)!important;-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);border-color:var(--brd)}
-body.mob-mode .sidebar{background:rgba(8,10,16,.82)!important}
+.sidebar,.topbar{background:var(--bg2,#0a0d14)!important;-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);border-color:var(--brd)}
+body.mob-mode .sidebar{background:var(--bg2,#0a0d14)!important}
 .topbar{padding:12px 22px;height:auto}
 .nav-list button{border-radius:11px;font-weight:600;transition:color .25s,background .25s,border-color .25s}
 .nav-list button:hover{color:var(--txt);background:rgba(255,255,255,.04)}

@@ -624,7 +624,7 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
 
                 if (hitSl)
                 {
-                    exitWhy = partialDone ? "BE" : "SL";
+                    exitWhy = partialDone ? (cfg.MoveStopToBeAfterPartial ? "BE" : "SL после частичной") : "SL";
                     r = partialDone ? LegR(curStop) : -1.0;
                     exitIdx = j;
                     exitTime = c.Timestamp + ltfDur;
