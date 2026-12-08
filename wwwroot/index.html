@@ -450,6 +450,34 @@ html.lite #bg,html.lite .vignette{display:none!important}
 html.lite body{background:var(--bg)!important}html.lite body::before{display:none!important}
 </style>
 <script>try{if(localStorage.getItem('apex-perf')==='lite'){document.documentElement.classList.add('lite');window.__lite=true}}catch(e){}</script>
+<style id="navSheetCss">
+/* Сплошной фон верхней панели и нижней ленты (не просвечивает контент в Telegram) */
+.topbar{background:#0a0d14!important;background-image:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+
+/* Нижнее выдвижное меню (телефон) */
+.nav-handle,.nav-scrim{display:none}
+@media (max-width:900px){
+  .nav-scrim{display:block;position:fixed;inset:0;z-index:39;background:rgba(4,6,10,.55);opacity:0;pointer-events:none;transition:opacity .25s}
+  body.nav-open .nav-scrim{opacity:1;pointer-events:auto}
+  .sidebar{flex-direction:column!important;gap:0!important;padding:0 10px calc(10px + env(safe-area-inset-bottom))!important;
+    border-radius:18px 18px 0 0;overflow:visible!important;transform:translateY(calc(100% - 38px - env(safe-area-inset-bottom)));
+    transition:transform .3s cubic-bezier(.2,.8,.2,1);z-index:40;touch-action:pan-y}
+  body.nav-open .sidebar{transform:translateY(0)}
+  .nav-handle{display:flex;align-items:center;justify-content:center;gap:8px;height:38px;flex:0 0 38px;cursor:pointer;flex-direction:column;position:relative;color:var(--mut,#8b93a7);font-size:11px;font-weight:700;letter-spacing:.04em}
+  .nav-handle i{position:absolute;top:6px;width:38px;height:4px;border-radius:4px;background:rgba(255,255,255,.22)}
+  .nav-handle span{margin-top:8px}
+  .nav-list{display:grid!important;grid-template-columns:repeat(4,1fr);gap:6px!important;overflow:visible!important;touch-action:auto!important;width:100%}
+  .nav-btn{min-width:0!important;width:100%;padding:10px 4px!important;border:1px solid var(--line);background:rgba(255,255,255,.03)}
+  .nav-btn.active{background:rgba(124,92,255,.16);border-color:var(--acc,#8b6cff)}
+  .main-area{padding-bottom:52px!important}
+}
+@media (max-width:900px){
+  .sidebar{background:#0a0d14!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;align-items:stretch!important}
+  .nav-handle{width:100%;align-self:stretch}
+  body:not(.nav-open) .nav-list{visibility:hidden}
+}
+
+</style>
 </head>
 <body>
 
@@ -1013,7 +1041,7 @@ html.lite body{background:var(--bg)!important}html.lite body::before{display:non
         <div class="ver-card latest">
           <div class="row between"><b>1.1 ЗБТ — Ранги с реальным смыслом, справка и пресеты</b><span class="pill green">Актуально</span></div>
           <ul class="ver-list">
-            <li><b>Нижнее меню.</b> На телефоне лента заменена выдвижным меню: внизу тонкая полоска с названием вкладки, свайп вверх (или тап) открывает все разделы сеткой, они помещаются целиком. Свайп вниз или тап по затемнению закрывает.</li>
+            <li><b>Нижнее меню.</b> На телефоне лента заменена выдвижным меню: внизу тонкая полоска с названием вкладки, свайп вверх (или тап) открывает все разделы сеткой, они помещаются целиком. Свайп вниз или тап по затемнению закрывает. Полоска и меню со сплошным фоном. (Стили вшиты прямо в страницу: прежние не подключались.)</li>
             <li><b>Верхняя панель</b> (статусы и кнопка сканера) теперь со сплошным фоном: контент больше не просвечивает при прокрутке.</li>
             <li><b>Пресеты под новый Z.</b> После перехода на несмещённый Z те же пороги пропускали в разы больше слабых сетапов (бэктест «Ядро 1h»: 224 сделки, PF 1.01). Пороги всех пресетов пересчитаны в эквивалент прежних (например, Ядро: 3.0–3.5 → 3.5–4.5). В выпадающих списках появились значения выше.</li>
             <li><b>Пресет «Ядро 1h».</b> Теперь сам переключает таймфрейм на 1h + 15m (раньше оставался прежний, и бэктест шёл на 5m + 1m).</li>
