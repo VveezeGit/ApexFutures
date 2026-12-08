@@ -186,7 +186,7 @@ public sealed partial class QuantScalpStrategy
         // Фактический стоп (структурный, не уже минимального) считаем ДО проверки MinReversionToRisk.
         var structSl = bull ? curr.Low - atr * 0.6m : curr.High + atr * 0.6m;
         var actualStopDist = Math.Max(minStopDist, Math.Abs(curr.Close - structSl));
-        if (cfg.MinReversionToRisk > 0m && revPct / (double)(actualStopDist / curr.Close) < (double)cfg.MinReversionToRisk) return null;
+        if (cfg.MinReversionToRisk > 0m && (hist.Length < 2 || hist[^1].Timestamp - hist[^2].Timestamp >= TimeSpan.FromMinutes(15)) && revPct / (double)(actualStopDist / curr.Close) < (double)cfg.MinReversionToRisk) return null;
 
         var reasons = new List<string> { bull ? "Z-Score Long" : "Z-Score Short", $"Z={zNow:F2}" };
         // Скоринг (диапазон 60..87): без стакана (бэктест) максимум 82 — ранги A и S+ достижимы, SS только вживую при сильном стакане.
