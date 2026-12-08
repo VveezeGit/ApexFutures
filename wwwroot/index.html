@@ -488,7 +488,8 @@ html.lite body{background:var(--bg)!important}html.lite body::before{display:non
   </div>
 </div>
 
-<div class="sidebar">
+<div id="navScrim" class="nav-scrim"></div>
+<div class="sidebar" id="sidebar">
   <div class="sidebar-brand">
     <div class="brand-mark">▲</div>
     <div>
@@ -496,6 +497,7 @@ html.lite body{background:var(--bg)!important}html.lite body::before{display:non
       <div class="brand-sub">Bybit V5</div>
     </div>
   </div>
+  <div id="navHandle" class="nav-handle" role="button" aria-label="Меню"><i></i><span id="navHandleTxt">▲ Меню</span></div>
   <nav class="nav-list" id="navList">
     <button class="nav-btn active" data-tab="terminal" type="button"><i>⚡</i><span class="lg">Терминал</span><span class="sh">Терминал</span></button>
     <button class="nav-btn" data-tab="analytics" type="button"><i>📈</i><span class="lg">Аналитика и тест</span><span class="sh">Аналитика</span></button>
@@ -1011,6 +1013,8 @@ html.lite body{background:var(--bg)!important}html.lite body::before{display:non
         <div class="ver-card latest">
           <div class="row between"><b>1.1 ЗБТ — Ранги с реальным смыслом, справка и пресеты</b><span class="pill green">Актуально</span></div>
           <ul class="ver-list">
+            <li><b>Нижнее меню.</b> На телефоне лента заменена выдвижным меню: внизу тонкая полоска с названием вкладки, свайп вверх (или тап) открывает все разделы сеткой, они помещаются целиком. Свайп вниз или тап по затемнению закрывает.</li>
+            <li><b>Верхняя панель</b> (статусы и кнопка сканера) теперь со сплошным фоном: контент больше не просвечивает при прокрутке.</li>
             <li><b>Пресеты под новый Z.</b> После перехода на несмещённый Z те же пороги пропускали в разы больше слабых сетапов (бэктест «Ядро 1h»: 224 сделки, PF 1.01). Пороги всех пресетов пересчитаны в эквивалент прежних (например, Ядро: 3.0–3.5 → 3.5–4.5). В выпадающих списках появились значения выше.</li>
             <li><b>Пресет «Ядро 1h».</b> Теперь сам переключает таймфрейм на 1h + 15m (раньше оставался прежний, и бэктест шёл на 5m + 1m).</li>
             <li><b>Бэктест в фоне.</b> Считается на сервере: выключили экран или свернули приложение — результат не сбрасывается, при возврате подтянется сам.</li>
@@ -1256,6 +1260,26 @@ html.lite body{background:var(--bg)!important}html.lite body::before{display:non
 <script>
 document.addEventListener('focusin',function(e){var t=e.target;if(t&&t.closest&&t.closest('.modal')&&/INPUT|TEXTAREA|SELECT/.test(t.tagName)){setTimeout(function(){try{t.scrollIntoView({block:'center',behavior:'smooth'})}catch(_){}},320)}});
 if(window.visualViewport){visualViewport.addEventListener('resize',function(){document.querySelectorAll('.modal:not(.hidden)').forEach(function(m){m.style.maxHeight=(visualViewport.height-20)+'px'})})}
+</script>
+<script>
+(function(){
+  var sb=document.getElementById('sidebar'),hd=document.getElementById('navHandle'),sc=document.getElementById('navScrim'),nl=document.getElementById('navList'),tx=document.getElementById('navHandleTxt');
+  if(!sb||!hd||!nl)return;
+  function open(v){document.body.classList.toggle('nav-open',!!v);}
+  function label(){var a=nl.querySelector('.nav-btn.active .sh');tx.textContent='▲ Меню' + (a?' · '+a.textContent:'');}
+  hd.addEventListener('click',function(){open(!document.body.classList.contains('nav-open'));});
+  sc.addEventListener('click',function(){open(false);});
+  nl.addEventListener('click',function(e){if(e.target.closest('.nav-btn'))setTimeout(function(){open(false);label();},0);});
+  new MutationObserver(label).observe(nl,{attributes:true,subtree:true,attributeFilter:['class']});
+  label();
+  // свайп: вверх от нижнего края — открыть, вниз по меню — закрыть
+  var y0=null,zone=false;
+  document.addEventListener('touchstart',function(e){var t=e.touches[0];y0=t.clientY;zone=(window.innerHeight-t.clientY)<70||!!e.target.closest('#sidebar');},{passive:true});
+  document.addEventListener('touchend',function(e){if(y0===null)return;var dy=e.changedTouches[0].clientY-y0;y0=null;
+    if(window.innerWidth>900)return;
+    if(dy<-40&&zone&&!document.body.classList.contains('nav-open'))open(true);
+    else if(dy>50&&document.body.classList.contains('nav-open')&&zone)open(false);},{passive:true});
+})();
 </script>
 </body>
 </html>
