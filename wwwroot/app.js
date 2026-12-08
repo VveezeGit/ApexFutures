@@ -1661,6 +1661,43 @@ async function linkTelegram() {
   }
 }
 // ===== Инициализация =====
+(function initMobileNav() {
+  const handle = document.querySelector('.nav-handle');
+  const scrim = document.querySelector('.nav-scrim');
+  const sidebar = document.querySelector('.sidebar');
+  if (!handle) return;
+
+  const setOpen = (open) => document.body.classList.toggle('nav-open', open);
+
+  // Открытие/закрытие по тапу на ручку
+  handle.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setOpen(!document.body.classList.contains('nav-open'));
+  });
+
+  // Закрытие по клику на затемнение или выбор вкладки
+  if (scrim) scrim.addEventListener('click', () => setOpen(false));
+  document.querySelectorAll('.nav-btn').forEach((btn) => {
+    btn.addEventListener('click', () => setOpen(false));
+  });
+
+  // Закрытие по Esc и свайпу вниз/вверх по ручке
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') setOpen(false);
+  });
+
+  let startY = 0;
+  handle.addEventListener('touchstart', (e) => {
+    startY = e.touches[0].clientY;
+  }, { passive: true });
+
+  handle.addEventListener('touchend', (e) => {
+    const dy = e.changedTouches[0].clientY - startY;
+    if (dy < -20) setOpen(true);   // свайп вверх — открыть
+    else if (dy > 20) setOpen(false); // свайп вниз — закрыть
+  }, { passive: true });
+})();
+
 document.addEventListener('DOMContentLoaded', async () => {
   initTelegram();
   renderSound();
