@@ -1066,6 +1066,7 @@ document.addEventListener('visibilitychange', () => {
   if (t && Date.now() - Number(t) < 20 * 60000) { openBt(); runBt(true); }
 });
 async function runBt(resume) {
+  resume = resume === true;
   if (btPolling) return;
   btPolling = true;
   const b = el('btRunBtn');
@@ -1846,7 +1847,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // --- Бэктест ---
   el('openBt').onclick = openBt;
   el('btnCloseBt').onclick = closeBt;
-  el('btRunBtn').onclick = runBt;
+  el('btRunBtn').onclick = () => runBt(false);
   el('btSweepBtn').onclick = runBtSweep;
 
   // --- Кривая доходности ---
