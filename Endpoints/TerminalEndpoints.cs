@@ -39,6 +39,7 @@ public static class TerminalEndpoints
         api.MapPost("/telegram/link-code", CreateTelegramLinkCodeAsync);
 
         api.MapPost("/backtest", RunBacktestAsync).RequireRateLimiting("backtest");
+        api.MapGet("/backtest/result", GetBacktestResultAsync);
         api.MapPost("/backtest/sweep", RunBacktestSweepAsync).RequireRateLimiting("backtest");
 
         return api;
@@ -673,6 +674,10 @@ bot = config["TG_BOT_USERNAME"],
 botEnabled = !string.IsNullOrWhiteSpace(config["TG_BOT_TOKEN"])
 });
 }
+private sealed class BtJob { public volatile string Status = "running"; public object? Report; public string? Error; public DateTime At = DateTime.UtcNow; }
+private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, BtJob> BtJobs = new();
+
+// Бэктест идёт в фоне на сервере: если экран выключили или Mini App свернули, результат не теряется (клиент забирает его через /backtest/result).
 private static async Task<IResult> RunBacktestAsync(
 ClaimsPrincipal principal,
 AppDbContext db,
@@ -685,16 +690,41 @@ var userId = await ValidateUserIdAsync(principal, db, ct);
 if (userId <= 0) return Results.Unauthorized();
 if (!await subs.HasAccessAsync(userId, ct))
 return Results.Json(new { error = "Бэктест доступен по активной подписке" }, statusCode: StatusCodes.Status403Forbidden);
+if (BtJobs.TryGetValue(userId, out var cur) && cur.Status == "running" && DateTime.UtcNow - cur.At < TimeSpan.FromMinutes(10))
+return Results.Ok(new { started = true, already = true });
 var session = await registry.GetAsync(userId, ct);
+var job = new BtJob();
+BtJobs[userId] = job;
+var pair = session.TimeframePair; var filters = session.Filters; var maker = session.UseMakerEntry;
+_ = Task.Run(async () =>
+{
 try
 {
-var report = await engine.RunAsync(session.TimeframePair, session.Filters, ct, useMakerEntry: session.UseMakerEntry);
-return Results.Ok(report);
+using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(10));
+job.Report = await engine.RunAsync(pair, filters, cts.Token, useMakerEntry: maker);
+job.Status = "done";
 }
-catch (Exception ex) when (ex is not OperationCanceledException)
+catch (Exception ex)
 {
-return Results.Json(new { error = "Не удалось загрузить свечи Bybit: " + ex.Message }, statusCode: StatusCodes.Status502BadGateway);
+job.Error = "Не удалось загрузить свечи Bybit: " + ex.Message;
+job.Status = "error";
 }
+job.At = DateTime.UtcNow;
+});
+return Results.Ok(new { started = true });
+}
+private static async Task<IResult> GetBacktestResultAsync(ClaimsPrincipal principal, AppDbContext db, CancellationToken ct)
+{
+var userId = await ValidateUserIdAsync(principal, db, ct);
+if (userId <= 0) return Results.Unauthorized();
+if (!BtJobs.TryGetValue(userId, out var job) || DateTime.UtcNow - job.At > TimeSpan.FromMinutes(30))
+return Results.Ok(new { status = "none" });
+return job.Status switch
+{
+"done" => Results.Ok(new { status = "done", report = job.Report }),
+"error" => Results.Ok(new { status = "error", error = job.Error }),
+_ => Results.Ok(new { status = "running" })
+};
 }
 private static async Task<IResult> RunBacktestSweepAsync(
 ClaimsPrincipal principal,

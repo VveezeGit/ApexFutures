@@ -1041,12 +1041,38 @@ function closeBt() {
   closeModal('btModal');
 }
 
-async function runBt() {
+// Бэктест считается на сервере в фоне: выключили экран — результат всё равно придёт (опрос возобновляется при возврате).
+let btPolling = false;
+async function btFetchResult(startNew) {
+  if (startNew) {
+    const r = await apiJson('/api/backtest', {});
+    if (!r.ok) return { ok: false, data: r.data };
+    try { localStorage.setItem('apex-bt-run', String(Date.now())); } catch {}
+  }
+  for (let i = 0; i < 300; i++) {
+    const r = await apiJson('/api/backtest/result');
+    if (r.ok && r.data) {
+      if (r.data.status === 'done') { try { localStorage.removeItem('apex-bt-run'); } catch {} return { ok: true, data: r.data.report }; }
+      if (r.data.status === 'error') { try { localStorage.removeItem('apex-bt-run'); } catch {} return { ok: false, data: { error: r.data.error } }; }
+      if (r.data.status === 'none') { try { localStorage.removeItem('apex-bt-run'); } catch {} return { ok: false, data: { error: 'Результат не найден — запустите заново' } }; }
+    }
+    await new Promise((res) => setTimeout(res, 2000));
+  }
+  return { ok: false, data: { error: 'Бэктест слишком долго считается' } };
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || btPolling) return;
+  let t = null; try { t = localStorage.getItem('apex-bt-run'); } catch {}
+  if (t && Date.now() - Number(t) < 20 * 60000) { openBt(); runBt(true); }
+});
+async function runBt(resume) {
+  if (btPolling) return;
+  btPolling = true;
   const b = el('btRunBtn');
   b.disabled = true;
-  b.textContent = 'Загружаю свечи и считаю...';
+  b.textContent = 'Считаю на сервере (можно выключить экран)...';
   try {
-    const { ok, data: d } = await apiJson('/api/backtest', {});
+    const { ok, data: d } = await btFetchResult(!resume);
     if (!ok) {
       toast(d.error || 'Ошибка бэктеста');
       haptic('error');
@@ -1129,6 +1155,7 @@ async function runBt() {
     el('btRanks').innerHTML = extraHtml + warn + ranksTitle + ranksHtml + bdHtml;
     haptic('success');
   } finally {
+    btPolling = false;
     b.textContent = 'Запустить на свечах Bybit';
     b.disabled = false;
   }
