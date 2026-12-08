@@ -89,7 +89,7 @@ public sealed partial class QuantScalpStrategy
         if (!FillSpread(ltf, btcLtf, zw, betaAdjust, spread)) return false;
         z = ZScoreOf(spread);
         phi = Ar1(spread);
-        revPct = (Math.Abs(z) - ZExitBand) * SdOf(spread);
+        revPct = (Math.Abs(z) - ZExitBand) * SdOf(spread[..(zw - 1)]);
         return !double.IsNaN(z);
     }
 
@@ -163,7 +163,8 @@ public sealed partial class QuantScalpStrategy
         var atr = Indicators.Atr(hist, 14);
         if (atr <= 0 || curr.Close <= 0) return null;
         // Ожидаемый ход к среднему (в долях цены): (|Z| − порог выхода) × σ спреда. Сравнивается со стопом ниже.
-        var revPct = (Math.Abs(zNow) - ZExitBand) * SdOf(ratio.Slice(1, zw));
+        // σ — та же, что в знаменателе Z (окно без текущей свечи), иначе ход к среднему завышается ≈ на 14%.
+        var revPct = (Math.Abs(zNow) - ZExitBand) * SdOf(ratio.Slice(1, zw - 1));
 
         // Для Mean Reversion ограничиваем RR до 1.2 (возврат к среднему), чтобы тейк был достижимым
         var zCfg = cfg with { RiskRewardRatio = Math.Min(cfg.RiskRewardRatio, 1.2m) };
@@ -203,7 +204,9 @@ public sealed partial class QuantScalpStrategy
         var absZ = Math.Abs(zNow);
         // По бэктестам (94 дня) единственный устойчивый фактор — абсолютная глубина |Z|: <3.0 = -34.7R (t=-2.6),
         // 3.0–3.5 = +5.1R, >3.5 почти нулевой. Ранг на это опирается, а не на «глубину относительно порога».
-        var depth = absZ >= 3.0 && absZ <= 3.5 ? 12 : absZ > 3.5 ? 6 : absZ >= 2.6 ? 3 : 0;
+        // После перехода на несмещённый Z (σ без текущей свечи) величины |Z| выросли ≈ на 15%: прежняя зона 3.0–3.5 теперь 3.5–4.5,
+        // а прежняя убыточная <3.0 теперь <3.5. Полосы сдвинуты, иначе ранг поощрял убыточную зону.
+        var depth = absZ >= 3.5 && absZ <= 4.5 ? 12 : absZ > 4.5 ? 6 : absZ >= 3.1 ? 3 : 0;
         if (depth > 0) { score += depth; reasons.Add($"Глубина +{depth}"); }
         var bounceStrength = zDelta >= 0.30 ? 6 : zDelta >= 0.18 ? 4 : zDelta >= 0.10 ? 2 : 0;
         if (bounceStrength > 0) { score += bounceStrength; reasons.Add($"Разворот Z {zDelta:F2}"); }

@@ -274,7 +274,7 @@ public static class TerminalEndpoints
         if (tier == SubscriptionService.TierStart)
         {
             // START: настройки закрыты, жёстко «Ядро 1h»
-            req = new SettingsRequest("1h + 15m", "S+", null, null, true, true, "ZScore", 3.0m, 3.5m, 36, 0.015m, 0.82m, 0.04m)
+            req = new SettingsRequest("1h + 15m", "S+", null, null, true, true, "ZScore", 3.5m, 4.5m, 36, 0.015m, 0.82m, 0.04m)
                 { RiskUsdt = req.RiskUsdt, DailyLossLimitOn = false };
         }
         if (tier < SubscriptionService.TierExpert)
@@ -753,7 +753,7 @@ var variants = new (string Label, ScalpFilterSettings F)[]
     ("β + тренд BTC 3%", baseF with { BetaAdjust = true, BtcTrendMax = 0.03m }),
     ("β + режим + тренд", baseF with { BetaAdjust = true, RegimeMaxPhi = 0.92m, BtcTrendMax = 0.03m }),
     ("β + ход/стоп ≥ 0.8", baseF with { BetaAdjust = true, MinReversionToRisk = 0.8m }),
-    ("β, вход |Z| ≥ 3.0", baseF with { BetaAdjust = true, ZEntry = 3.0m, ZMax = Math.Max(baseF.ZMax, 4.5m) }),
+    ("β, вход |Z| ≥ 3.5", baseF with { BetaAdjust = true, ZEntry = 3.5m, ZMax = Math.Max(baseF.ZMax, 4.5m) }),
 };
 try
 {

@@ -18,7 +18,7 @@ public sealed record ScalpFilterSettings(
     decimal BookBonusRatio = 1.25m,
     decimal Session1From = 8.0m, decimal Session1To = 13.0m,
     decimal Session2From = 13.0m, decimal Session2To = 21.0m,
-    decimal ZEntry = 2.5m,
+    decimal ZEntry = 3.5m,
     decimal ZMax = 4.5m,
     int ZWindow = 48,
     decimal BtcMoveMax = 0.012m,

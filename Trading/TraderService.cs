@@ -21,7 +21,7 @@ public sealed record SessionPrefs(
     bool OrderBook = true,
     bool Rsi = true,
     string Mode = "ZScore",
-    decimal ZEntry = 2.5m,
+    decimal ZEntry = 3.5m,
     decimal ZMax = 4.5m,
     int ZWindow = 48,
     decimal BtcMoveMax = 0.012m,
