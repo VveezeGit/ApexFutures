@@ -700,11 +700,12 @@ function applyTierUi() {
   if (noSub && activeTab !== 'profile' && activeTab !== 'changelog' && activeTab !== 'help' && activeTab !== 'app') goTab('profile');
   updateScanBtn();
   // Права тарифа (приходят с сервера; запасной расчёт — по номеру уровня)
-  const c = state.caps || {
+  const defaultCaps = {
     live: tier >= 2, demo: tier >= 1, settings: tier >= 2, deep: tier >= 5, fullTheme: tier === 3 || tier >= 5,
     dailyLimit: tier >= 4, reversal: tier >= 4,
     presets: tier >= 3 ? ['core', 'core2', 'm15', 'm5', 'safe', 'bal', 'more'] : tier === 2 ? ['core', 'core2'] : tier === 1 ? ['core'] : []
   };
+  const c = { ...defaultCaps, ...(state.caps || {}) };
   const lockEl = (node, on, why) => { if (!node) return; node.classList.toggle('tier-locked', !!on); if (on) node.title = why; else node.removeAttribute('title'); };
   document.querySelectorAll('#segMode button').forEach((btn) => {
     const m = btn.dataset.mode;
@@ -1628,8 +1629,9 @@ function openRevealModal() {
 async function doReveal() {
   const { ok, data } = await apiJson('/api/profile/reveal', { password: el('revealPassInput').value });
   if (!ok) { el('revealErr').textContent = data.error || 'Неверный пароль'; haptic('error'); return; }
-  el('valApiKey').textContent = data.bybitApiKey;
-  el('valTgChat').textContent = data.telegramChat;
+  el('valApiKey').textContent = data.bybitApiKey || 'Не задан';
+  if (data.bybitDemoApiKey && el('valDemoApiKey')) el('valDemoApiKey').textContent = data.bybitDemoApiKey;
+  el('valTgChat').textContent = data.telegramChat || 'Не привязан';
   closeModal('revealModal');
   setTimeout(loadProfile, 8000);
 }
@@ -1854,9 +1856,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   el('viewNameCancel').onclick = () => closeModal('viewNameModal');
   el('viewNameInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') commitView(); });
 
-  // --- Бэктест ---
+  // --- Бэктест и карточка сделки ---
   el('openBt').onclick = openBt;
   el('btnCloseBt').onclick = closeBt;
+  if (el('btnCloseTrade')) el('btnCloseTrade').onclick = () => closeModal('tradeModal');
   el('btRunBtn').onclick = () => runBt(false);
   el('btSweepBtn').onclick = runBtSweep;
 
@@ -1938,7 +1941,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 });
 
 const PRESETS = {
-  core2: { tf: '1h + 15m', zEntry: 3.5, zMax: 5.5, zWindow: 36, btcMoveMax: 0.015, regimeMaxPhi: 0.82, btcTrendMax: 0.04, minRank: 'S+', orderBook: true, rsi: true, note: 'Ядро+ (как бэктест №3): |Z| 3.0–4.0, S+. Больше сделок (≈46 за 94 дня), t=1.48: плюс есть, значимость ниже. Проверяйте в PAPER.' },
+  core2: { tf: '1h + 15m', zEntry: 3.5, zMax: 5.5, zWindow: 36, btcMoveMax: 0.015, regimeMaxPhi: 0.82, btcTrendMax: 0.04, minRank: 'S+', orderBook: true, rsi: true, note: 'Ядро+ (как бэктест №3): |Z| 3.5–5.5, S+. Больше сделок (≈46 за 94 дня), t=1.48: плюс есть, значимость ниже. Проверяйте в PAPER.' },
   m15: { tf: '15m + 5m', zEntry: 3.25, zMax: 4.5, zWindow: 48, btcMoveMax: 0.01, regimeMaxPhi: 0.82, btcTrendMax: 0.03, minRank: 'S+', orderBook: true, rsi: true, note: 'ЭКСПЕРИМЕНТ 15m+5m: порог выше и фильтры строже, чтобы комиссии не съедали ход. Не проверено бэктестом: прогоните «Бэктест» и только в PAPER.' },
   m5: { tf: '5m + 1m', zEntry: 3.75, zMax: 5.0, zWindow: 60, btcMoveMax: 0.008, regimeMaxPhi: 0.80, btcTrendMax: 0.03, minRank: 'SS', orderBook: true, rsi: true, note: 'ЭКСПЕРИМЕНТ 5m+1m: только очень сильные перекосы (ранг SS). Сигналов будет мало; не проверено бэктестом, только PAPER.' },
   core: { tf: '1h + 15m', zEntry: 3.5, zMax: 4.5, zWindow: 36, btcMoveMax: 0.015, regimeMaxPhi: 0.82, btcTrendMax: 0.04, minRank: 'S+', orderBook: true, rsi: true, note: 'Ядро (как бэктест №4): |Z| 3.5–4.5 (по новой формуле Z; соответствует старым 3.0–3.5), ранг S+, жёсткий phi, стакан и RSI. Сделок мало (≈0.4 в день), но единственная конфигурация со значимым плюсом (t=2.2). Проверьте 2 недели в PAPER.' },

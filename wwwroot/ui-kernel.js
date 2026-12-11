@@ -199,8 +199,16 @@
   try {
     var cv = localStorage.getItem(CUSTOM_KEY);
     if (cv) {
-      setPickers(JSON.parse(cv));
+      var parsedCv = JSON.parse(cv);
+      setPickers(parsedCv);
       THEMES.custom = buildCustomTheme();
+      var savedLib = JSON.parse(localStorage.getItem('apex-theme-lib') || '[]') || [];
+      for (var li = 0; li < savedLib.length; li++) {
+        if (savedLib[li].v && savedLib[li].v.cBg === parsedCv.cBg && savedLib[li].v.cAcc === parsedCv.cAcc && savedLib[li].v.cAcc2 === parsedCv.cAcc2) {
+          THEMES.custom.label = savedLib[li].n;
+          break;
+        }
+      }
     }
   } catch (e) { }
 
@@ -226,7 +234,10 @@
   });
   var btnApplyCustom = document.getElementById('btnApplyCustom');
   if (btnApplyCustom) btnApplyCustom.addEventListener('click', function () {
+    var inp = document.getElementById('cName');
+    customName = inp ? inp.value.trim() : '';
     THEMES.custom = buildCustomTheme();
+    if (customName) THEMES.custom.label = customName;
     buildThemeGrid();
     applyThemeAnimated('custom', true);
   });

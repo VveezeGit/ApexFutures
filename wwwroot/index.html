@@ -550,13 +550,13 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
   <nav class="nav-list" id="navList">
     <button class="nav-btn active" data-tab="terminal" type="button"><i>⚡</i><span class="lg">Терминал</span><span class="sh">Терминал</span></button>
     <button class="nav-btn" data-tab="analytics" type="button"><i>📈</i><span class="lg">Аналитика и тест</span><span class="sh">Аналитика</span></button>
-    <button class="nav-btn" data-tab="journal" type="button"><i>📒</i><span class="lg">Журнал</span><span class="sh">Журнал</span><em class="nav-badge">128</em></button>
+    <button class="nav-btn" data-tab="journal" type="button"><i>📒</i><span class="lg">Журнал</span><span class="sh">Журнал</span><em class="nav-badge hidden">0</em></button>
     <button class="nav-btn" data-tab="settings" type="button"><i>⚙</i><span class="lg">Стратегия</span><span class="sh">Стратегия</span></button>
     <button class="nav-btn nav-hidden" data-tab="style" type="button" hidden><i>🎨</i><span class="lg">Оформление</span><span class="sh">Стиль</span></button>
     <button class="nav-btn nav-hidden" data-tab="app" type="button" hidden><i>🛠</i><span class="lg">Настройки</span><span class="sh">Настр.</span></button>
     <button class="nav-btn nav-hidden" data-tab="help" type="button" hidden><i>❔</i><span class="lg">Справка</span><span class="sh">Справка</span></button>
     <button class="nav-btn nav-hidden" data-tab="changelog" type="button" hidden><i>📜</i><span class="lg">Обновления</span><span class="sh">Обновл.</span><em class="nav-pill">1.1 ЗБТ</em></button>
-    <button class="nav-btn" data-tab="profile" type="button"><i>👤</i><span class="lg">Профиль и API</span><span class="sh">Профиль</span><b id="profBang" class="hidden" style="margin-left:4px;color:#fff;background:#2ecc71;border-radius:50%;width:16px;height:16px;line-height:16px;font-size:11px;text-align:center;display:inline-block">!</b></button>
+    <button class="nav-btn" data-tab="profile" type="button"><i>👤</i><span class="lg">Профиль и API</span><span class="sh">Профиль</span><b id="profBang" class="hidden" style="margin-left:4px;color:#fff;background:#2ecc71;border-radius:50%;width:16px;height:16px;line-height:16px;font-size:11px;text-align:center">!</b></button>
   </nav>
   <div class="dock-actions">
     <button class="btn" id="soundBtn" type="button" style="flex:1">🔊</button>
@@ -588,7 +588,7 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
       <div class="hero">
         <div>
           <div class="label">Суммарный PnL за сессию</div>
-          <div class="pnl"><span id="pnlValue">+12.47</span> <small>USDT</small></div>
+          <div class="pnl"><span id="pnlValue">0.00</span> <small>USDT</small></div>
           <div class="note" style="margin-top:9px" id="heroStats"><b class="mono" style="color:var(--text)">0</b> сделок сегодня · винрейт <b class="mono" style="color:var(--text)">—</b> · позиций: <b class="mono" style="color:var(--text)">0</b></div>
         </div>
         <div class="hero-chip" id="heroChip">◉ Z-радар · сканер остановлен</div>
@@ -649,8 +649,8 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
         </div>
 
         <div class="term-col">
-          <div class="card">
-            <div class="card" id="presetCard"><div class="label">Стратегии и пресеты</div>
+          <div class="card" id="presetCard">
+            <div class="label">Стратегии и пресеты</div>
             <div class="note" style="margin-bottom:8px">Один тап переключает целую стратегию: таймфрейм, пороги Z, фильтры и мин. ранг. «Эксперимент» — не проверено бэктестом.</div>
             <div class="chips"><button class="chip" data-preset="core" type="button">🏆 Ядро 1h</button><button class="chip" data-preset="core2" type="button">🏅 Ядро+ 1h</button><button class="chip" data-preset="m15" type="button">🧪 15m+5m</button><button class="chip" data-preset="m5" type="button">🧪 5m+1m</button><button class="chip" data-preset="safe" type="button">🛡 Осторожно</button><button class="chip" data-preset="bal" type="button">⚖ Баланс</button><button class="chip" data-preset="more" type="button">🎯 Больше сигналов</button></div>
             <div id="presetNote" class="note" style="margin-top:8px"></div>
@@ -805,7 +805,8 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
             </div>
           </div>
 
-          <div class="card-head" style="margin-bottom:12px"><h2>Пульт исполнения</h2></div>
+          <div class="card">
+            <div class="card-head" style="margin-bottom:12px"><h2>Пульт исполнения</h2></div>
             <div class="seg" id="segAuto" style="margin-bottom:9px">
               <button class="active" type="button">⚡ АВТО</button>
               <button type="button">🎯 РУЧНОЙ</button>
