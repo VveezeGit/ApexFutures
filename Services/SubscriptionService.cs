@@ -111,6 +111,7 @@ public sealed class SubscriptionService
             : tier == TierPro ? new[] { "core", "core2" }
             : tier == TierStart ? new[] { "core" } : Array.Empty<string>(),
         fullTheme = tier == TierStartup || tier >= TierExpert,
+        partialClose = tier >= TierExpert,
         dailyLimit = tier >= TierStartupPlus,
         reversal = tier >= TierStartupPlus
     };
@@ -203,6 +204,10 @@ public sealed class SubscriptionService
                 user.PlanId = other.PlanId;
                 user.PlanExpiresAt = oe;
             }
+
+            if (other.Role > user.Role) user.Role = other.Role;
+            InvalidateTier(user.Id);
+            InvalidateTier(other.Id);
 
             if (other.Settings is not null) db.UserSettings.Remove(other.Settings);
             db.Users.Remove(other);
@@ -343,6 +348,7 @@ public sealed class SubscriptionService
         user.PlanExpiresAt = null;
         user.IsLifetime = false;
         user.UpdatedAt = DateTime.UtcNow;
+        InvalidateTier(user.Id);
 
         db.AuditLogs.Add(new AuditLog { ActorUserId = actorId, Action = "revoke", TargetUserId = user.Id, Details = $"было: {was}" });
         await db.SaveChangesAsync(ct);
@@ -373,6 +379,7 @@ public sealed class SubscriptionService
 
         var old = user.Role;
         user.Role = role;
+        InvalidateTier(user.Id);
         user.UpdatedAt = DateTime.UtcNow;
         db.AuditLogs.Add(new AuditLog { ActorUserId = actorId, Action = "role", TargetUserId = user.Id, Details = $"{old} → {role}" });
         await db.SaveChangesAsync(ct);
