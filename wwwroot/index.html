@@ -495,6 +495,9 @@ body.pop-open .apx-pop{transform:none}
 .apx-pop .opts{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 4px}
 @media (min-width:901px){.apx-pop{left:50%;right:auto;width:420px;transform:translate(-50%,105%);bottom:20px;border-radius:18px}body.pop-open .apx-pop{transform:translate(-50%,0)}}
 body:not([data-tab="terminal"]) #scanBtn{display:none!important}
+.topbar{position:relative;padding-right:56px!important}
+.tb-ava{position:absolute;top:10px;right:10px;width:38px;height:38px;border-radius:50%;border:1.5px solid var(--acc-line,#2a6);background:#151a26;color:var(--acc,#00f5a0);display:flex;align-items:center;justify-content:center;padding:0;cursor:pointer}
+.tb-ava:active{transform:scale(.94)}
 </style>
 </head>
 <body>
@@ -574,7 +577,7 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
       <span class="mono mut" id="clock" style="font-size:12px">--:--:--</span>
       <span class="pill ok" id="connPill"><i class="dot"></i><span id="connText">ONLINE</span></span>
       <button class="btn btn-acc big" id="scanBtn" type="button">▶ ЗАПУСТИТЬ СКАНЕР</button>
-      <button class="tb-ico" id="profileBtn" type="button" aria-label="Профиль" title="Профиль">👤</button>
+      <button class="tb-ava" id="profileBtn" type="button" aria-label="Профиль" title="Профиль"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.5 4.5-6.5 8-6.5s7 2 8 6.5"/></svg></button>
     </div>
   </div>
 
@@ -1061,6 +1064,7 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
         <div class="ver-card latest">
           <div class="row between"><b>1.1 ЗБТ — Ранги с реальным смыслом, справка и пресеты</b><span class="pill green">Актуально</span></div>
           <ul class="ver-list">
+            <li><b>Профиль</b> — круглая аватарка в правом верхнем углу, как в соцсетях. Добавлена красная полоска с текстом JS-ошибки (для диагностики).</li>
             <li><b>Подсказки «?».</b> У пунктов настроек появились значки «?»: тап — плашка с объяснением (вкладка «Справка» убрана из меню, её тексты стали подсказками). <b>Меню</b> сокращено до Терминал / Аналитика / Журнал / Стратегия / Профиль; «Оформление», «Настройки» и «Обновления» теперь в Профиле («Ещё»). <b>Плашки сверху</b> (режим, ТФ, R:R, АВТО) нажимаются — появляется выбор. <b>Нижняя кнопка</b> Telegram теперь «⚙ Стратегия»; «Запустить сканер» осталась только на Терминале.</li>
             <li><b>Верхняя панель.</b> Справа сверху — иконка профиля. Статус ONLINE/OFFLINE вынесен в отдельное окошко перед кнопкой «Запустить сканер», а на его месте слева — кнопка ☰: открывает «Аналитику и тест» (бэктест) с выездом слева.</li>
             <li><b>Пресеты на Терминале.</b> Окно «Стратегии и пресеты» перенесено на главный экран на место «Пульта исполнения»; сам пульт (АВТО/РУЧНОЙ, PAPER/DEMO/LIVE, MARKET/MAKER) переехал на вкладку «Стратегия».</li>
@@ -1359,7 +1363,8 @@ if(window.visualViewport){visualViewport.addEventListener('resize',function(){do
 })();
 </script>
 <script>
-(function(){
+window.addEventListener('error',function(e){var d=document.getElementById('apxErr')||document.body.appendChild(Object.assign(document.createElement('div'),{id:'apxErr',style:'position:fixed;top:0;left:0;right:0;z-index:999;background:#7a1020;color:#fff;font:11px monospace;padding:4px 8px'}));d.textContent='JS: '+e.message+' @'+(e.filename||'').split('/').pop()+':'+e.lineno;});
+try{(function(){
   var $=function(s,r){return (r||document).querySelector(s);}, $$=function(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s));};
   // --- словарь подсказок из страницы «Справка» ---
   var HELP={};
@@ -1412,7 +1417,7 @@ if(window.visualViewport){visualViewport.addEventListener('resize',function(){do
   new MutationObserver(mark).observe(nl,{attributes:true,subtree:true,attributeFilter:['class']});
   window.__markTab=function(tab){window.__curTab=tab;document.body.setAttribute('data-tab',tab);};
   window.__markTab('terminal');
-})();
+})();}catch(e){console.error(e);}
 </script>
 </body>
 </html>
