@@ -18,10 +18,6 @@
     --mono:ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace;
     --sidebar-w:236px;
   }
-  /* Смена темы полностью управляется скриптом: во время волны JS-драйвер покадрово
-     перекрашивает переменные интерфейса по тому же фронту границы (bx), что и график
-     на canvas, а градиент фона body плавно перетекает за всю длину волны.
-     Никаких CSS-переходов — интерфейс и фон перекрашиваются вместе, без задержки. */
   *{margin:0;padding:0;box-sizing:border-box}
   body{
     background:radial-gradient(130% 100% at 50% 0%,var(--bg2) 0%,var(--bg) 62%) fixed,var(--bg);
@@ -383,7 +379,6 @@
   }
 </style>
 <style>
-/* ================= АВТОРИЗАЦИЯ (гейт доступа) ================= */
 .auth-gate{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;padding:24px;
   background:radial-gradient(130% 100% at 50% 0%,var(--bg2) 0%,var(--bg) 62%) fixed,var(--bg);}
 .auth-gate.hide{display:none}
@@ -412,7 +407,6 @@
 .auth-recover{margin-top:10px;text-align:center}
 .auth-recover a{font-size:11.5px;color:var(--mut);cursor:pointer;text-decoration:underline}
 
-/* ================= ПРИВЯЗКА ДАННЫХ ================= */
 .empty-state{padding:22px 12px;text-align:center;color:var(--mut);font-size:12.5px}
 .empty-state .big-ico{font-size:26px;opacity:.5;display:block;margin-bottom:8px}
 .live-only{display:none}
@@ -425,8 +419,8 @@
 .scan-log-line{font-family:var(--mono);font-size:11.5px;color:var(--mut);padding:3px 0;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .scan-log-line b{color:var(--text)}
 
-/* ================= МОДАЛЬНЫЕ ОКНА ================= */
 .hidden{display:none!important}
+.nav-hidden{display:none!important}
 .modal-scrim{position:fixed;inset:0;background:rgba(4,6,10,.66);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);z-index:80}
 .modal{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:81;width:min(600px,92vw);max-height:86vh;overflow-y:auto;
   background:var(--bg2);border:1px solid var(--line-hi);border-radius:16px;padding:18px 20px;box-shadow:0 24px 80px rgba(0,0,0,.55);animation:rise .25s ease both}
@@ -451,10 +445,8 @@ html.lite body{background:var(--bg)!important}html.lite body::before{display:non
 </style>
 <script>try{if(localStorage.getItem('apex-perf')==='lite'){document.documentElement.classList.add('lite');window.__lite=true}}catch(e){}</script>
 <style id="navSheetCss">
-/* Сплошной фон верхней панели и нижней ленты (не просвечивает контент в Telegram) */
 .topbar{background:#0a0d14!important;background-image:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
 
-/* Нижнее выдвижное меню (телефон) */
 .nav-handle,.nav-scrim{display:none}
 @media (max-width:900px){
   .nav-scrim{display:block;position:fixed;inset:0;z-index:39;background:rgba(4,6,10,.55);opacity:0;pointer-events:none;transition:opacity .25s}
@@ -482,7 +474,6 @@ html.lite body{background:var(--bg)!important}html.lite body::before{display:non
 @keyframes slideFromLeft{from{opacity:0;transform:translateX(-40px)}to{opacity:1;transform:none}}
 .page.from-left{animation:slideFromLeft .32s cubic-bezier(.2,.8,.2,1)}
 @media (max-width:900px){#clock{display:none}.topbar .row{gap:8px!important}}
-.nav-hidden{display:none!important}
 .tb-pick{cursor:pointer;user-select:none}
 .tb-pick:active{transform:scale(.96)}
 .qbtn{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin-left:6px;border-radius:50%;border:1px solid var(--line);background:rgba(255,255,255,.06);color:var(--mut,#9aa3b8);font-size:11px;font-weight:800;line-height:1;cursor:pointer;vertical-align:middle;padding:0}
@@ -583,7 +574,6 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
 
   <div class="workspace">
 
-    <!-- ================= ТЕРМИНАЛ ================= -->
     <section class="page on" id="pageTerminal">
       <div class="hero">
         <div>
@@ -652,9 +642,18 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
           <div class="card" id="presetCard">
             <div class="label">Стратегии и пресеты</div>
             <div class="note" style="margin-bottom:8px">Один тап переключает целую стратегию: таймфрейм, пороги Z, фильтры и мин. ранг. «Эксперимент» — не проверено бэктестом.</div>
-            <div class="chips"><button class="chip" data-preset="core" type="button">🏆 Ядро 1h</button><button class="chip" data-preset="core2" type="button">🏅 Ядро+ 1h</button><button class="chip" data-preset="m15" type="button">🧪 15m+5m</button><button class="chip" data-preset="m5" type="button">🧪 5m+1m</button><button class="chip" data-preset="safe" type="button">🛡 Осторожно</button><button class="chip" data-preset="bal" type="button">⚖ Баланс</button><button class="chip" data-preset="more" type="button">🎯 Больше сигналов</button></div>
+            <div class="chips">
+              <button class="chip" data-preset="core" type="button">🏆 Ядро 1h</button>
+              <button class="chip" data-preset="core2" type="button">🏅 Ядро+ 1h</button>
+              <button class="chip" data-preset="m15" type="button">🧪 15m+5m</button>
+              <button class="chip" data-preset="m5" type="button">🧪 5m+1m</button>
+              <button class="chip" data-preset="safe" type="button">🛡 Осторожно</button>
+              <button class="chip" data-preset="bal" type="button">⚖ Баланс</button>
+              <button class="chip" data-preset="more" type="button">🎯 Больше сигналов</button>
+            </div>
             <div id="presetNote" class="note" style="margin-top:8px"></div>
           </div>
+
           <div class="card">
             <div class="card-head" style="margin-bottom:4px"><h2>Открытые позиции</h2><span class="pill green" id="posCount">0</span></div>
             <div id="posBody">
@@ -672,7 +671,7 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
         </div>
       </div>
     </section>
-    <!-- ================= АНАЛИТИКА ================= -->
+
     <section class="page" id="pageAnalytics">
       <div class="chips mb" id="anModeChips">
         <button class="chip active" data-m="all" type="button">Все режимы</button>
@@ -740,7 +739,6 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
       </div>
     </section>
 
-    <!-- ================= ЖУРНАЛ ================= -->
     <section class="page" id="pageJournal">
       <div class="card">
         <div class="card-head" style="margin-bottom:2px">
@@ -783,7 +781,7 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
         </div>
       </div>
     </section>
-    <!-- ================= СТРАТЕГИЯ ================= -->
+
     <section class="page" id="pageSettings">
       <div class="grid g2" style="align-items:start">
         <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
@@ -825,8 +823,6 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
             </div>
             <div class="note" style="margin-top:10px" id="execHint">AUTO: вход по сигналу без подтверждения. PAPER: виртуальный счёт.</div>
           </div>
-
-          <div class="card"><div class="note">❔ Описание всех настроек — на вкладке «Справка».</div></div>
 
           <div class="card">
             <div class="label">Риск и фиксация</div>
@@ -932,14 +928,13 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
       </div>
     </section>
 
-    <!-- ================= ОФОРМЛЕНИЕ / СТИЛЬ ================= -->
     <section class="page" id="pageStyle">
       <div class="card">
         <div class="card-head" style="margin-bottom:4px">
           <h2 class="big">Оформление</h2>
           <span class="pill green">5 тем + своя</span>
         </div>
-        <div class="note">Смена темы — волна перекраски по всему интерфейсу: граница цвета бежит слева направо за ~2 секунды, и график на фоне и интерфейс — карточки, границы, сайдбар, топбар — перекрашиваются ОДНОЙ границей, покадрово синхронно: драйвер интерфейса считается в том же кадре, что и граница на графике, поэтому интерфейс никогда не отстаёт от фона. Левее волны уже новый стиль, правее — ещё старый. Если сменить тему посреди волны — она не сбрасывается: фронт продолжает бежать, а новый цвет плавно перехватывает перекрашивающийся.</div>
+        <div class="note">Смена темы — волна перекраски по всему интерфейсу: граница цвета бежит слева направо за ~2 секунды.</div>
         <div class="theme-grid" id="themeGrid"></div>
 
         <div class="custom-box">
@@ -957,23 +952,22 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
             <button class="btn" id="btnApplyCustom" type="button">✨ Применить</button>
             <button class="btn btn-acc" id="btnSaveCustom" type="button">💾 Сохранить</button>
           </div>
-          <div class="note" style="margin-top:10px">«Применить» — сразу перекрасить интерфейс в свою палитру. «Сохранить» — запомнит её в браузере: при следующем открытии появится отдельная карточка «Своя тема».</div>
+          <div class="note" style="margin-top:10px">«Применить» — сразу перекрасить интерфейс в свою палитру. «Сохранить» — запомнит её в браузере.</div>
         </div>
         <div class="custom-box">
           <div class="label" style="margin:16px 0 8px">Свои темы</div>
           <div id="myThemes"></div>
           <div class="label" style="margin:14px 0 8px">Импорт по коду</div>
           <div class="row" style="gap:8px;flex-wrap:nowrap"><input class="inp" id="importCode" placeholder="#APEX…" style="margin:0"><button class="btn btn-acc" id="btnImportTheme" type="button">Добавить</button></div>
-          <div class="note" style="margin-top:8px">Код «Код» у любой своей темы можно отправить другу: он вставит его сюда и получит такую же палитру. Код создаётся автоматически и содержит сами цвета, поэтому работает без сервера.</div>
+          <div class="note" style="margin-top:8px">Код «Код» у любой своей темы можно отправить другу: он вставит его сюда и получит такую же палитру.</div>
         </div>
       </div>
     </section>
 
-    <!-- ================= ОБНОВЛЕНИЯ ================= -->
     <section class="page" id="pageApp">
       <div class="card">
         <div class="card-head" style="margin-bottom:6px"><h2 class="big">Режим оформления</h2></div>
-        <div class="note" style="margin-bottom:10px">Если телефон или ПК тормозит, включите упрощённую тему: отключаются фоновый график, анимации, размытие и волна смены темы. Цвета и функции остаются прежними.</div>
+        <div class="note" style="margin-bottom:10px">Если телефон или ПК тормозит, включите упрощённую тему: отключаются фоновый график, анимации и размытие.</div>
         <div class="seg" id="perfSeg"><button type="button" data-perf="full">🎬 ПОЛНАЯ ТЕМА</button><button type="button" data-perf="lite">⚡ УПРОЩЁННАЯ ТЕМА</button></div>
         <div class="note" id="perfNote" style="margin-top:10px"></div>
       </div>
@@ -996,29 +990,29 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
       </div>
       <div class="card hidden" id="promoList"><div class="card-head" style="margin-bottom:6px"><h2 class="big">Выданные промокоды</h2></div><div id="promoRows"></div></div>
 
-          <div class="card hidden" id="adminCard">
-            <div class="card-head" style="margin-bottom:10px">
-              <h2 class="big">Админка</h2>
-              <span class="pill gold" id="admRole">ADMIN</span>
-            </div>
-            <div class="row" style="gap:8px;margin-bottom:8px">
-              <input class="inp" type="text" id="admTarget" placeholder="Логин пользователя" style="flex:1">
-              <select class="inp" id="admPlan" style="max-width:180px"></select>
-              <button class="btn btn-acc" id="btnAdmGrant" type="button">Выдать</button>
-            </div>
-            <div class="note" id="admMsg" style="margin-bottom:10px"></div>
-            <input class="inp" type="text" id="admSearch" placeholder="Поиск пользователей..." style="width:100%;margin-bottom:8px">
-            <div id="admUsers" style="max-height:280px;overflow-y:auto">
-              <div class="empty-state" style="padding:12px">Пользователи загружаются…</div>
-            </div>
-            <div class="row between" style="margin:12px 0 6px">
-              <span class="note">Последние события аудита:</span>
-              <button class="chip" id="btnAudit" type="button">⟳ Обновить</button>
-            </div>
-            <div id="admAudit" style="max-height:240px;overflow-y:auto">
-              <div class="empty-state" style="padding:12px">Нажмите «Обновить»</div>
-            </div>
-          </div>
+      <div class="card hidden" id="adminCard">
+        <div class="card-head" style="margin-bottom:10px">
+          <h2 class="big">Админка</h2>
+          <span class="pill gold" id="admRole">ADMIN</span>
+        </div>
+        <div class="row" style="gap:8px;margin-bottom:8px">
+          <input class="inp" type="text" id="admTarget" placeholder="Логин пользователя" style="flex:1">
+          <select class="inp" id="admPlan" style="max-width:180px"></select>
+          <button class="btn btn-acc" id="btnAdmGrant" type="button">Выдать</button>
+        </div>
+        <div class="note" id="admMsg" style="margin-bottom:10px"></div>
+        <input class="inp" type="text" id="admSearch" placeholder="Поиск пользователей..." style="width:100%;margin-bottom:8px">
+        <div id="admUsers" style="max-height:280px;overflow-y:auto">
+          <div class="empty-state" style="padding:12px">Пользователи загружаются…</div>
+        </div>
+        <div class="row between" style="margin:12px 0 6px">
+          <span class="note">Последние события аудита:</span>
+          <button class="chip" id="btnAudit" type="button">⟳ Обновить</button>
+        </div>
+        <div id="admAudit" style="max-height:240px;overflow-y:auto">
+          <div class="empty-state" style="padding:12px">Нажмите «Обновить»</div>
+        </div>
+      </div>
     </section>
 
     <section class="page" id="pageHelp">
@@ -1026,25 +1020,23 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
         <div class="card-head" style="margin-bottom:10px"><h2 class="big">Справка по настройкам</h2></div>
         <div class="note" style="margin-bottom:12px">Всё простыми словами: что делает настройка, для чего она и как лучше. Для новичка: начните с PAPER и пресета «Баланс».</div>
         <div style="font-size:13px;line-height:1.55;display:flex;flex-direction:column;gap:11px">
-              <div><b>Z-Score.</b> Бот смотрит, насколько монета «убежала» от BTC по сравнению с обычным. Z=+2.5: необычно сильно выросла против BTC. Z=−2.5: необычно просела. Ставка на возврат: выросла — шорт, просела — лонг.</div>
-              <div><b>Вход при |Z| ≥.</b> Порог «насколько сильно убежала». Меньше (2.0) — больше сигналов, но слабее. Больше (3.0) — реже, но точнее. Середина: 2.25–2.5.</div>
-              <div><b>Не входить при |Z| &gt;.</b> Верхний предел. Если Z улетел за 4–4.5, это уже тренд или новость, возврата может не быть. Оставьте 4.0–4.5.</div>
-              <div><b>Окно Z.</b> По скольким свечам считается «нормальное» поведение. 24 — быстро и шумно, 60 — спокойно. Обычно 48.</div>
-              <div><b>Стоп-фильтр BTC за 3 свечи.</b> Если BTC резко дёрнулся (1.2% и больше), вход блокируется: когда движется весь рынок, пары ведут себя непредсказуемо. Меньше значение — чаще пауза, но безопаснее.</div>
-              <div><b>Фильтр «возврата к среднему» (phi).</b> Проверка, что монета вообще склонна возвращаться. «Выкл» — не проверять. «Жёсткий» — только самые «послушные» пары, сигналов меньше.</div>
-              <div><b>Фильтр тренда BTC.</b> Не торговать, если BTC за 2 часа ушёл на 4% (или 3%/2%) в одну сторону. Меньше процент — строже.</div>
-              <div><b>Спред.</b> Как считать «убежала ли монета». ln(alt/BTC) проще и стабильнее. β-скорректированный учитывает, что монета обычно двигается сильнее BTC; иногда точнее.</div>
-              <div><b>R:R.</b> Во сколько раз цель больше риска. 1:1.2 — рискуете 1, берёте 1.2. Больше R:R — прибыль крупнее, но цель достигается реже.</div>
-              <div><b>Частичная фиксация.</b> Когда цена прошла часть пути (например 0.75R), бот закрывает долю позиции (50%) и фиксирует прибыль, остаток держит до цели. «Стоп в безубыток» после этого переносит стоп на вход: остаток уже не принесёт убыток.</div>
-              <div><b>Авто-риск.</b> Вы задаёте бюджет (сколько готовы потерять всего, например 20$). Ставка на сделку считается сама: 3% осторожно, 5% баланс, 10% разгон. Сильным рангам ставка больше. Бюджет потерян — сканер останавливается. <b>Ручной</b> — сумму риска на сделку задаёте сами.</div>
-              <div><b>Ранг (ZN, SS, S+, S, A).</b> Оценка качества сигнала. ZN — самый сильный и редкий, SS — очень сильный, S+ — сильный, S — хороший, A — минимально допустимый. Мин. ранг A берёт все допустимые; S+ и выше — только лучшие.</div>
-              <div><b>Таймфреймы.</b> 1h+15m — медленно, сигналов мало. 15m+5m — золотая середина. 5m+1m — быстро, много шума и комиссий.</div>
-              <div><b>Авто / Ручной вход.</b> Авто — бот сам открывает сделки. Ручной — сигнал приходит в очередь и в Telegram с кнопками «Принять / Пропустить».</div>
-              <div><b>PAPER / DEMO / LIVE.</b> PAPER — виртуально, на биржу ничего не уходит (для проверки). DEMO — демо-счёт Bybit. LIVE — настоящие деньги. Начинайте с PAPER.</div>
-              <div><b>MARKET / MAKER.</b> MARKET — вход сразу по рынку (быстро, комиссия выше). MAKER — лимитный ордер (комиссия ниже, но может не исполниться).</div>
-              <div><b>Совет.</b> Меняйте по одной настройке и смотрите результат на 20–30 сделках. Сначала PAPER, потом DEMO, и только потом LIVE с маленьким бюджетом.</div>
-            
-          <div><b>Дневной лимит убытка.</b> Если за день потеряно 3R, сканер встаёт на паузу. Для реальных денег полезно, в PAPER можно выключить (если переключатель есть в блоке «Риск и фиксация»).</div>
+          <div><b>Z-Score.</b> Бот смотрит, насколько монета «убежала» от BTC по сравнению с обычным. Z=+2.5: необычно сильно выросла против BTC. Z=−2.5: необычно просела. Ставка на возврат: выросла — шорт, просела — лонг.</div>
+          <div><b>Вход при |Z| ≥.</b> Порог «насколько сильно убежала». Меньше (2.0) — больше сигналов, но слабее. Больше (3.0) — реже, но точнее. Середина: 2.25–2.5.</div>
+          <div><b>Не входить при |Z| &gt;.</b> Верхний предел. Если Z улетел за 4–4.5, это уже тренд или новость, возврата может не быть. Оставьте 4.0–4.5.</div>
+          <div><b>Окно Z.</b> По скольким свечам считается «нормальное» поведение. 24 — быстро и шумно, 60 — спокойно. Обычно 48.</div>
+          <div><b>Стоп-фильтр BTC за 3 свечи.</b> Если BTC резко дёрнулся (1.2% и больше), вход блокируется: когда движется весь рынок, пары ведут себя непредсказуемо. Меньше значение — чаще пауза, но безопаснее.</div>
+          <div><b>Фильтр «возврата к среднему» (phi).</b> Проверка, что монета вообще склонна возвращаться. «Выкл» — не проверять. «Жёсткий» — только самые «послушные» пары, сигналов меньше.</div>
+          <div><b>Фильтр тренда BTC.</b> Не торговать, если BTC за 2 часа ушёл на 4% (или 3%/2%) в одну сторону. Меньше процент — строже.</div>
+          <div><b>Спред.</b> Как считать «убежала ли монета». ln(alt/BTC) проще и стабильнее. β-скорректированный учитывает, что монета обычно двигается сильнее BTC; иногда точнее.</div>
+          <div><b>R:R.</b> Во сколько раз цель больше риска. 1:1.2 — рискуете 1, берёте 1.2. Больше R:R — прибыль крупнее, но цель достигается реже.</div>
+          <div><b>Частичная фиксация.</b> Когда цена прошла часть пути (например 0.75R), бот закрывает долю позиции (50%) и фиксирует прибыль, остаток держит до цели. «Стоп в безубыток» после этого переносит стоп на вход: остаток уже не принесёт убыток.</div>
+          <div><b>Авто-риск.</b> Вы задаёте бюджет (сколько готовы потерять всего, например 20$). Ставка на сделку считается сама: 3% осторожно, 5% баланс, 10% разгон. Сильным рангам ставка больше. Бюджет потерян — сканер останавливается. <b>Ручной</b> — сумму риска на сделку задаёте сами.</div>
+          <div><b>Ранг (ZN, SS, S+, S, A).</b> Оценка качества сигнала. ZN — самый сильный и редкий, SS — очень сильный, S+ — сильный, S — хороший, A — минимально допустимый. Мин. ранг A берёт все допустимые; S+ и выше — только лучшие.</div>
+          <div><b>Таймфреймы.</b> 1h+15m — медленно, сигналов мало. 15m+5m — золотая середина. 5m+1m — быстро, много шума и комиссий.</div>
+          <div><b>Авто / Ручной вход.</b> Авто — бот сам открывает сделки. Ручной — сигнал приходит в очередь и в Telegram с кнопками «Принять / Пропустить».</div>
+          <div><b>PAPER / DEMO / LIVE.</b> PAPER — виртуально, на биржу ничего не уходит (для проверки). DEMO — демо-счёт Bybit. LIVE — настоящие деньги. Начинайте с PAPER.</div>
+          <div><b>MARKET / MAKER.</b> MARKET — вход сразу по рынку (быстро, комиссия выше). MAKER — лимитный ордер (комиссия ниже, но может не исполниться).</div>
+          <div><b>Дневной лимит убытка.</b> Если за день потеряно 3R, сканер встаёт на паузу. Для реальных денег полезно, в PAPER можно выключить.</div>
           <div><b>Бюджет и «Стоп сканера».</b> Это общий потолок потерь по авто-риску. Дошли до него — сканер выключается, чтобы не слить больше задуманного. Сброс виртуального баланса начинает отсчёт заново.</div>
           <div><b>Тестовый сигнал.</b> Кнопка в Профиле (только PAPER). Создаёт один учебный сигнал, чтобы проверить очередь, «Принять / Пропустить» и открытие сделки, не дожидаясь рынка.</div>
           <div><b>Логи сканера.</b> Показывают последние 30 событий: какие пары проверены, почему не было входа, ошибки. Первое место, куда смотреть, если «тишина».</div>
@@ -1061,98 +1053,16 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
           </div>
           <span class="pill green">Текущая версия: 1.1 ЗБТ</span>
         </div>
-
         <div class="ver-card latest">
           <div class="row between"><b>1.1 ЗБТ — Ранги с реальным смыслом, справка и пресеты</b><span class="pill green">Актуально</span></div>
           <ul class="ver-list">
-            <li><b>Профиль</b> — круглая аватарка в правом верхнем углу, как в соцсетях. Добавлена красная полоска с текстом JS-ошибки (для диагностики).</li>
-            <li><b>Подсказки «?».</b> У пунктов настроек появились значки «?»: тап — плашка с объяснением (вкладка «Справка» убрана из меню, её тексты стали подсказками). <b>Меню</b> сокращено до Терминал / Аналитика / Журнал / Стратегия / Профиль; «Оформление», «Настройки» и «Обновления» теперь в Профиле («Ещё»). <b>Плашки сверху</b> (режим, ТФ, R:R, АВТО) нажимаются — появляется выбор. <b>Нижняя кнопка</b> Telegram теперь «⚙ Стратегия»; «Запустить сканер» осталась только на Терминале.</li>
-            <li><b>Верхняя панель.</b> Справа сверху — иконка профиля. Статус ONLINE/OFFLINE вынесен в отдельное окошко перед кнопкой «Запустить сканер», а на его месте слева — кнопка ☰: открывает «Аналитику и тест» (бэктест) с выездом слева.</li>
-            <li><b>Пресеты на Терминале.</b> Окно «Стратегии и пресеты» перенесено на главный экран на место «Пульта исполнения»; сам пульт (АВТО/РУЧНОЙ, PAPER/DEMO/LIVE, MARKET/MAKER) переехал на вкладку «Стратегия».</li>
-            <li><b>Выбранный пресет и настройки ниже совпадают.</b> В списке «режим φ» не было значений 0.82 и 0.80 (их используют Ядро и 5m+1m) — список показывал первое попавшееся. Значения добавлены.</li>
-            <li><b>Бэктест показывает название стратегии</b> (например «Ядро 1h (1h + 15m)») по настройкам, с которыми он реально считался на сервере; у своих настроек — параметры. <b>Смена тарифа:</b> раньше покупка более дешёвого тарифа поверх дорогого перезаписывала его; теперь новый тариф действует сразу, а остаток старого пересчитывается по цене за день. Бессрочный тариф таймерным не перебивается. При падении тарифа или истечении подписки LIVE/DEMO принудительно возвращаются в PAPER, а сканер останавливается.</li>
-            <li><b>Бэктест «15m+5m», «5m+1m», «Осторожно», «Баланс», «Больше сигналов» снова даёт сделки.</b> Баллы глубины |Z| считаются по эквиваленту старой формулы (учитывает окно), поэтому ранги S+/SS достижимы при любом пороге входа. Фильтр «ход к среднему / стоп ≥ 0.8» работает только при пороге входа от 3.5 (семейство «Ядро»).</li>
-            <li><b>Правки по разбору Gemini.</b> Ранг: полосы глубины |Z| сдвинуты под несмещённый Z (3.5–4.5 → максимум баллов). «Ход к среднему» считается по σ без текущей свечи. START теперь действительно 3.5/4.5 (оставался 3.0/3.5). Порог входа по умолчанию 3.5. BEGINNER на сервере ограничен семейством «Ядро»: 1h+15m, окно 36, |Z| ≥ 3.5, ранг не ниже S+. Пресеты «Осторожно», «Баланс», «Больше сигналов» ставят 1h+15m.</li>
-            <li><b>Нижнее меню.</b> На телефоне лента заменена выдвижным меню: внизу тонкая полоска с названием вкладки, свайп вверх (или тап) открывает все разделы сеткой, они помещаются целиком. Свайп вниз или тап по затемнению закрывает. Полоска и меню со сплошным фоном. (Стили вшиты прямо в страницу: прежние не подключались.)</li>
-            <li><b>Верхняя панель</b> (статусы и кнопка сканера) теперь со сплошным фоном: контент больше не просвечивает при прокрутке.</li>
-            <li><b>Пресеты под новый Z.</b> После перехода на несмещённый Z те же пороги пропускали в разы больше слабых сетапов (бэктест «Ядро 1h»: 224 сделки, PF 1.01). Пороги всех пресетов пересчитаны в эквивалент прежних (например, Ядро: 3.0–3.5 → 3.5–4.5). В выпадающих списках появились значения выше.</li>
-            <li><b>Пресет «Ядро 1h».</b> Теперь сам переключает таймфрейм на 1h + 15m (раньше оставался прежний, и бэктест шёл на 5m + 1m).</li>
-            <li><b>Бэктест в фоне.</b> Считается на сервере: выключили экран или свернули приложение — результат не сбрасывается, при возврате подтянется сам.</li>
-            <li><b>Аудит v9 (по бэктестам).</b> Z-Score несмещённый: среднее и σ считаются без текущей свечи. Тайм-стоп 8 → 15 свечей. «Z вернулся к 0» теперь выходит за средней (−0.25), а не на 0.2. Фильтр «ход к среднему / стоп» по умолчанию 0.8 (только для 1h+15m: на 5m+1m и 15m+5m он обнулял все сигналы). Стоп за экстремумом 0.3 → 0.6 ATR. Убрано требование закрытия всей свечи против импульса. После закрытия позиции нет перезахода на той же свече. β спреда фиксируется при входе и не пересчитывается в сделке. Бэктест: лимитка maker считается исполненной только при пробое на 0.05%. Частичная фиксация по умолчанию 0 (как в LIVE). Сверка позиций с биржей защищена блокировкой по символу. SQLite: таймаут блокировки 5 с. ВАЖНО: пресеты подбирались на старом Z — перезапустите бэктест, пороги могут стать мягче.</li>
-            <li><b>Новые тарифы.</b> START (1 д, 39 ₽: PAPER/DEMO, «Ядро 1h»), BEGINNER (3 д, 89 ₽: настройки, реальный счёт, 2 стратегии), STARTUP (7 д, 159 ₽: все стратегии, полная тема), STARTUP+ (10 д, 209 ₽: защита от слива за день, фильтры разворота), EXPERT (30 д, 359 ₽: всё), INSANE (90 д, 800 ₽), CRAZY (360 д, 2500 ₽). Безлимит теперь UNSTOPPABLE — админы и суперпользователь получают его автоматически. Недоступное закрыто замком; DEMO/LIVE, настройки, глубокие параметры, дневной лимит и частичный фикс проверяются и на сервере.</li>
-            <li><b>Оплата переводом в интерфейсе.</b> Профиль → тариф → промокод (необязательно) → номер для перевода (пока тестовый) → «Подтвердить оплату». Суперпользователь получает уведомление и список заявок, проверяет и выдаёт тариф; у пользователя в профиле загорается зелёный «!».</li>
-            <li><b>Новые ранги сигналов.</b> ZN / SS / S+ / S / A считаются по глубине Z, силе разворота, скорости возврата (phi) и запасу хода до стопа. Объём, стакан, паттерны и фандинг дают ограниченный бонус (до +12). Любой сигнал, прошедший фильтры, получает минимум B. Эффективность рангов смотрите в таблице «по рангам» на вкладке «Аналитика и тест».</li>
-            <li><b>Ранг в журнале сделок.</b> Бейдж ранга рядом с названием пары (у старых сделок может отсутствовать).</li>
-            <li><b>Вкладка «Настройки».</b> Режим оформления «ПОЛНАЯ ТЕМА / УПРОЩЁННАЯ ТЕМА»: упрощённая отключает фоновый график, анимации, размытие и волну смены темы для слабых устройств. Выбор запоминается на устройстве. Сюда же перенесены промокоды и панель администратора.</li>
-            <li><b>Промокоды.</b> Суперпользователь выбирает тариф и процент скидки, система создаёт код #APEX-PROMO + 14 символов (буквы и цифры), задаёт число активаций и срок, видит список и может удалить код. Любой пользователь активирует код: 100% сразу выдаёт тариф, меньшая скидка показывает цену к оплате. Один код нельзя активировать дважды одним человеком; активации пишутся в журнал действий.</li>
-            <li><b>Свои темы и коды обмена.</b> При сохранении палитры нужно название. Темы хранятся в списке «Свои темы» (применить, получить код, удалить). Код #APEX… создаётся автоматически; чужой код вставляется в «Импорт по коду».</li>
-            <li><b>Вкладка «Справка».</b> Описание всех настроек простыми словами: что делает, для чего и как лучше.</li>
-            <li><b>Быстрые пресеты фильтров.</b> «Осторожно», «Баланс», «Больше сигналов»: одним нажатием выставляют все Z-фильтры.</li>
-            <li><b>Честная метка радара.</b> Вместо «готов к входу» теперь «близко к порогу (2.36 из 2.5) · ждём разворот».</li>
-            <li><b>Дневной лимит убытка.</b> Выключен по умолчанию; включается переключателем в блоке «Риск и фиксация» (если он есть в сборке).</li>
-            <li><b>Ранги по данным бэктестов.</b> Глубина |Z| в ранге теперь считается по абсолютным значениям: 3.0–3.5 даёт максимум, ниже 2.6 — ноль; «мало хода до среднего» (&lt;0.6R) снижает ранг. В бэктестах ранг S+ при |Z|&lt;3.0 терял −34.8R, а при |Z|≥3.0 давал +12.2R, то есть решала глубина Z, а не ранг.</li>
-            <li><b>Пресет «Ядро (бэктест)».</b> |Z| 3.0–3.5, ранг S+, жёсткий phi 0.82, стакан и RSI включены. Аналог бэктеста №4. Предупреждение про младшие таймфреймы на вкладке «Стратегия».</li>
-            <li><b>Исправление пресетов.</b> После выбора стратегии экран настроек сразу показывает новые значения, а не старые до обновления. Отчёт бэктеста на экране остаётся от прошлых настроек: после смены стратегии его нужно запустить заново.</li>
-            <li><b>Новая лестница рангов.</b> ZN (сильнейший, ≥95 баллов) → SS (≥85) → S+ (≥75) → S (≥65) → A (≥55). Ранги B и C удалены: слабые сигналы (&lt;55) теперь вообще не торгуются. Множители ставки в авто-риске: ZN ×1.75, SS ×1.5, S+ ×1.25, S ×1.0, A ×0.75. Старые настройки «B/C» автоматически считаются как «A».</li>
-            <li><b>Переключатель стратегий.</b> Кнопки «Ядро 1h», «Ядро+ 1h», «🧪 15m+5m», «🧪 5m+1m» переключают сразу таймфрейм, пороги Z, фильтры и ранг. Две младшие стратегии экспериментальные и не проверены бэктестом.</li>
-            <li><b>Плавная лента меню.</b> Нижнее меню на телефоне прокручивается свободно, без «прилипания» к кнопкам.</li>
-            <li><b>Шапка и меню на телефоне.</b> Верхняя панель и нижнее меню теперь непрозрачные: контент больше не просвечивает сквозь них в Telegram.</li>
-            <li><b>Бэктест: метка «BE».</b> Выход по стопу после частичной фиксации при выключенном переносе в безубыток теперь называется «SL после частичной», а не «BE».</li>
-            <li><b>Нижнее меню на телефоне.</b> Панель вкладок больше не вылезает за экран: теперь она прокручивается пальцем вбок, активная вкладка центрируется.</li>
-            <li><b>Статистика без тестовых сделок.</b> Тестовые сигналы PAPER и сделки, прерванные перезапуском, не учитываются в статистике, но остаются в журнале.</li>
-            <li><b>Исправление на телефоне.</b> Окно ввода пароля и ключей больше не уходит под клавиатуру.</li>
+            <li><b>Синхронизация пресетов и настроек.</b> Убраны пропуски в параметрах пресетов, добавлена подсветка активного пресета и корректное чтение параметров из state/filters.</li>
+            <li><b>Навигация и профиль.</b> Справа сверху иконка профиля, слева ☰ для выезда аналитики и бэктеста, подсказки «?» у настроек, доп. разделы перенесены в Профиль.</li>
           </ul>
-        </div>
-        <div class="ver-card">
-          <div class="row between"><b>1.0 ЗБТ — Авто-риск, умные ранги и сканер без «тишины»</b><span class="pill">Пройдено</span></div>
-          <ul class="ver-list">
-            <li><b>Z-Score тюнинг.</b> Мягче условия отскока (|ΔZ| от 0.08), адаптивный минимальный стоп, расчёт запаса хода по реальному стопу. Сигналов стало больше без потери логики.</li>
-            <li><b>Частичная фиксация.</b> 50% позиции закрывается на 0.75R, остаток переводится в безубыток. Та же логика работает и в бэктесте.</li>
-            <li><b>Авто-риск.</b> Задаёте бюджет «готов потерять», ставка на сделку считается сама (3% / 5% / 10%) с учётом ранга. Жёсткий стоп сканера при исчерпании бюджета, виртуальный баланс для PAPER со сбросом.</li>
-            <li><b>Funding Rate Edge.</b> Попутный фандинг даёт бонус к оценке сигнала, встречный аномальный — штраф. Данные кешируются на 20 минут.</li>
-            <li><b>Радар Z-Score.</b> Топ-3 пары у порога входа, понятные статусы («близко к порогу, ждём разворот»).</li>
-            <li><b>Ручной режим.</b> Динамическое время жизни сигнала по таймфрейму, кнопка «⚡ Войти» в Telegram, сброс блокировок пар при перезапуске сканера.</li>
-            <li><b>Тестовый сигнал PAPER.</b> Кнопка для проверки всей цепочки (очередь, принять/пропустить, открытие) без ожидания рынка.</li>
-            <li><b>Логи сканера.</b> Вкладка с процессами и ошибками, последние 30 строк, причины «почему нет входа».</li>
-            <li><b>Профиль и статистика.</b> Считаются только сделки текущего режима, частичные закрытия не дублируются, сделки без результата не идут в нули.</li>
-            <li><b>Оформление.</b> Пять тем, свой цвет, стеклянный стиль из дизайн-макета.</li>
-            <li><b>Безопасность.</b> Проверка JWT issuer/audience, безопасные значения по умолчанию (TRADING_ENABLED=false, BYBIT_TESTNET=true).</li>
-          </ul>
-        </div>
-        <div class="ver-card">
-          <div class="row between"><b>Новый интерфейс — дизайн-макет стал боевым терминалом</b><span class="pill green">Актуальная</span></div>
-          <ul class="ver-list">
-            <li>Полностью новый интерфейс: герой-PnL, KPI-карточки, Z-радар топ-3 кандидатов, лог сканера, пульт исполнения AUTO / PAPER·DEMO·LIVE / MAKER.</li>
-            <li>Всё подключено к реальному API: сигнал-очередь с Принять/Пропустить, позиции с закрытием, журнал с фильтрами и CSV, аналитика с кривой доходности, бэктест Train / Test.</li>
-            <li>Тёмные/светлые темы и конструктор палитры, Telegram Mini App (MainButton, BackButton, haptic, звук), восстановление аккаунта по ключу.</li>
-            <li>План повышения прибыльности: настройка Z-Score, матожидание, критерий Келли, maker-преимущество, ставки по рангам, walk-forward.</li>
-          </ul>
-        </div>
-        <div class="ver-card">
-          <div class="row between"><b>0.8 beta — Математическое ядро Z-Score и десктопный терминал</b><span class="pill">Пройдено</span></div>
-          <ul class="ver-list">
-            <li>Модель парного возврата к средней <b>Z-Score (Alt / BTC)</b> по 12 ликвидным парам Bybit.</li>
-            <li>Подтверждённый перевес на 90 днях истории (<b>+45.5 R, PF 1.30</b>) и валидация <b>Train / Test</b>.</li>
-            <li>Прозрачный Z-радар: статус каждого кандидата — почему пока нет входа.</li>
-            <li>AUTO-режим с мгновенной перепроверкой свечей, изоляция Paper/Demo/Live в журнале.</li>
-          </ul>
-        </div>
-        <div class="ver-card">
-          <div class="row between"><b>0.4 – 0.7 beta — Математика, свечные модели и бэктестер</b><span class="pill">Пройдено</span></div>
-          <ul class="ver-list"><li>Паттерны Нисона, зоны FVG, снятие ликвидности, честный симулятор комиссий Bybit.</li></ul>
-        </div>
-        <div class="ver-card">
-          <div class="row between"><b>0.3 beta — Подписки, админ-панель и права доступа</b><span class="pill">Пройдено</span></div>
-          <ul class="ver-list"><li>Тарифы и подписки, панель администратора, аудит действий.</li></ul>
-        </div>
-        <div class="ver-card">
-          <div class="row between"><b>0.2 beta — Свечи, локальная БД и коннект</b><span class="pill">Пройдено</span></div>
-          <ul class="ver-list"><li>Сканер на закрытии свечей, SQLite, стабильное соединение с Bybit V5 и Telegram.</li></ul>
         </div>
       </div>
     </section>
 
-    <!-- ================= ПРОФИЛЬ ================= -->
     <section class="page" id="pageProfile">
       <div class="grid g2" style="align-items:start">
         <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
@@ -1242,7 +1152,6 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
             <div class="card-head" style="margin-bottom:10px"><h2 class="big">Заявки на оплату</h2></div>
             <div id="payAdminList"></div>
           </div>
-
         </div>
       </div>
     </section>
@@ -1251,7 +1160,6 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
   </div>
 </div>
 
-<!-- ================= МОДАЛЬНЫЕ ОКНА ================= -->
 <div id="modalScrim" class="modal-scrim hidden"></div>
 
 <div id="confirmModal" class="modal hidden">
@@ -1341,7 +1249,6 @@ if(window.visualViewport){visualViewport.addEventListener('resize',function(){do
   nl.addEventListener('click',function(e){if(e.target.closest('.nav-btn'))setTimeout(function(){open(false);label();},0);});
   new MutationObserver(label).observe(nl,{attributes:true,subtree:true,attributeFilter:['class']});
   label();
-  // свайп: вверх от нижнего края — открыть, вниз по меню — закрыть (по touchmove: на touchend браузер уже забрал жест под прокрутку)
   var y0=null,zone=false,done=false;
   document.addEventListener('touchstart',function(e){var t=e.touches[0];y0=t.clientY;done=false;zone=(window.innerHeight-t.clientY)<90||!!e.target.closest('#sidebar');},{passive:true});
   document.addEventListener('touchmove',function(e){
@@ -1356,8 +1263,16 @@ if(window.visualViewport){visualViewport.addEventListener('resize',function(){do
 </script>
 <script>
 (function(){
-  function go(tab,anim){var b=document.querySelector('.nav-btn[data-tab="'+tab+'"]');if(!b)return;b.click();
-    if(anim){var p=document.getElementById('pageAnalytics');if(p){p.classList.remove('from-left');void p.offsetWidth;p.classList.add('from-left');setTimeout(function(){p.classList.remove('from-left');},400);}}}
+  function go(tab,anim){
+    document.body.classList.remove('pop-open','nav-open');
+    window.scrollTo({top:0,behavior:'instant'});
+    if(window.__goTab)window.__goTab(tab);
+    else{var b=document.querySelector('.nav-btn[data-tab="'+tab+'"]');if(b)b.click();}
+    if(anim){
+      var p=document.getElementById('pageAnalytics');
+      if(p){p.classList.remove('from-left');void p.offsetWidth;p.classList.add('from-left');setTimeout(function(){p.classList.remove('from-left');},400);}
+    }
+  }
   var m=document.getElementById('menuAnalytics'),p=document.getElementById('profileBtn');
   if(m)m.addEventListener('click',function(){go('analytics',true);});
   if(p)p.addEventListener('click',function(){go('profile',false);});
@@ -1367,11 +1282,9 @@ if(window.visualViewport){visualViewport.addEventListener('resize',function(){do
 window.addEventListener('error',function(e){var d=document.getElementById('apxErr')||document.body.appendChild(Object.assign(document.createElement('div'),{id:'apxErr',style:'position:fixed;top:0;left:0;right:0;z-index:999;background:#7a1020;color:#fff;font:11px monospace;padding:4px 8px'}));d.textContent='JS: '+e.message+' @'+(e.filename||'').split('/').pop()+':'+e.lineno;});
 try{(function(){
   var $=function(s,r){return (r||document).querySelector(s);}, $$=function(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s));};
-  // --- словарь подсказок из страницы «Справка» ---
   var HELP={};
   $$('#pageHelp b').forEach(function(b){var p=b.parentElement;if(!p||p.tagName!=='DIV')return;var title=b.textContent.replace(/\.$/,'').trim();var body=p.textContent.replace(b.textContent,'').trim();if(title&&body)HELP[title]=body;});
   function helpFor(start){var k=Object.keys(HELP).filter(function(x){return x.indexOf(start)===0;})[0];return k?{t:k,b:HELP[k]}:null;}
-  // --- всплывающая плашка ---
   var scrim=document.createElement('div');scrim.className='apx-pop-scrim';
   var pop=document.createElement('div');pop.className='apx-pop';pop.innerHTML='<h3 id="apxPopT"></h3><div class="opts" id="apxPopO"></div><p id="apxPopB"></p>';
   document.body.appendChild(scrim);document.body.appendChild(pop);
@@ -1384,8 +1297,27 @@ try{(function(){
       b.addEventListener('click',function(){closePop();setTimeout(o.fn,0);});box.appendChild(b);});
     document.body.classList.add('pop-open');
   }
-  // --- «?» у пунктов настроек ---
-  var MAP=[['Вход при |Z|','Вход при |Z|'],['Не входить при','Не входить при'],['Окно Z','Окно Z'],['Стоп-фильтр BTC','Стоп-фильтр BTC'],['возврата к среднему','Фильтр «возврата'],['Фильтр тренда BTC','Фильтр тренда'],['Спред','Спред'],['Риск и фиксация','Авто-риск'],['Таймфреймы','Таймфреймы'],['Минимальный ранг','Ранг'],['Пульт исполнения','Авто / Ручной'],['Алгоритм: Z-Score','Z-Score'],['Бюджет риска','Бюджет'],['Фильтры подтверждения','Ранг']];
+  var MAP=[
+    ['Вход при |Z|','Вход при |Z|'],
+    ['Не входить при','Не входить при'],
+    ['Окно Z','Окно Z'],
+    ['Стоп-фильтр BTC','Стоп-фильтр BTC'],
+    ['Фильтр «возврата','Фильтр «возврата'],
+    ['Фильтр тренда BTC','Фильтр тренда'],
+    ['Спред','Спред'],
+    ['Риск и фиксация','Авто-риск'],
+    ['Таймфреймы','Таймфреймы'],
+    ['Минимальный ранг','Ранг'],
+    ['Пульт исполнения','Авто / Ручной'],
+    ['Алгоритм: Z-Score','Z-Score'],
+    ['Бюджет риска','Бюджет'],
+    ['Фильтры подтверждения','Ранг'],
+    ['Дневной лимит потерь','Дневной лимит убытка'],
+    ['Перенос стопа в безубыток','Частичная фиксация'],
+    ['Частичный фикс','Частичная фиксация'],
+    ['Уровень фикса','Частичная фиксация'],
+    ['Калькулятор сделки','R:R']
+  ];
   var EXTRA={'Стратегии и пресеты':['Стратегии и пресеты','Один тап переключает целую стратегию: таймфрейм, пороги Z, фильтры и мин. ранг. «Ядро 1h» — самая проверенная; «Эксперимент» — не проверено бэктестом.']};
   function addQ(el,title,body){
     if(!el||$('.qbtn',el))return;
@@ -1397,22 +1329,18 @@ try{(function(){
     $$('.page label, .page .label, .page h2').forEach(function(el){
       if(el.closest('#pageHelp'))return;
       var txt=el.firstChild&&el.firstChild.nodeType===3?el.firstChild.textContent:el.textContent;txt=(txt||'').trim();
-      for(var i=0;i<MAP.length;i++){if(txt.indexOf(MAP[i][0])===0||(MAP[i][0].length>12&&txt.indexOf(MAP[i][0])>=0)){var h=helpFor(MAP[i][1]);if(h)addQ(el,h.t,h.b);return;}}
+      for(var i=0;i<MAP.length;i++){if(txt.indexOf(MAP[i][0])===0||(MAP[i][0].length>10&&txt.indexOf(MAP[i][0])>=0)){var h=helpFor(MAP[i][1]);if(h)addQ(el,h.t,h.b);return;}}
       for(var k in EXTRA){if(txt.indexOf(k)===0){addQ(el,EXTRA[k][0],EXTRA[k][1]);return;}}
     });
   }
   attachQ();
-  // --- плашки сверху: тап = выбор ---
-  function activeOf(sel){var a=$(sel+'.active');return a?a.textContent.trim():'';}
   function pickFrom(title,helpKey,items){var h=helpFor(helpKey);openPop(title,h?h.b:'',items);}
   var mp=$('#modePill'),tp=$('#tfPill'),rp=$('#rrPill'),ap=$('#autoPill');
   if(mp)mp.addEventListener('click',function(){pickFrom('Режим торговли','PAPER / DEMO',$$('#segMode button').map(function(b){return{label:b.textContent.trim(),active:b.classList.contains('active'),fn:function(){b.click();}};}));});
   if(tp)tp.addEventListener('click',function(){pickFrom('Таймфреймы','Таймфреймы',$$('#tfChips .chip').map(function(b){return{label:b.textContent.trim(),active:b.classList.contains('active'),fn:function(){b.click();}};}));});
   if(rp)rp.addEventListener('click',function(){pickFrom('Цель R:R','R:R',$$('#rrChips .chip').map(function(b){return{label:b.textContent.trim(),active:b.classList.contains('active'),fn:function(){b.click();}};}));});
   if(ap)ap.addEventListener('click',function(){pickFrom('Вход по сигналу','Авто / Ручной',$$('#segAuto button').map(function(b){return{label:b.textContent.trim(),active:b.classList.contains('active'),fn:function(){b.click();}};}));});
-  // --- «Ещё» в профиле ---
   $$('[data-goto]').forEach(function(b){b.addEventListener('click',function(){var tab=b.getAttribute('data-goto');if(window.__goTab)window.__goTab(tab);});});
-  // --- текущая вкладка в body (кнопка «Запустить» только на Терминале) ---
   var nl=$('#navList');
   function mark(){var a=$('.nav-btn.active',nl);document.body.setAttribute('data-tab',a?a.getAttribute('data-tab'):(window.__curTab||'terminal'));}
   new MutationObserver(mark).observe(nl,{attributes:true,subtree:true,attributeFilter:['class']});
