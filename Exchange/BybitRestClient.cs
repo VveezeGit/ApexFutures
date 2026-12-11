@@ -81,27 +81,22 @@ public sealed class BybitRestClient(BybitOptions options) : IDisposable
         string symbol, DateTime openedUtc, decimal qty, CancellationToken ct = default)
     {
         var res = await SendAsync(HttpMethod.Get, "/v5/position/closed-pnl",
-            $"category={Category}&symbol={symbol}&limit=20", null, signed: true, ct);
+            $"category={Category}&symbol={symbol}&limit=5", null, signed: true, ct);
         var list = res["list"]?.AsArray();
         if (list is null) return null;
         var openedMs = new DateTimeOffset(DateTime.SpecifyKind(openedUtc, DateTimeKind.Utc)).ToUnixTimeMilliseconds();
-        // Частичные закрытия биржа отдаёт отдельными записями: суммируем всё после открытия.
-        decimal totalSize = 0, totalPnl = 0, notional = 0;
         foreach (var item in list)
         {
             if (item is null) continue;
             if (!long.TryParse(item["updatedTime"]?.ToString(), out var upd) || upd < openedMs) continue;
             var closedSize = ParseDec(item["closedSize"]);
             if (closedSize <= 0) closedSize = ParseDec(item["qty"]);
+            if (qty > 0 && closedSize > 0 && Math.Abs(closedSize - qty) / qty > 0.02m) continue;
             var avgExit = ParseDec(item["avgExitPrice"]);
-            if (closedSize <= 0 || avgExit <= 0) continue;
-            totalSize += closedSize;
-            notional += closedSize * avgExit;
-            totalPnl += ParseDec(item["closedPnl"]);
+            if (avgExit <= 0) continue;
+            return (avgExit, ParseDec(item["closedPnl"]));
         }
-        if (totalSize <= 0) return null;
-        if (qty > 0 && Math.Abs(totalSize - qty) / qty > 0.02m) return null;
-        return (notional / totalSize, totalPnl);
+        return null;
     }
 
     public Task<JsonNode> GetApiKeyInfoAsync(CancellationToken ct = default) =>

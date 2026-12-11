@@ -113,7 +113,7 @@ function initTelegram() {
       tg.MainButton.setParams({ color: '#00f5a0', text_color: '#04130d', is_active: true, is_visible: false });
       tg.MainButton.onClick(() => {
         if (activeSignalId) acceptSignal();
-        else if (activeTab === 'terminal') toggleScanner();
+        else if (activeTab !== 'settings') goTab('settings');
       });
     }
   } catch {}
@@ -133,14 +133,8 @@ function updateMainButton() {
 
   if (activeSignalId) {
     tg.MainButton.setParams({ text: '✅ ПРИНЯТЬ СИГНАЛ', color: '#00f5a0', text_color: '#04130d', is_visible: true, is_active: true });
-  } else if (activeTab === 'terminal') {
-    tg.MainButton.setParams({
-      text: state.isRunning ? '⏸ ОСТАНОВИТЬ СКАНЕР' : '▶ ЗАПУСТИТЬ СКАНЕР',
-      color: state.isRunning ? '#ff4d6d' : '#00f5a0',
-      text_color: state.isRunning ? '#ffffff' : '#04130d',
-      is_visible: true,
-      is_active: !scannerReqInFlight
-    });
+  } else if (activeTab !== 'settings') {
+    tg.MainButton.setParams({ text: '⚙ СТРАТЕГИЯ', color: '#7c5cff', text_color: '#ffffff', is_visible: true, is_active: true });
   } else {
     tg.MainButton.hide();
   }
@@ -351,6 +345,7 @@ function logout() {
 // ===== Вкладки =====
 function goTab(tab) {
   activeTab = tab;
+  if (window.__markTab) window.__markTab(tab);
   UI.switchTab(tab);
   if (tab === 'profile') { loadProfile(); loadPlans(); setTimeout(payMarkSeen, 3500); }
   if (tab === 'analytics' || tab === 'journal') {
@@ -1052,7 +1047,7 @@ async function btFetchResult(startNew) {
   for (let i = 0; i < 300; i++) {
     const r = await apiJson('/api/backtest/result');
     if (r.ok && r.data) {
-      if (r.data.status === 'done') { try { localStorage.removeItem('apex-bt-run'); } catch {} return { ok: true, data: r.data.report }; }
+      if (r.data.status === 'done') { try { localStorage.removeItem('apex-bt-run'); } catch {} return { ok: true, data: Object.assign({}, r.data.report, { _used: r.data.used }) }; }
       if (r.data.status === 'error') { try { localStorage.removeItem('apex-bt-run'); } catch {} return { ok: false, data: { error: r.data.error } }; }
       if (r.data.status === 'none') { try { localStorage.removeItem('apex-bt-run'); } catch {} return { ok: false, data: { error: 'Результат не найден — запустите заново' } }; }
     }
@@ -1065,6 +1060,21 @@ document.addEventListener('visibilitychange', () => {
   let t = null; try { t = localStorage.getItem('apex-bt-run'); } catch {}
   if (t && Date.now() - Number(t) < 20 * 60000) { openBt(); runBt(true); }
 });
+function btStrategyName(d) {
+  const u = d._used || null;
+  const tfp = (u && u.pair) || d.timeframePair || state.timeframePair;
+  if (!u) return tfp;
+  const near = (a, b) => Math.abs(Number(a) - Number(b)) < 0.006;
+  for (const k of Object.keys(PRESETS)) {
+    const p = PRESETS[k];
+    if (p.tf && p.tf !== u.pair) continue;
+    if (near(p.zEntry, u.zEntry) && near(p.zMax, u.zMax) && Number(p.zWindow) === Number(u.zWindow) && near(p.btcMoveMax, u.btcMoveMax) && near(p.regimeMaxPhi, u.regimeMaxPhi) && near(p.btcTrendMax, u.btcTrendMax)) {
+      const b = document.querySelector('[data-preset="' + k + '"]');
+      return (b ? b.textContent.trim() : k) + ' (' + tfp + ')';
+    }
+  }
+  return 'свои настройки (' + tfp + ', |Z| ' + u.zEntry + '–' + u.zMax + ', окно ' + u.zWindow + ', ранг ≥ ' + u.minRank + ')';
+}
 async function runBt(resume) {
   resume = resume === true;
   if (btPolling) return;
@@ -1084,7 +1094,7 @@ async function runBt(resume) {
     el('btAvgR').textContent = d.avgR != null ? signed(d.avgR, 2) + ' R' : '—';
     el('btDd').textContent = '−' + fmt(d.maxDrawdownR, 1) + ' R';
 
-    let meta = (d.totalTrades ?? 0) + ' сделок · ' + (d.timeframePair || state.timeframePair);
+    let meta = (d.totalTrades ?? 0) + ' сделок · ' + btStrategyName(d);
     let days = 0;
     if (d.fromUtc && d.toUtc) {
       days = Math.round((new Date(d.toUtc) - new Date(d.fromUtc)) / 86400000);
@@ -1661,43 +1671,6 @@ async function linkTelegram() {
   }
 }
 // ===== Инициализация =====
-(function initMobileNav() {
-  const handle = document.querySelector('.nav-handle');
-  const scrim = document.querySelector('.nav-scrim');
-  const sidebar = document.querySelector('.sidebar');
-  if (!handle) return;
-
-  const setOpen = (open) => document.body.classList.toggle('nav-open', open);
-
-  // Открытие/закрытие по тапу на ручку
-  handle.addEventListener('click', (e) => {
-    e.stopPropagation();
-    setOpen(!document.body.classList.contains('nav-open'));
-  });
-
-  // Закрытие по клику на затемнение или выбор вкладки
-  if (scrim) scrim.addEventListener('click', () => setOpen(false));
-  document.querySelectorAll('.nav-btn').forEach((btn) => {
-    btn.addEventListener('click', () => setOpen(false));
-  });
-
-  // Закрытие по Esc и свайпу вниз/вверх по ручке
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') setOpen(false);
-  });
-
-  let startY = 0;
-  handle.addEventListener('touchstart', (e) => {
-    startY = e.touches[0].clientY;
-  }, { passive: true });
-
-  handle.addEventListener('touchend', (e) => {
-    const dy = e.changedTouches[0].clientY - startY;
-    if (dy < -20) setOpen(true);   // свайп вверх — открыть
-    else if (dy > 20) setOpen(false); // свайп вниз — закрыть
-  }, { passive: true });
-})();
-
 document.addEventListener('DOMContentLoaded', async () => {
   initTelegram();
   renderSound();
@@ -1965,19 +1938,21 @@ document.addEventListener('DOMContentLoaded', async () => {
 });
 
 const PRESETS = {
-  core2: { tf: '1h + 15m', zEntry: 3.5, zMax: 5.5, zWindow: 36, btcMoveMax: 0.015, regimeMaxPhi: 0.70, btcTrendMax: 0.04, minRank: 'S+', orderBook: true, rsi: true, note: 'Ядро+ (как бэктест №3): |Z| 3.0–4.0, S+. Больше сделок (≈46 за 94 дня), t=1.48: плюс есть, значимость ниже. Проверяйте в PAPER.' },
+  core2: { tf: '1h + 15m', zEntry: 3.5, zMax: 5.5, zWindow: 36, btcMoveMax: 0.015, regimeMaxPhi: 0.82, btcTrendMax: 0.04, minRank: 'S+', orderBook: true, rsi: true, note: 'Ядро+ (как бэктест №3): |Z| 3.0–4.0, S+. Больше сделок (≈46 за 94 дня), t=1.48: плюс есть, значимость ниже. Проверяйте в PAPER.' },
   m15: { tf: '15m + 5m', zEntry: 3.25, zMax: 4.5, zWindow: 48, btcMoveMax: 0.01, regimeMaxPhi: 0.82, btcTrendMax: 0.03, minRank: 'S+', orderBook: true, rsi: true, note: 'ЭКСПЕРИМЕНТ 15m+5m: порог выше и фильтры строже, чтобы комиссии не съедали ход. Не проверено бэктестом: прогоните «Бэктест» и только в PAPER.' },
   m5: { tf: '5m + 1m', zEntry: 3.75, zMax: 5.0, zWindow: 60, btcMoveMax: 0.008, regimeMaxPhi: 0.80, btcTrendMax: 0.03, minRank: 'SS', orderBook: true, rsi: true, note: 'ЭКСПЕРИМЕНТ 5m+1m: только очень сильные перекосы (ранг SS). Сигналов будет мало; не проверено бэктестом, только PAPER.' },
-  core: { tf: '1h + 15m', zEntry: 3.5, zMax: 4.5, zWindow: 36, btcMoveMax: 0.015, regimeMaxPhi: 0.70, btcTrendMax: 0.04, minRank: 'S+', orderBook: true, rsi: true, note: 'Ядро (как бэктест №4): |Z| 3.5–4.5 (по новой формуле Z; соответствует старым 3.0–3.5), ранг S+, жёсткий phi, стакан и RSI. Сделок мало (≈0.4 в день), но единственная конфигурация со значимым плюсом (t=2.2). Проверьте 2 недели в PAPER.' },
-  safe: { tf: '1h + 15m', zEntry: 3.25, zMax: 5.0, zWindow: 48, btcMoveMax: 0.01, regimeMaxPhi: 0.9, btcTrendMax: 0.03, minRank: 'S+', orderBook: true, rsi: true, note: 'Осторожно: сигналов мало, но они сильнее; BTC-фильтры строже. Ранг S+.' },
-  bal: { tf: '1h + 15m', zEntry: 3.0, zMax: 5.0, zWindow: 48, btcMoveMax: 0.012, regimeMaxPhi: 0.95, btcTrendMax: 0.04, minRank: 'S', orderBook: true, rsi: true, note: 'Баланс: порог чуть ниже «Ядра», ранг S. Ниже |Z| 3.0 по бэктестам сделки убыточны.' },
-  more: { tf: '1h + 15m', zEntry: 2.75, zMax: 5.5, zWindow: 36, btcMoveMax: 0.015, regimeMaxPhi: 0.95, btcTrendMax: 0.04, minRank: 'S', orderBook: true, rsi: true, note: 'Больше сигналов: порог ниже, фильтры мягче, качество сделок ниже. Только PAPER, пока не проверено бэктестом.' }
+  core: { tf: '1h + 15m', zEntry: 3.5, zMax: 4.5, zWindow: 36, btcMoveMax: 0.015, regimeMaxPhi: 0.82, btcTrendMax: 0.04, minRank: 'S+', orderBook: true, rsi: true, note: 'Ядро (как бэктест №4): |Z| 3.5–4.5 (по новой формуле Z; соответствует старым 3.0–3.5), ранг S+, жёсткий phi, стакан и RSI. Сделок мало (≈0.4 в день), но единственная конфигурация со значимым плюсом (t=2.2). Проверьте 2 недели в PAPER.' },
+  safe: { tf: '1h + 15m', zEntry: 3.0, zMax: 5.0, zWindow: 48, btcMoveMax: 0.01, regimeMaxPhi: 0.9, btcTrendMax: 0.03, note: 'Осторожно: сигналов мало, но они сильнее; BTC-фильтры строже.' },
+  bal: { tf: '1h + 15m', zEntry: 2.75, zMax: 5.0, zWindow: 48, btcMoveMax: 0.012, regimeMaxPhi: 0.95, btcTrendMax: 0.04, note: 'Баланс: значения по умолчанию.' },
+  more: { tf: '1h + 15m', zEntry: 2.5, zMax: 7.0, zWindow: 36, btcMoveMax: 0.015, regimeMaxPhi: 0.95, btcTrendMax: 0.04, note: 'Больше сигналов: порог ниже, фильтры мягче, качество сделок ниже.' }
 };
 function applyPreset(key) {
   const p = PRESETS[key]; if (!p) return;
   state.filters = { ...(state.filters || {}), zEntry: p.zEntry, zMax: p.zMax, zWindow: p.zWindow, btcMoveMax: p.btcMoveMax, regimeMaxPhi: p.regimeMaxPhi, btcTrendMax: p.btcTrendMax, ...(p.minRank ? { orderBook: p.orderBook, rsi: p.rsi } : {}) };
   setSetting({ ...(p.tf ? { timeframePair: p.tf } : {}), zEntry: p.zEntry, zMax: p.zMax, zWindow: p.zWindow, btcMoveMax: p.btcMoveMax, regimeMaxPhi: p.regimeMaxPhi, btcTrendMax: p.btcTrendMax, ...(p.minRank ? { minRank: p.minRank, orderBook: p.orderBook, rsi: p.rsi } : {}) }, null, 'Стратегия применена. Бэктест запустите заново: старый отчёт на экране от прошлых настроек');
   const n = el('presetNote'); if (n) n.textContent = p.note;
+  Object.assign(state, { zEntry: p.zEntry, zMax: p.zMax, zWindow: p.zWindow, btcMoveMax: p.btcMoveMax, regimeMaxPhi: p.regimeMaxPhi, btcTrendMax: p.btcTrendMax }, p.tf ? { timeframePair: p.tf } : {}, p.minRank ? { minRank: p.minRank } : {});
+  try { syncZParams(); } catch {}
 }
 document.querySelectorAll('[data-preset]').forEach((b) => { b.onclick = () => applyPreset(b.dataset.preset); });
 
@@ -2039,3 +2014,4 @@ function bindPromo() {
   });
 }
 bindPromo();
+window.__goTab = goTab;

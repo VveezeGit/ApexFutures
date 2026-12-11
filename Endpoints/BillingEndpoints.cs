@@ -125,10 +125,8 @@ public static class BillingEndpoints
 
             pr.Status = "approved"; pr.ProcessedAt = DateTime.UtcNow; pr.ProcessedBy = actor; pr.SeenByUser = false;
             if (!string.IsNullOrEmpty(pr.PromoCode))
-            {
-                var promoRow = await db.PromoCodes.FirstOrDefaultAsync(c => c.Code == pr.PromoCode && c.UsedCount < c.MaxUses, ct);
-                if (promoRow is not null) promoRow.UsedCount++;
-            }
+                await db.PromoCodes.Where(c => c.Code == pr.PromoCode && c.UsedCount < c.MaxUses)
+                    .ExecuteUpdateAsync(u => u.SetProperty(c => c.UsedCount, c => c.UsedCount + 1), ct);
             await db.SaveChangesAsync(ct);
             registry.Notify(pr.UserId, $"✅ Оплата подтверждена: тариф {pr.PlanName} активирован.");
             return Results.Ok(new { ok = true, message = msg });

@@ -277,6 +277,17 @@ public static class TerminalEndpoints
             req = new SettingsRequest("1h + 15m", "S+", null, null, true, true, "ZScore", 3.5m, 4.5m, 36, 0.015m, 0.82m, 0.04m)
                 { RiskUsdt = req.RiskUsdt, DailyLossLimitOn = false };
         }
+        if (tier == SubscriptionService.TierPro)
+        {
+            // BEGINNER: только семейство «Ядро» (1h+15m, окно 36, |Z| ≥ 3.5, ранг не ниже S+)
+            req = req with
+            {
+                TimeframePair = req.TimeframePair is null ? null : "1h + 15m",
+                ZWindow = req.ZWindow is null ? null : 36,
+                ZEntry = req.ZEntry is { } ze && ze < 3.5m ? 3.5m : req.ZEntry,
+                MinRank = req.MinRank is "S" or "A" ? "S+" : req.MinRank
+            };
+        }
         if (tier < SubscriptionService.TierExpert)
             req = req with { PartialCloseFraction = null, PartialTakeProfitR = null, MoveStopToBeAfterPartial = null };
         if (tier < SubscriptionService.TierStartupPlus)
@@ -573,18 +584,12 @@ try
 {
     using var check = new BybitRestClient(options with { ApiKey = key, ApiSecret = secret, Demo = isDemoKey, Testnet = isDemoKey ? false : options.Testnet });
     var info = await check.GetApiKeyInfoAsync(ct);
-    var walletPerms = info?["permissions"]?["Wallet"]?.AsArray();
-    if (walletPerms is null)
-        return Results.BadRequest(new { error = "Не удалось проверить права ключа (Withdraw). Повторите попытку позже." });
-    var withdraw = walletPerms
-        .Any(x => string.Equals(x?.GetValue<string>(), "Withdraw", StringComparison.OrdinalIgnoreCase));
+    var withdraw = info?["permissions"]?["Wallet"]?.AsArray()
+        .Any(x => string.Equals(x?.GetValue<string>(), "Withdraw", StringComparison.OrdinalIgnoreCase)) ?? false;
     if (withdraw)
         return Results.BadRequest(new { error = "У ключа включено право Withdraw. Создайте новый ключ только с правами на торговлю (без вывода средств)." });
 }
-catch (Exception ex) when (ex is not OperationCanceledException)
-{
-    return Results.BadRequest(new { error = "Не удалось проверить права API-ключа: " + ex.Message + ". Ключ не сохранён." });
-}
+catch (Exception ex) when (ex is not OperationCanceledException) { /* проверку сделает probe ниже */ }
 
 user.Settings ??= new UserSettings { UserId = user.Id };
 var (cipher, salt) = crypto.Encrypt(key);
@@ -680,7 +685,7 @@ bot = config["TG_BOT_USERNAME"],
 botEnabled = !string.IsNullOrWhiteSpace(config["TG_BOT_TOKEN"])
 });
 }
-private sealed class BtJob { public volatile string Status = "running"; public object? Report; public string? Error; public DateTime At = DateTime.UtcNow; }
+private sealed class BtJob { public volatile string Status = "running"; public object? Report; public object? Used; public string? Error; public DateTime At = DateTime.UtcNow; }
 private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, BtJob> BtJobs = new();
 
 // Бэктест идёт в фоне на сервере: если экран выключили или Mini App свернули, результат не теряется (клиент забирает его через /backtest/result).
@@ -702,6 +707,7 @@ var session = await registry.GetAsync(userId, ct);
 var job = new BtJob();
 BtJobs[userId] = job;
 var pair = session.TimeframePair; var filters = session.Filters; var maker = session.UseMakerEntry;
+job.Used = new { pair, zEntry = filters.ZEntry, zMax = filters.ZMax, zWindow = filters.ZWindow, btcMoveMax = filters.BtcMoveMax, regimeMaxPhi = filters.RegimeMaxPhi, btcTrendMax = filters.BtcTrendMax, minRank = filters.MinRank };
 _ = Task.Run(async () =>
 {
 try
@@ -727,7 +733,7 @@ if (!BtJobs.TryGetValue(userId, out var job) || DateTime.UtcNow - job.At > TimeS
 return Results.Ok(new { status = "none" });
 return job.Status switch
 {
-"done" => Results.Ok(new { status = "done", report = job.Report }),
+"done" => Results.Ok(new { status = "done", report = job.Report, used = job.Used }),
 "error" => Results.Ok(new { status = "error", error = job.Error }),
 _ => Results.Ok(new { status = "running" })
 };

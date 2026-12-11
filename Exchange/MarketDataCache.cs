@@ -31,13 +31,9 @@ public sealed class MarketDataCache(BybitRestClient rest)
                     try
                     {
                         _funding = await rest.GetAllFundingRatesAsync(ct);
-                        _fundingAt = DateTime.UtcNow;
                     }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        // короткий бэкофф: повтор через ~1 мин, а не через полный TTL
-                        _fundingAt = DateTime.UtcNow - FundingTtl + TimeSpan.FromMinutes(1);
-                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException) { /* оставим прежний кэш */ }
+                    _fundingAt = DateTime.UtcNow; // при ошибке тоже: не долбим API на каждой свече
                 }
             }
             finally { _fundingLock.Release(); }
@@ -50,7 +46,7 @@ public sealed class MarketDataCache(BybitRestClient rest)
         var key = $"{symbol}|{interval}|{limit}";
         if (_candles.TryGetValue(key, out var hit) && DateTime.UtcNow - hit.At < ttl && hit.Data.Length > 1)
         {
-            var formingEndsAt = hit.Data[^1].Timestamp + (int.TryParse(interval, out var ivMin) ? TimeSpan.FromMinutes(ivMin) : Timeframes.Duration(interval));
+            var formingEndsAt = hit.Data[^1].Timestamp + TimeSpan.FromMinutes(int.Parse(interval));
             if (DateTime.UtcNow < formingEndsAt)
                 return hit.Data;
         }

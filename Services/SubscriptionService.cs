@@ -111,7 +111,6 @@ public sealed class SubscriptionService
             : tier == TierPro ? new[] { "core", "core2" }
             : tier == TierStart ? new[] { "core" } : Array.Empty<string>(),
         fullTheme = tier == TierStartup || tier >= TierExpert,
-        partialClose = tier >= TierExpert,
         dailyLimit = tier >= TierStartupPlus,
         reversal = tier >= TierStartupPlus
     };
@@ -205,10 +204,6 @@ public sealed class SubscriptionService
                 user.PlanExpiresAt = oe;
             }
 
-            if (other.Role > user.Role) user.Role = other.Role;
-            InvalidateTier(user.Id);
-            InvalidateTier(other.Id);
-
             if (other.Settings is not null) db.UserSettings.Remove(other.Settings);
             db.Users.Remove(other);
             db.AuditLogs.Add(new AuditLog
@@ -300,15 +295,28 @@ public sealed class SubscriptionService
                 return (false, "Бессрочный тариф может выдать только суперпользователь");
         }
 
+        // Бессрочную подписку таймерным тарифом не «перебивают»
+        if (user.IsLifetime && plan.DurationDays is not null)
+            return (false, $"У {user.Username} уже бессрочный тариф UNSTOPPABLE");
+
+        var oldPlan = user.PlanId is { } oid ? await db.SubscriptionPlans.AsNoTracking().FirstOrDefaultAsync(p => p.Id == oid, ct) : null;
+        var now = DateTime.UtcNow;
+        var oldLeft = user.PlanExpiresAt is { } oe && oe > now ? oe - now : TimeSpan.Zero;
         user.PlanId = plan.Id;
         if (plan.DurationDays is null)
         {
             user.IsLifetime = true;
             user.PlanExpiresAt = null;
         }
+        else if (oldPlan is not null && oldPlan.Id != plan.Id && oldLeft > TimeSpan.Zero && oldPlan.DurationDays is { } od and > 0 && oldPlan.PriceRUB > 0 && plan.PriceRUB > 0)
+        {
+            // Смена тарифа: новый действует сразу, остаток старого пересчитывается по цене за день (ничего не сгорает и не дарится)
+            var credit = oldLeft.TotalDays * (double)(oldPlan.PriceRUB / od) / (double)(plan.PriceRUB / plan.DurationDays.Value);
+            user.PlanExpiresAt = now.AddDays(plan.DurationDays.Value + credit);
+        }
         else
         {
-            var start = user.PlanExpiresAt is { } cur && cur > DateTime.UtcNow ? cur : DateTime.UtcNow;
+            var start = oldLeft > TimeSpan.Zero ? user.PlanExpiresAt!.Value : now;
             user.PlanExpiresAt = start.AddDays(plan.DurationDays.Value);
         }
 
@@ -348,7 +356,6 @@ public sealed class SubscriptionService
         user.PlanExpiresAt = null;
         user.IsLifetime = false;
         user.UpdatedAt = DateTime.UtcNow;
-        InvalidateTier(user.Id);
 
         db.AuditLogs.Add(new AuditLog { ActorUserId = actorId, Action = "revoke", TargetUserId = user.Id, Details = $"было: {was}" });
         await db.SaveChangesAsync(ct);
@@ -379,7 +386,6 @@ public sealed class SubscriptionService
 
         var old = user.Role;
         user.Role = role;
-        InvalidateTier(user.Id);
         user.UpdatedAt = DateTime.UtcNow;
         db.AuditLogs.Add(new AuditLog { ActorUserId = actorId, Action = "role", TargetUserId = user.Id, Details = $"{old} → {role}" });
         await db.SaveChangesAsync(ct);
