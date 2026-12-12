@@ -1,0 +1,41 @@
+Checks: 29
+PASS Bybit order history endpoint is implemented
+PASS Bybit no-fill terminal statuses are explicitly queried
+PASS Active and historical order snapshots are both reconciled
+PASS Partially-filled-then-cancelled status is treated as terminal
+PASS Execution import and uniqueness are scoped by user and trading mode
+PASS Execution ledger reconciliation is mode-scoped
+PASS WebSocket trade/ticker/connection telemetry is exposed
+PASS Risk-lock keys are isolated by account, mode, and symbol
+PASS Strategy signal gate rejects stale and future-dated signals
+PASS Strategy signal gate deduplicates and blocks short-window direction conflicts
+PASS Coordinator fails closed instead of dispatching without user/account/trading-mode context
+PASS Coordinator applies market-level signal hygiene before routing
+PASS Authenticated terminal state includes WebSocket freshness telemetry
+PASS Three primary strategy identifiers remain in the project
+PASS Release notes retain safe trading defaults
+PASS appsettings trading default is disabled
+PASS appsettings defaults to Bybit TESTNET
+PASS JavaScript syntax: app.js
+PASS JavaScript syntax: boot.js
+PASS JavaScript syntax: theme-ui.js
+PASS JavaScript syntax: ui-extra.js
+PASS JavaScript syntax: ui-kernel.js
+PASS JavaScript syntax: v2-ui.js
+PASS JavaScript syntax: v3.js
+PASS JavaScript syntax: v6-ui.js
+PASS HTML tag nesting is structurally balanced (not a browser conformance test)
+PASS CSS braces balanced: apex-desk.css
+PASS CSS braces balanced: design-v2.css
+PASS CSS braces balanced: v3.css
+Static validation passed. C# compilation and Bybit integration still require .NET SDK and TESTNET credentials.
+Spreadsheet runtime warmup failed during python startup
+Traceback (most recent call last):
+  File "/tmp/tmp.QlpUkOUI9D/artifact_tool_v2-2.8.66/artifact_tool/patches/warm_spreadsheet_runtime_on_startup.py", line 26, in warm_spreadsheet_runtime_on_startup
+  File "/tmp/tmp.QlpUkOUI9D/artifact_tool_v2-2.8.66/artifact_tool/spreadsheet_warmup.py", line 785, in warm_spreadsheet_runtime
+  File "/tmp/tmp.QlpUkOUI9D/artifact_tool_v2-2.8.66/artifact_tool/spreadsheet_warmup.py", line 718, in _warm_feature_flows
+  File "/tmp/tmp.QlpUkOUI9D/artifact_tool_v2-2.8.66/artifact_tool/spreadsheet_warmup.py", line 509, in _warm_drawing_and_image_flows
+  File "/tmp/tmp.QlpUkOUI9D/artifact_tool_v2-2.8.66/artifact_tool/generated/interface/models.py", line 32861, in bring_to_front
+  File "/tmp/tmp.QlpUkOUI9D/artifact_tool_v2-2.8.66/artifact_tool/rpc/remote.py", line 764, in __call__
+  File "/tmp/tmp.QlpUkOUI9D/artifact_tool_v2-2.8.66/artifact_tool/rpc/client.py", line 175, in call
+artifact_tool.rpc.client.RemoteError: Element ordering requires an owning element collection.

@@ -47,6 +47,18 @@ require("LastTradeAt" in feed and "LastTickerAt" in feed and "LastConnectionErro
 require("accountId, TradingMode mode" in strategy_models and
         "$\"{account}::{mode}::{symbol}\"" in strategy_models,
         "Risk-lock keys are isolated by account, mode, and symbol")
+signal_gate = read("Trading/StrategySignalGate.cs")
+require("MaxSignalAge" in signal_gate and "MaxFutureSkew" in signal_gate,
+        "Strategy signal gate rejects stale and future-dated signals")
+require("DuplicateWindow" in signal_gate and "opposite-side signal conflict" in signal_gate,
+        "Strategy signal gate deduplicates and blocks short-window direction conflicts")
+coordinator = read("Trading/StrategyCoordinator.cs")
+require("var handler = OnSignal;" in coordinator and
+        "Refusing to dispatch strategy signal without account context" in coordinator and
+        "handler.Invoke(signal, token)" not in coordinator,
+        "Coordinator fails closed instead of dispatching without user/account/trading-mode context")
+require("_signalGate.TryAccept(signal, nowUtc" in coordinator,
+        "Coordinator applies market-level signal hygiene before routing")
 require("lastTradeSec" in terminal and "lastTickerSec" in terminal and "wsLastError" in terminal,
         "Authenticated terminal state includes WebSocket freshness telemetry")
 require(all(name in strategy_models or name in coordinator for name in
@@ -70,6 +82,35 @@ if node.returncode == 0:
         require(result.returncode == 0, f"JavaScript syntax: {js.name}")
 else:
     print("SKIP: Node.js unavailable; JavaScript syntax checks not run")
+
+# Lightweight structural checks; these are not a browser rendering or accessibility test.
+from html.parser import HTMLParser
+class HtmlStructureParser(HTMLParser):
+    VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
+    def __init__(self):
+        super().__init__()
+        self.stack = []
+        self.errors = []
+    def handle_starttag(self, tag, attrs):
+        if tag not in self.VOID:
+            self.stack.append((tag, self.getpos()[0]))
+    def handle_endtag(self, tag):
+        if tag in self.VOID:
+            return
+        if self.stack and self.stack[-1][0] == tag:
+            self.stack.pop()
+        else:
+            self.errors.append(f"unexpected/mismatched closing tag </{tag}> at line {self.getpos()[0]}")
+
+html_parser = HtmlStructureParser()
+html_parser.feed(read("wwwroot/index.html"))
+html_parser.close()
+require(not html_parser.errors and not html_parser.stack,
+        "HTML tag nesting is structurally balanced (not a browser conformance test)")
+for css_file in sorted((ROOT / "wwwroot").glob("*.css")):
+    css_text = css_file.read_text(encoding="utf-8-sig")
+    require(css_text.count("{") == css_text.count("}"),
+            f"CSS braces balanced: {css_file.name}")
 
 print(f"Checks: {len(checks)}")
 for item in checks:

@@ -510,7 +510,7 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
 .tbl #journalBody td[colspan]{white-space:normal}
 </style>
 <link rel="stylesheet" href="v3.css">
-<link rel="stylesheet" href="apex-desk.css?v=14.2">
+<link rel="stylesheet" href="apex-desk.css?v=15.0">
 </head>
 <body>
 
@@ -1074,6 +1074,12 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
           <span class="pill green">Текущая версия: 1.1 ЗБТ</span>
         </div>
 
+        <section class="updates-stage" aria-labelledby="beta1Heading">
+          <div class="row between" style="margin:4px 0 12px">
+            <h3 id="beta1Heading" class="big">Бета / 1 ЗБТ</h3>
+            <span class="pill">Архив первого этапа</span>
+          </div>
+          <div class="note" style="margin-bottom:12px">История первого закрытого бета-тестирования. Существующие записи, версии, описания и порядок сохранены.</div>
         <div class="ver-card latest">
           <div class="row between"><b>1.1 ЗБТ — Понятные названия и исправления</b><span class="pill green">Актуально</span></div>
           <ul class="ver-list">
@@ -1199,6 +1205,55 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
           <div class="row between"><b>0.2 beta — Свечи, локальная БД и коннект</b><span class="pill">Пройдено</span></div>
           <ul class="ver-list"><li>Сканер на закрытии свечей, SQLite, стабильное соединение с Bybit V5 и Telegram.</li></ul>
         </div>
+        </section>
+
+        <section class="updates-stage" aria-labelledby="beta2Heading" style="margin-top:24px">
+          <div class="row between" style="margin:4px 0 12px">
+            <h3 id="beta2Heading" class="big">Подготовка ко 2 ЗБТ</h3>
+            <span class="pill gold">Текущий цикл разработки</span>
+          </div>
+          <div class="note" style="margin-bottom:12px">Новые задачи и результаты по MEGA ROADMAP. Статус «готово» будет выставляться только после реализации и фактической проверки.</div>
+          <div class="ver-card latest">
+            <div class="row between"><b>v15 — Темы и визуальная система</b><span class="pill gold">Частично</span></div>
+            <ul class="ver-list">
+              <li>Устранение конфликта CSS-переменных, из-за которого выбранная тема перезаписывалась стилями.</li>
+              <li>Единый источник цветовой палитры — менеджер тем интерфейса.</li>
+              <li>Проверка сохранения темы после перезагрузки, навигации и повторного входа.</li>
+              <li>Повышение контрастности, согласованность карточек, таблиц, кнопок и адаптивной компоновки.</li>
+            </ul>
+          </div>
+          <div class="ver-card">
+            <div class="row between"><b>v16 — Серверное управление четырьмя стратегиями</b><span class="pill">Не готово</span></div>
+            <ul class="ver-list"><li>Персональные серверные переключатели, подтверждение состояния сервером, изоляция пользователей и торговых контекстов.</li></ul>
+          </div>
+          <div class="ver-card">
+            <div class="row between"><b>v17 — Пресеты и параметры стратегий</b><span class="pill">Не готово</span></div>
+            <ul class="ver-list"><li>Реальные параметры алгоритмов, пользовательские настройки, серверная валидация и журнал изменений.</li></ul>
+          </div>
+          <div class="ver-card">
+            <div class="row between"><b>v18 — Signal Coordinator и арбитраж</b><span class="pill">Не готово</span></div>
+            <ul class="ver-list"><li>Единый контракт сигналов, дедупликация, прозрачное разрешение конфликтов и блокировки по аккаунту, режиму и символу.</li></ul>
+          </div>
+          <div class="ver-card">
+            <div class="row between"><b>v19–v20 — Исполнение и риск-менеджмент</b><span class="pill">Частично</span></div>
+            <ul class="ver-list"><li>Подтверждённый жизненный цикл ордеров, восстановление состояния, централизованные риск-лимиты и аварийная защита.</li></ul>
+          </div>
+          <div class="ver-card">
+            <div class="row between"><b>v21–v23 — Аналитика, тестирование и релиз</b><span class="pill">Частично</span></div>
+            <ul class="ver-list"><li>Статистика, диагностика, безопасность, автоматические тесты, Bybit Demo, документация и проверенный ZIP-релиз.</li></ul>
+          </div>
+          <div class="ver-card latest">
+            <div class="row between"><b>v23.0 — Пакетный аудит всего MEGA ROADMAP</b><span class="pill gold">Аудит выполнен</span></div>
+            <ul class="ver-list">
+              <li>Сверены исходники v15.0 со всеми этапами дорожной карты.</li>
+              <li>Проверены статусы стратегий, coordinator, ордерного журнала, риск-контролей, аналитики и диагностики.</li>
+              <li>В UI уточнено, что дополнительные стратегии могут анализировать рынок без автоматического размещения ордеров.</li>
+              <li>Составлен отдельный отчёт с незавершёнными задачами и фактическими ограничениями проверки.</li>
+              <li>Статическая проверка прошла; .NET build и Bybit Demo требуют отдельной среды и не заявлены как выполненные.</li>
+            </ul>
+          </div>
+          <div class="note" style="margin-top:10px">LIVE не включается автоматически. Исполнение новых стратегий не активируется до проверки coordinator, блокировок, жизненного цикла ордера и риск-менеджмента.</div>
+        </section>
       </div>
     </section>
 

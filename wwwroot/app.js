@@ -417,8 +417,18 @@ function renderStrategyModules() {
     if (!ids) continue;
     const status = el(ids[0]);
     if (status) {
-      status.textContent = module.key === 'btcDeviation' ? 'ОСНОВНАЯ' : (module.enabled ? 'СБОР СИГНАЛОВ' : 'ВЫКЛЮЧЕН');
-      status.className = 'pill' + (module.key === 'btcDeviation' || module.enabled ? ' green' : '');
+      const label = module.key === 'btcDeviation'
+        ? 'ОСНОВНАЯ'
+        : (!module.enabled
+          ? 'ВЫКЛЮЧЕН'
+          : (module.executionEnabled ? 'АКТИВНА' : 'АНАЛИЗ · БЕЗ ОРДЕРОВ'));
+      status.textContent = label;
+      status.className = 'pill' + (module.key === 'btcDeviation' || (module.enabled && module.executionEnabled) ? ' green' : '');
+      status.title = module.key === 'btcDeviation'
+        ? 'Основной пользовательский сканер'
+        : (module.executionEnabled
+          ? 'Модуль включён'
+          : 'Модуль только анализирует рынок и формирует сигналы; автоматическое исполнение не подключено');
     }
     const count = ids[1] && el(ids[1]);
     if (count) count.textContent = Number(module.signals || 0) + ' сигналов';

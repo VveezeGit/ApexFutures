@@ -17,6 +17,7 @@ public sealed class StrategyCoordinator(
     ScannerLogService scannerLog,
     ILogger<StrategyCoordinator> logger)
 {
+    private readonly StrategySignalGate _signalGate = new();
     public event Action<StrategySignal, string>? OnSignal;
     public IReadOnlyDictionary<string, string> ActiveLocks => locks.Snapshot();
 
@@ -42,7 +43,18 @@ public sealed class StrategyCoordinator(
     private void Publish(StrategySignal? signal)
     {
         if (signal is null) return;
-        if (OnSignal is null)
+        var nowUtc = serverClock.IsSynced ? serverClock.UtcNow : DateTime.UtcNow;
+        if (!_signalGate.TryAccept(signal, nowUtc, out var gateReason))
+        {
+            scannerLog.AddScanner(signal.Symbol, $"{signal.Strategy}: сигнал {signal.Side} отклонён координатором — {gateReason}");
+            logger.LogDebug("Strategy signal rejected by market gate: {Symbol} {Strategy} {Side}: {Reason}",
+                signal.Symbol, signal.Strategy, signal.Side, gateReason);
+            return;
+        }
+
+        // Snapshot the delegate once: a concurrent unsubscribe cannot turn the null check into a race.
+        var handler = OnSignal;
+        if (handler is null)
         {
             var message = $"{signal.Strategy}: обнаружен сигнал {signal.Side} по {signal.Symbol}; автоматическое исполнение не подключено";
             scannerLog.AddScanner(signal.Symbol, message);
@@ -51,19 +63,15 @@ public sealed class StrategyCoordinator(
                 signal.Symbol, signal.Strategy, signal.Side);
             return;
         }
-        if (!locks.TryAcquire(signal.Symbol, signal.Strategy, out var token))
-        {
-            scannerLog.AddScanner(signal.Symbol, $"{signal.Strategy}: сигнал {signal.Side} отклонён — по инструменту уже действует блокировка");
-            logger.LogDebug("Signal blocked by active symbol lock: {Symbol} ({Strategy})", signal.Symbol, signal.Strategy);
-            return;
-        }
-        scannerLog.AddAction(signal.Symbol, $"{signal.Strategy}: сигнал {signal.Side} принят координатором; исполнение передано обработчику");
-        try { OnSignal.Invoke(signal, token); }
-        catch
-        {
-            locks.Release(signal.Symbol, token);
-            throw;
-        }
+
+        // This market-level coordinator has no authenticated user, exchange-account, or
+        // trading-mode context. Never fall back to the default Paper lock and never dispatch
+        // an executable callback without that context: doing so could bypass account isolation.
+        const string contextReason = "execution refused: user/account/trading-mode context is not available";
+        scannerLog.AddScanner(signal.Symbol, $"{signal.Strategy}: сигнал {signal.Side} заблокирован — {contextReason}");
+        logger.LogError(
+            "Refusing to dispatch strategy signal without account context: {Symbol} {Strategy} {Side}.",
+            signal.Symbol, signal.Strategy, signal.Side);
     }
 
     public bool Release(string symbol, string token) => locks.Release(symbol, token);
