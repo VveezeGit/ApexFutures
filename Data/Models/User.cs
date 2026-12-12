@@ -93,6 +93,8 @@ public class UserSettings
 
     public string? PrefsJson { get; set; }
 
+    public string? StrategyJson { get; set; }
+
     public bool NotifySignals { get; set; } = true;
     public bool NotifyExecutions { get; set; } = true;
     public bool NotifyRiskAlerts { get; set; } = true;

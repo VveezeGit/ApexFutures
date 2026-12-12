@@ -554,6 +554,9 @@ public sealed class TraderService
         }
     }
 
+    private volatile bool _btcStrategyEnabled = true;
+    public bool BtcStrategyEnabled { get => _btcStrategyEnabled; set => _btcStrategyEnabled = value; }
+
     public async Task ScanAllSymbolsAsync(CancellationToken ct)
     {
         await EnsureStateRestoredAsync(ct);
@@ -570,7 +573,8 @@ public sealed class TraderService
 
         await ManageOpenPositionsAsync(ct);
 
-        if (!IsScannerActive) return;
+        // Выключение стратегии прекращает новые сигналы, но не трогает открытые позиции.
+        if (!IsScannerActive || !BtcStrategyEnabled) return;
 
         RollDayIfNeeded();
         if (!CanOpenNewTrade(out var pauseReason))
@@ -693,6 +697,8 @@ public sealed class TraderService
 
                 var sideName = string.Equals(signal.Side, "Buy", StringComparison.OrdinalIgnoreCase) ? "Long" : "Short";
                 ScanLogAdd($"🎯 Сигнал {symbol} {sideName}, ранг {signal.Rank} (score {signal.Confidence})", ScannerLogCategory.Action, symbol);
+
+                if (!BtcStrategyEnabled) break;
 
                 if (_options.UseCorrelationGuard)
                 {
@@ -959,7 +965,47 @@ public sealed class TraderService
         }
         await FinalizeCloseAsync(pos, exitPrice, reason, sendExchangeOrder: !pos.IsPaper, ct);
     }
+    public Func<(bool StopNewEntries, int MaxOpenPositions)> RiskGate { get; set; } = () => (false, 0);
+    private readonly SemaphoreSlim _openGate = new(1, 1);
+
+    /// <summary>Единый допуск к новому входу: входы одного пользователя идут строго по очереди.</summary>
     private async Task<bool> OpenPositionFromSignalAsync(TradingSignal signal, CancellationToken ct)
+    {
+        await _openGate.WaitAsync(ct);
+        try
+        {
+            var (stop, maxOpen) = RiskGate();
+            var refusal = stop ? "включён стоп новых входов"
+                : _positions.ContainsKey(signal.Symbol) ? "по символу уже есть позиция"
+                : maxOpen > 0 && _positions.Count >= maxOpen ? $"лимит открытых позиций ({maxOpen})"
+                : await HasUnconfirmedOrderAsync(signal.Symbol, ct) ? "предыдущий ордер ещё не подтверждён биржей"
+                : null;
+            if (refusal is not null)
+            {
+                ScanLogAdd($"🛑 {signal.Symbol}: вход отклонён — {refusal}", ScannerLogCategory.Scanner, signal.Symbol);
+                return false;
+            }
+            return await OpenPositionCoreAsync(signal, ct);
+        }
+        finally
+        {
+            _openGate.Release();
+        }
+    }
+
+    // После обрыва связи ордер мог дойти до биржи: 10 минут не отправляем по символу новый.
+    private async Task<bool> HasUnconfirmedOrderAsync(string symbol, CancellationToken ct)
+    {
+        var mode = Mode;
+        if (mode == TradingMode.Paper) return false;
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApexFutures.Data.AppDbContext>();
+        var since = DateTime.UtcNow.AddMinutes(-10);
+        return await db.PendingOrders.AsNoTracking().AnyAsync(x => x.UserId == UserId && x.TradingMode == mode &&
+            x.Symbol == symbol && x.Status == "Submitting" && x.CreatedAt >= since, ct);
+    }
+
+    private async Task<bool> OpenPositionCoreAsync(TradingSignal signal, CancellationToken ct)
     {
         if (!TryReserveTradeSlot())
         {

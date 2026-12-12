@@ -53,12 +53,7 @@ public static class TerminalEndpoints
         BybitWebSocketFeed feed,
         TraderRegistry registry,
         SubscriptionService subs,
-        ImpulseReversalOptions impulseOptions,
-        PostFundingReactionOptions fundingOptions,
-        RangeExpansionOptions rangeOptions,
-        ImpulseReversalStrategy impulseStrategy,
-        PostFundingReactionStrategy fundingStrategy,
-        RangeExpansionStrategy rangeStrategy,
+        StrategySettingsService strategySettings,
         CancellationToken ct)
     {
         var userId = await ValidateUserIdAsync(principal, db, ct);
@@ -137,13 +132,11 @@ public static class TerminalEndpoints
             wsSuccessfulConnections = feed.SuccessfulConnections,
             wsLastConnectedAt = feed.LastConnectedAt,
             wsLastError = feed.LastConnectionError,
-            strategyModules = new[]
+            strategyModules = strategySettings.Get(userId).Strategies.Select(x => new
             {
-                new { key = "btcDeviation", name = "Отклонение относительно BTC", enabled = session.IsScannerActive, signals = (long?)null, executionEnabled = true },
-                new { key = "impulseReversal", name = "Импульсный разворот", enabled = impulseOptions.Enabled, signals = (long?)impulseStrategy.Stats.Signals, executionEnabled = false },
-                new { key = "postFundingReaction", name = "Постфандинговая реакция", enabled = fundingOptions.Enabled, signals = (long?)fundingStrategy.Stats.Signals, executionEnabled = false },
-                new { key = "rangeExpansion", name = "Пробой сжатого диапазона", enabled = rangeOptions.Enabled, signals = (long?)rangeStrategy.Stats.Signals, executionEnabled = false }
-            },
+                key = x.Key, name = StrategyProfiles.Names[x.Key], enabled = x.Value.Enabled,
+                signals = (long?)null, executionEnabled = x.Key == StrategyProfiles.Btc
+            }),
             tgBound,
             isAdmin,
             hasAccess,

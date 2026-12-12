@@ -13,6 +13,7 @@ public static class SchemaPatcher
             EnsureColumn(db, "Users", "TgLinkCode", "TEXT NULL");
             EnsureColumn(db, "Users", "TgLinkCodeExpiresAt", "TEXT NULL");
             EnsureColumn(db, "UserSettings", "PrefsJson", "TEXT NULL");
+            EnsureColumn(db, "UserSettings", "StrategyJson", "TEXT NULL");
             EnsureColumn(db, "Users", "Role", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumn(db, "Trades", "TradingMode", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumn(db, "Trades", "StopLoss", "TEXT NULL");
@@ -154,6 +155,7 @@ public static class SchemaPatcher
                 ALTER TABLE "Users" ADD COLUMN IF NOT EXISTS "TgLinkCode" text NULL;
                 ALTER TABLE "Users" ADD COLUMN IF NOT EXISTS "TgLinkCodeExpiresAt" timestamp with time zone NULL;
                 ALTER TABLE "UserSettings" ADD COLUMN IF NOT EXISTS "PrefsJson" text NULL;
+                ALTER TABLE "UserSettings" ADD COLUMN IF NOT EXISTS "StrategyJson" text NULL;
                 ALTER TABLE "Users" ADD COLUMN IF NOT EXISTS "Role" integer NOT NULL DEFAULT 0;
                 ALTER TABLE "Trades" ADD COLUMN IF NOT EXISTS "TradingMode" integer NOT NULL DEFAULT 0;
                 ALTER TABLE "Trades" ADD COLUMN IF NOT EXISTS "StopLoss" numeric NULL;

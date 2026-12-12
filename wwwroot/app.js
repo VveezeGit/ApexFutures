@@ -693,6 +693,24 @@ function tryExchangeMode(mode) {
   }
 }
 
+function exportTradesCsv() {
+  const list = trades.filter((t) => t.closedAt && !isAborted(t) && (analyticsModeFilter === 'all' ||
+    (t.tradingMode || (t.isPaper ? 'PAPER' : 'LIVE')).toUpperCase() === analyticsModeFilter));
+  if (!list.length) return;
+  const cell = (v) => {
+    let s = String(v ?? '');
+    if (/^[=+@\t\r]|^-(?!\d)/.test(s)) s = "'" + s;
+    return '"' + s.replace(/"/g, '""') + '"';
+  };
+  const cols = ['closedAt', 'openedAt', 'tradingMode', 'symbol', 'side', 'qty', 'entry', 'exit', 'pnl', 'reason'];
+  const csv = '\ufeff' + [cols.join(';'), ...list.map((t) => cols.map((c) => cell(t[c])).join(';'))].join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = 'apexfutures-trades-' + analyticsModeFilter + '.csv';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
 function renderAnalytics() {
   let list = trades.filter((t) => t.closedAt && !isAborted(t));
   if (analyticsModeFilter !== 'all') {
@@ -1549,7 +1567,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     const t = trades.find((x) => String(x.id) === row.dataset.trade); if (t) openTradeModal(t);
   });
 
-  document.querySelectorAll('#anModeChips .chip').forEach((c) => c.onclick = () => { analyticsModeFilter = c.dataset.m; renderAnalytics(); });
+  if (el('csvExport')) el('csvExport').onclick = exportTradesCsv;
+  document.querySelectorAll('#anModeChips .chip[data-m]').forEach((c) => c.onclick = () => { analyticsModeFilter = c.dataset.m; renderAnalytics(); });
   el('jSearch').oninput = (e) => { journal.q = e.target.value; renderJournal(); };
   el('jSide').onchange = (e) => { journal.side = e.target.value; renderJournal(); };
   el('jMode').onchange = (e) => { journal.mode = e.target.value; renderJournal(); };
