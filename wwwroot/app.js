@@ -66,8 +66,8 @@ try { savedViews = JSON.parse(localStorage.getItem('apex_views') || '[]'); } cat
 const MAKER_FEE = 0.0002, TAKER_FEE = 0.00055, SLIP = 0.0001;
 
 const PRESETS = {
-  core:  { tf: '1h + 15m', zEntry: 3.5,  zMax: 4.5, zWindow: 36, btcMoveMax: 0.015, regimeMaxPhi: 0.82, btcTrendMax: 0.04, minRank: 'S+', orderBook: true,  rsi: true,  note: 'Ядро (бэктест №4): |Z| 3.5–4.5, ранг S+, жёсткий phi 0.82, стакан и RSI. Единственная конфигурация со значимым плюсом.' },
-  core2: { tf: '1h + 15m', zEntry: 3.5,  zMax: 5.5, zWindow: 36, btcMoveMax: 0.015, regimeMaxPhi: 0.82, btcTrendMax: 0.04, minRank: 'S+', orderBook: true,  rsi: true,  note: 'Ядро+ (бэктест №3): |Z| 3.5–5.5, S+. Больше сделок, но стат. значимость ниже.' },
+  core:  { tf: '1h + 15m', zEntry: 3.5,  zMax: 4.5, zWindow: 36, btcMoveMax: 0.015, regimeMaxPhi: 0.70, btcTrendMax: 0.04, minRank: 'S+', orderBook: true,  rsi: true,  note: 'Осторожная: реже входит и пропускает слишком резкие скачки цены. Берёт только сильные сигналы.' },
+  core2: { tf: '1h + 15m', zEntry: 3.5,  zMax: 5.5, zWindow: 36, btcMoveMax: 0.015, regimeMaxPhi: 0.70, btcTrendMax: 0.04, minRank: 'S+', orderBook: true,  rsi: true,  note: 'Рискованная: берёт и более резкие скачки. Сделок больше, но риск выше и результат менее надёжен.' },
   m15:   { tf: '15m + 5m', zEntry: 3.25, zMax: 4.5, zWindow: 48, btcMoveMax: 0.01,  regimeMaxPhi: 0.82, btcTrendMax: 0.03, minRank: 'S+', orderBook: true,  rsi: true,  note: 'ЭКСПЕРИМЕНТ 15m+5m: строгие фильтры против комиссий. Только PAPER.' },
   m5:    { tf: '5m + 1m',  zEntry: 3.75, zMax: 5.0, zWindow: 60, btcMoveMax: 0.008, regimeMaxPhi: 0.80, btcTrendMax: 0.03, minRank: 'SS', orderBook: true,  rsi: true,  note: 'ЭКСПЕРИМЕНТ 5m+1m: только экстремальные перекосы (ранг SS). Только PAPER.' },
   safe:  { tf: '1h + 15m', zEntry: 3.0,  zMax: 5.0, zWindow: 48, btcMoveMax: 0.01,  regimeMaxPhi: 0.9,  btcTrendMax: 0.03, minRank: 'S',  orderBook: true,  rsi: true,  note: 'Осторожно: сигналов мало, но они сильнее; BTC-фильтры строже.' },
@@ -112,6 +112,7 @@ function syncPresetHighlight() {
 function applyPreset(key) {
   const p = PRESETS[key];
   if (!p) return;
+  btCancel(); btClear();
   const patch = {
     timeframePair: p.tf,
     zEntry: p.zEntry,
@@ -490,10 +491,10 @@ function renderState() {
 
   el('pnlValue').textContent = signed(allPnl);
   el('heroStats').innerHTML =
-    '<b class="mono" style="color:var(--text)">' + tt.length + '</b> сделок сегодня · винрейт ' +
+    '<b class="mono" style="color:var(--text)">' + tt.length + '</b> сделок сегодня · удачных ' +
     '<b class="mono" style="color:var(--text)">' + (tt.length ? dayWr + '%' : '—') + '</b> · ' +
     'позиций: <b class="mono" style="color:var(--text)">' + (state.positions || []).length + '</b>';
-  el('heroChip').textContent = state.isRunning ? '◉ Z-радар · сканер активен' : '◉ Z-радар · сканер остановлен';
+  el('heroChip').textContent = state.isRunning ? '◉ Поиск сделок включён' : '◉ Поиск сделок выключен';
 
   setKpi('kpiPnl', dayPnl, { dec: 2, prefix: dayPnl >= 0 ? '+' : '' });
   el('kpiPnl').className = 'value ' + (dayPnl >= 0 ? 'pos' : 'negc');
@@ -586,7 +587,7 @@ function renderRadar() {
     else stTxt = 'далеко от порога';
     return '<div class="r-row">' +
       '<div class="r-sym"><b>' + esc(c.symbol) + '</b><span class="dir ' + (long ? 'long' : 'short') + '">' + (long ? 'LONG' : 'SHORT') + '</span></div>' +
-      '<div class="r-z">Z ' + (c.zScore > 0 ? '+' : '') + fmt(c.zScore, 2) + '</div>' +
+      '<div class="r-z">откл. ' + (c.zScore > 0 ? '+' : '') + fmt(c.zScore, 2) + '</div>' +
       '<div class="r-bar"><i' + (hot ? ' class="hot"' : '') + ' style="width:' + Math.min(100, Math.max(0, Number(c.progressPct) || 0)) + '%"></i></div>' +
       '<div class="r-status' + stCls + '">' + stTxt + '</div>' +
     '</div>';
@@ -603,7 +604,7 @@ function renderScanDiag() {
   else if (!sc.lastUtc) t = 'Ждём закрытия свечи…';
   else {
     const ago = Math.max(0, Math.round((Date.now() - new Date(sc.lastUtc + (String(sc.lastUtc).endsWith('Z') ? '' : 'Z')).getTime()) / 60000));
-    t = 'Проверка ' + ago + ' мин назад · пар: ' + sc.symbols + (sc.bestSymbol ? ' · ближе всех к входу: ' + sc.bestSymbol + ' (|Z| ' + sc.bestAbsZ + ')' : '');
+    t = 'Проверка ' + ago + ' мин назад · пар: ' + sc.symbols + (sc.bestSymbol ? ' · ближе всех к входу: ' + sc.bestSymbol + ' (отклонение ' + sc.bestAbsZ + ')' : '');
   }
   if (sc.blocked && sc.blocked.length) t += ' · отключены на 24ч: ' + sc.blocked.join(', ');
   d.textContent = t;
@@ -946,10 +947,24 @@ function openTradeModal(t) {
 }
 
 function openBt() { openModal('btModal'); }
-function closeBt() { closeModal('btModal'); }
+function closeBt() { btCancel(); closeModal('btModal'); }
 
 let btPolling = false;
+let btRun = 0, sweepAbort = null;
+// Настройки изменились или окно закрыто: старый расчёт больше не нужен.
+function btCancel() {
+  const busy = btPolling || sweepAbort;
+  btRun++;
+  if (sweepAbort) { sweepAbort.abort(); sweepAbort = null; }
+  let pending = null; try { pending = localStorage.getItem('apex-bt-run'); localStorage.removeItem('apex-bt-run'); } catch {}
+  if (busy || pending) apiFetch('/api/backtest', { method: 'DELETE' }).catch(() => {});
+}
+function btClear() {
+  ['btTotalRr', 'btWr', 'btAvgR', 'btDd'].forEach((id) => { el(id).textContent = '—'; });
+  el('btMeta').textContent = ''; el('btRanks').innerHTML = ''; el('btSweepOut').innerHTML = '';
+}
 async function btFetchResult(startNew) {
+  const run = btRun;
   if (startNew) {
     const r = await apiJson('/api/backtest', {});
     if (!r.ok) return { ok: false, data: r.data };
@@ -957,6 +972,7 @@ async function btFetchResult(startNew) {
   }
   for (let i = 0; i < 300; i++) {
     const r = await apiJson('/api/backtest/result');
+    if (run !== btRun) return { ok: false, cancelled: true, data: {} };
     if (r.ok && r.data) {
       if (r.data.status === 'done') { try { localStorage.removeItem('apex-bt-run'); } catch {} return { ok: true, data: Object.assign({}, r.data.report, { _used: r.data.used }) }; }
       if (r.data.status === 'error') { try { localStorage.removeItem('apex-bt-run'); } catch {} return { ok: false, data: { error: r.data.error } }; }
@@ -993,7 +1009,8 @@ async function runBt(resume) {
   const b = el('btRunBtn');
   b.disabled = true; b.textContent = 'Считаю на сервере (можно выключить экран)...';
   try {
-    const { ok, data: d } = await btFetchResult(!resume);
+    const { ok, data: d, cancelled } = await btFetchResult(!resume);
+    if (cancelled) return;
     if (!ok) { toast(d.error || 'Ошибка бэктеста'); haptic('error'); return; }
     el('btTotalRr').textContent = signed(d.totalR, 1) + ' R';
     el('btWr').textContent = (d.winRate ?? 0) + '%';
@@ -1003,11 +1020,41 @@ async function runBt(resume) {
     let days = 0;
     if (d.fromUtc && d.toUtc) { days = Math.round((new Date(d.toUtc) - new Date(d.fromUtc)) / 86400000); meta += ' · ' + days + ' дн.'; }
     el('btMeta').textContent = meta;
+    const extra = [];
+    if (d.profitFactor != null) extra.push(['Прибыль ÷ убыток', fmt(d.profitFactor, 2)]);
+    if (d.expectancyR != null) extra.push(['В среднем на сделку', signed(d.expectancyR, 3) + ' R']);
+    if (d.maxConsecutiveLosses != null) extra.push(['Убытков подряд, максимум', d.maxConsecutiveLosses]);
+    if (d.rawSignals != null) extra.push(['Всего найдено сигналов', d.rawSignals]);
+    if (d.skippedByRules) extra.push(['Пропущено из-за лимитов', d.skippedByRules]);
+    if (d.openAtEnd) extra.push(['Ещё не закрыты', d.openAtEnd]);
+    if (d.baseline && d.baseline.trades > 0) extra.push(['Лучше случайных входов на', signed(d.baseline.edgeR, 3) + ' R за сделку']);
+    const st = d.stats;
+    if (st) {
+      extra.push(['Нужно удачных, чтобы выйти в ноль', st.breakevenWinRate + '%']);
+      extra.push(['Возможный спад (обычный / плохой)', fmt(st.mcDrawdownP50, 1) + ' / ' + fmt(st.mcDrawdownP95, 1) + ' R']);
+      extra.push(['Шанс остаться в плюсе', st.probProfit + '%']);
+    }
+    const warn = [];
+    if (st && st.expectancyCiLow <= 0 && st.expectancyCiHigh >= 0) warn.push('Результат близок к нулю: плюс может быть случайным.');
+    if ((d.totalTrades ?? 0) < 100) warn.push('Мало сделок (меньше 100): выводы ненадёжны.');
+    const line = (k, v) => '<div class="l"><span class="mut">' + esc(k) + '</span><b class="mono">' + esc(v) + '</b></div>';
+    const bucket = (x) => line(x.key + ' · ' + x.trades + ' сд. · ' + Math.round(x.winRate) + '%', signed(x.totalR, 1) + ' R');
+    const bd = d.breakdown || {};
+    const sections = (bd.sections || []).map((sec) =>
+      '<details style="margin-top:10px"><summary style="cursor:pointer;font-weight:700">' + esc(sec.title) + '</summary><div style="margin-top:6px">' +
+      sec.buckets.map(bucket).join('') + (sec.hint ? '<div class="note">' + esc(sec.hint) + '</div>' : '') + '</div></details>').join('');
+    const killers = (bd.killers || []).map((k) => line(k.dimension + ': ' + k.bucket.key, signed(k.bucket.totalR, 1) + ' R')).join('');
     const ranks = d.ranks || [];
-    el('btRanks').innerHTML = ranks.map((r) =>
-      '<div class="lock-row"><div><span class="rank-badge">РАНГ ' + esc(r.rank) + '</span> <span class="note">' + esc(r.trades) + ' сд.</span></div>' +
-      '<b class="mono">WR ' + esc(r.winRate) + '% · ' + signed(r.totalR, 1) + ' R</b></div>'
-    ).join('') || '<div class="note" style="margin-top:8px">Сетапов на отрезке не найдено</div>';
+    el('btRanks').innerHTML =
+      '<div class="note" style="margin-bottom:8px">R — ваш риск на одну сделку. Рискуете 1$, тогда +2 R = +2$.</div>' +
+      extra.map(([k, v]) => line(k, v)).join('') +
+      warn.map((w) => '<div class="note" style="color:var(--acc2)">' + esc(w) + '</div>').join('') +
+      (ranks.length ? '<div class="note" style="margin-top:10px">По силе сигнала (ZN — самый сильный), без лимитов</div>' : '') +
+      (ranks.map((r) =>
+        '<div class="lock-row"><div><span class="rank-badge">РАНГ ' + esc(r.rank) + '</span> <span class="note">' + esc(r.trades) + ' сд.</span></div>' +
+        '<b class="mono">удачных ' + esc(r.winRate) + '% · ' + signed(r.totalR, 1) + ' R</b></div>'
+      ).join('') || '<div class="note" style="margin-top:8px">Подходящих сигналов за период не было</div>') +
+      (killers ? '<div style="margin-top:14px"><b>Где стратегия теряет</b></div>' + killers : '') + sections;
     haptic('success');
   } finally {
     btPolling = false; b.textContent = 'Запустить на свечах Bybit'; b.disabled = false;
@@ -1015,19 +1062,27 @@ async function runBt(resume) {
 }
 
 async function runBtSweep() {
-  const sw = el('btSweepBtn'), box = el('btSweepOut');
-  sw.disabled = true; let s = 0;
-  const tm = setInterval(() => { s++; sw.textContent = `⏳ Считаю Train / Test... ${s}с`; }, 1000);
+  if (sweepAbort) return;
+  const sw = el('btSweepBtn'), box = el('btSweepOut'), ctl = sweepAbort = new AbortController();
+  sw.disabled = true; box.innerHTML = ''; let s = 0;
+  const tm = setInterval(() => { s++; sw.textContent = `⏳ Проверяю... ${s}с`; }, 1000);
+  ctl.signal.addEventListener('abort', () => { clearInterval(tm); sw.disabled = false; sw.textContent = SWEEP_LABEL; });
   try {
     const maker = state?.useMakerEntry ? 'true' : 'false';
-    const { ok, data } = await apiJson('/api/backtest/sweep?maker=' + maker, {});
-    if (ok && Array.isArray(data)) {
-      box.innerHTML = data.map(r => `<div class="lock-row" style="margin-top:8px"><div><b>${esc(r.pair)} · Z-Score 1:${esc(r.rr)}</b><div class="note">Train: ${esc(r.trainTrades)} сд. (PF ${Number(r.trainProfitFactor).toFixed(2)}) · Test: ${esc(r.testTrades)} сд. (PF ${Number(r.testProfitFactor).toFixed(2)})</div></div><b class="mono ${r.testTotalR>=0?'pos':'negc'}">${r.testTotalR>=0?'+':''}${Number(r.testTotalR).toFixed(1)}R</b></div>`).join('');
-    } else toast(data.error || 'Ошибка перебора');
+    const res = await apiFetch('/api/backtest/sweep?maker=' + maker, { method: 'POST', body: '{}', signal: ctl.signal });
+    const data = await res.json().catch(() => ({}));
+    if (ctl.signal.aborted) return;
+    if (res.ok && Array.isArray(data)) {
+      box.innerHTML = '<div class="note" style="margin-top:10px">Крупное число — итог за последние 30 дней. Хорошо, когда плюс и раньше, и сейчас.</div>' +
+        data.map(r => `<div class="lock-row" style="margin-top:8px"><div><b>${esc(r.mode)}</b><div class="note">Раньше: ${esc(r.trainTrades)} сд., ${Number(r.trainExpectancyR).toFixed(2)} R в среднем · 30 дней: ${esc(r.testTrades)} сд.</div></div><b class="mono ${r.testTotalR>=0?'pos':'negc'}">${r.testTotalR>=0?'+':''}${Number(r.testTotalR).toFixed(1)}R</b></div>`).join('');
+    } else toast(data.error || 'Ошибка проверки');
+  } catch (e) {
+    if (!ctl.signal.aborted) toast('Связь прервалась, запустите проверку ещё раз');
   } finally {
-    clearInterval(tm); sw.disabled = false; sw.textContent = '🧪 Проверка Train / Test (60д / 30д)';
+    if (sweepAbort === ctl) { sweepAbort = null; clearInterval(tm); sw.disabled = false; sw.textContent = SWEEP_LABEL; }
   }
 }
+const SWEEP_LABEL = '🧪 Проверить на свежих данных';
 
 async function toggleScanner() {
   if (scannerReqInFlight) return;
@@ -1055,6 +1110,7 @@ async function control(patch, undoPatch) {
 }
 
 function setSetting(patch, undoPatch, label) {
+  btCancel(); btClear();
   const prev = { ...state, filters: { ...state.filters } };
   state = { ...state, ...patch, filters: { ...(state.filters || {}), ...patch } };
   markMutation(); renderState(); haptic('light');
@@ -1167,7 +1223,7 @@ function renderAutoRisk() {
     if (auto && isPaper) pb.textContent = 'Виртуальный баланс: ' + fmt(budget + pnl, 2) + '$ (' + (budget > 0 ? (pnl / budget * 100 >= 0 ? '+' : '') + fmt(pnl / budget * 100, 1) : '0.0') + '% к бюджету)';
   }
   const ts = el('btnTestSignal'); if (ts) ts.classList.toggle('hidden', !isPaper);
-  const bi = auto ? 'Бюджет ' + fmt(budget, 2) + '$ · PnL с момента сброса ' + signed(pnl) + '$' : 'Авто-риск выключен (ручной режим).';
+  const bi = auto ? 'Бюджет ' + fmt(budget, 2) + '$ · Итог с момента сброса ' + signed(pnl) + '$' : 'Авто-риск выключен (ручной режим).';
   if (el('budgetInfo')) el('budgetInfo').textContent = bi;
   if (el('profBudgetNote')) el('profBudgetNote').textContent = bi;
   UI.setCalcBudget(budget);
@@ -1221,7 +1277,7 @@ async function loadProfile() {
 
 const pay = { plan: null, phone: '+7 *** *** ** **', isAdmin: false, pending: null };
 const TIER_PERKS = {
-  'START': 'PAPER и DEMO, только «Ядро 1h», настройки закрыты',
+  'START': 'PAPER и DEMO, только «Осторожная», настройки закрыты',
   'BEGINNER': 'Настройки, реальный счёт, 2 стратегии',
   'STARTUP': 'Все стратегии + полная тема',
   'STARTUP+': '+ защита от слива за день, фильтры разворота (без полной темы)',
@@ -1234,7 +1290,7 @@ async function loadPlans() {
   const box = el('plansList');
   if (!r.ok || !r.data) { box.innerHTML = '<div class="empty-state">Не удалось загрузить тарифы</div>'; return; }
   const d = r.data; pay.phone = d.phone || pay.phone; pay.isAdmin = !!d.isAdmin;
-  if (d.isAdmin) { box.innerHTML = '<div class="plan-row active"><div><b>UNSTOPPABLE</b><div class="note">Безлимит выдан автоматически (админ)</div></div></div>'; hide('payBox'); loadPayAdmin(); return; }
+  if (d.isAdmin) { box.innerHTML = '<div class="plan-row active"><div><b>ApexFutures+</b><div class="note">Включён автоматически по вашей роли</div></div></div>'; hide('payBox'); loadPayAdmin(); return; }
   box.innerHTML = (d.plans || []).map((pl) =>
     '<div class="plan-row' + (curProfile && curProfile.plan && curProfile.plan.indexOf(pl.planName + ' ') === 0 ? ' active' : '') + '" data-plan="' + esc(pl.planName) + '" style="cursor:pointer">' +
       '<div><b>' + esc(pl.planName) + '</b><div class="note">' + esc(TIER_PERKS[pl.planName] || pl.description || '') + '</div></div>' +
@@ -1313,7 +1369,7 @@ async function loadAdminUsers() {
   if (!r.ok || !Array.isArray(r.data)) { el('admUsers').innerHTML = '<div class="empty-state">Нет доступа</div>'; return; }
   if (!r.data.length) { el('admUsers').innerHTML = '<div class="empty-state">Никого не найдено</div>'; return; }
   el('admUsers').innerHTML = r.data.map((u) => {
-    const until = u.plan === 'UNSTOPPABLE' ? 'бессрочно' : (u.planExpiresAt ? 'до ' + new Date(u.planExpiresAt).toLocaleDateString('ru-RU') : '—');
+    const until = u.lifetime ? 'бессрочно' : (u.planExpiresAt ? 'до ' + new Date(u.planExpiresAt).toLocaleDateString('ru-RU') : '—');
     const roleBadge = u.role === 'SuperAdmin' ? '<span class="rank-badge">SUPER</span> ' : (u.role === 'Admin' ? '<span class="rank-badge">ADMIN</span> ' : '');
     const canRole = admState.isSuper && u.role !== 'SuperAdmin';
     return '<div class="lock-row" data-uid="' + esc(u.id) + '" data-name="' + esc(u.username) + '" style="align-items:flex-start;flex-wrap:wrap">' +
@@ -1321,8 +1377,8 @@ async function loadAdminUsers() {
       '<span class="pill green" style="margin-left:4px">' + (u.active ? 'АКТИВЕН' : 'НЕТ ДОСТУПА') + '</span>' +
       '<div class="note">#' + esc(u.id) + (u.telegramUsername ? ' · @' + esc(u.telegramUsername) : '') + ' · ' + esc(u.plan) + ' · ' + esc(until) + '</div></div>' +
       '<div class="chips" style="justify-content:flex-end">' +
-        '<button class="chip" data-act="grant" type="button">Выдать</button>' +
-        '<button class="chip" data-act="revoke" type="button">Отозвать</button>' +
+        (u.role === 'User' ? '<button class="chip" data-act="grant" type="button">Выдать</button>' +
+        '<button class="chip" data-act="revoke" type="button">Отозвать</button>' : '') +
         (canRole ? '<button class="chip" data-act="role" data-role="' + (u.role === 'Admin' ? 'User' : 'Admin') + '" type="button">' + (u.role === 'Admin' ? 'Снять админа' : 'Сделать админом') + '</button>' : '') +
       '</div></div>';
   }).join('');
@@ -1343,8 +1399,10 @@ async function admAction(act, row, btn) {
 async function loadAudit() {
   const r = await apiJson('/api/admin/audit?take=50');
   if (!r.ok || !Array.isArray(r.data)) { el('admAudit').innerHTML = '<div class="empty-state">Нет доступа</div>'; return; }
+  const what = { grant_plus: 'выдал подписку', grant: 'выдал бессрочную подписку', revoke_plus: 'отозвал подписку', role: 'изменил роль', merge: 'объединил аккаунты', promo: 'активировал промокод', promo_create: 'создал промокод' };
   el('admAudit').innerHTML = r.data.length ? r.data.map((a) =>
-    '<div class="lock-row" style="align-items:flex-start"><div><b>' + esc(a.action) + '</b> <span class="note">#' + esc(a.actorUserId) + ' → ' + (a.targetUserId != null ? '#' + esc(a.targetUserId) : '—') + '</span>' +
+    '<div class="lock-row" style="align-items:flex-start"><div><div><b>' + esc(a.actor) + '</b> ' + esc(what[a.action] || a.action) +
+    (a.target && a.targetUserId !== a.actorUserId ? ' → <b>' + esc(a.target) + '</b>' : '') + '</div>' +
     '<div class="note">' + esc(a.details || '') + '</div></div>' +
     '<span class="note mono">' + esc(new Date(a.createdAt + (String(a.createdAt).endsWith('Z') ? '' : 'Z')).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })) + '</span></div>'
   ).join('') : '<div class="empty-state">Записей нет</div>';

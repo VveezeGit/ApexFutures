@@ -53,7 +53,7 @@ public static class BillingEndpoints
             var uid = Uid(p);
             if (uid <= 0) return Results.Unauthorized();
             if (await subs.IsAdminUserAsync(uid, ct))
-                return Results.BadRequest(new { error = "У администраторов тариф UNSTOPPABLE выдаётся автоматически" });
+                return Results.BadRequest(new { error = "У администраторов ApexFutures+ выдаётся автоматически" });
 
             var (ok, err, plan, amount, promo) = await QuoteAsync(db, req.PlanName, req.Promo, ct);
             if (!ok) return Results.BadRequest(new { error = err });

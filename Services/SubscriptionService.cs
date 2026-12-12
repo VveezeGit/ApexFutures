@@ -124,6 +124,7 @@ public sealed class SubscriptionService
     {
         if (user is null) return TierNone;
         if (EffectiveRole(user) == UserRole.SuperAdmin) return TierSuper;
+        if (EffectiveRole(user) == UserRole.Admin) return TierPlus;
         if (user.IsLifetime) return TierPlus;
         if (user.PlanId is null || user.PlanExpiresAt is null || user.PlanExpiresAt <= DateTime.UtcNow)
             return TierNone;
@@ -320,6 +321,8 @@ public sealed class SubscriptionService
     private async Task<(bool Ok, string Message)> GrantPlusByDaysCoreAsync(
         AppDbContext db, long actorId, User user, int days, CancellationToken ct)
     {
+        if (EffectiveRole(user) >= UserRole.Admin)
+            return (false, $"У {user.Username} уже есть ApexFutures+ по роли — выдавать не нужно");
         var validDays = days is 1 or 7 or 30 ? days : Math.Clamp(days, 1, 3650);
         var plan = await EnsurePlusPlanAsync(db, ct);
 
@@ -365,6 +368,8 @@ public sealed class SubscriptionService
                 return (false, "Бессрочный тариф может выдать только суперпользователь");
         }
 
+        if (EffectiveRole(user) >= UserRole.Admin)
+            return (false, $"У {user.Username} уже есть ApexFutures+ по роли — выдавать не нужно");
         user.PlanId = plan.Id;
         user.IsLifetime = true;
         user.PlanExpiresAt = null;

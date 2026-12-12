@@ -40,6 +40,7 @@ public static class TerminalEndpoints
 
         api.MapPost("/backtest", RunBacktestAsync).RequireRateLimiting("backtest");
         api.MapGet("/backtest/result", GetBacktestResultAsync);
+        api.MapDelete("/backtest", CancelBacktest);
         api.MapPost("/backtest/sweep", RunBacktestSweepAsync).RequireRateLimiting("backtest");
 
         return api;
@@ -75,6 +76,8 @@ public static class TerminalEndpoints
                 await db.SaveChangesAsync(ct);
             }
         }
+
+        session.ApplyPlan(tier >= SubscriptionService.TierPlus);
 
         var lastTickSec = feed.LastTickAt == default ? -1 : (int)(DateTime.UtcNow - feed.LastTickAt).TotalSeconds;
 
@@ -267,7 +270,9 @@ public static class TerminalEndpoints
         var session = await registry.GetAsync(userId, ct);
         var tier = await subs.GetTierAsync(userId, ct);
         if (tier < SubscriptionService.TierPlus)
-            req = req with { PartialCloseFraction = null, PartialTakeProfitR = null, MoveStopToBeAfterPartial = null, DailyLossLimitOn = false };
+            req = req with { PartialCloseFraction = null, PartialTakeProfitR = null, MoveStopToBeAfterPartial = null, DailyLossLimitOn = false,
+                TimeframePair = null, MinRank = null, OrderBook = null, Rsi = null, ZEntry = null, ZMax = null, ZWindow = null,
+                BtcMoveMax = null, RegimeMaxPhi = null, BtcTrendMax = null, BetaAdjust = null };
 
         if (!string.IsNullOrWhiteSpace(req.TimeframePair) && Timeframes.AllowedPairs.Contains(req.TimeframePair))
             session.TimeframePair = req.TimeframePair;
@@ -357,6 +362,7 @@ public static class TerminalEndpoints
         if (userId <= 0) return Results.Unauthorized();
 
         var session = await registry.GetAsync(userId, ct);
+        session.ApplyPlan(await subs.HasPlusAsync(userId, ct));
         var (ok, message) = await session.AcceptPendingSignalAsync(id, ct);
         return ok ? Results.Ok(new { message }) : Results.NotFound(new { error = message });
     }
@@ -490,12 +496,13 @@ var isAdmin = role >= UserRole.Admin;
 var tier = await subs.GetTierAsync(userId, ct);
 var hasAccess = true;
 var planTitle = isAdmin
-? (role == UserRole.SuperAdmin ? "UNSTOPPABLE · SUPERADMIN" : "UNSTOPPABLE · ADMIN")
+? (role == UserRole.SuperAdmin ? "ApexFutures+ · SUPERADMIN" : "ApexFutures+ · ADMIN")
 : user.IsLifetime
-? "UNSTOPPABLE"
+? "ApexFutures+ (бессрочно)"
 : user.HasActiveSubscription
 ? $"{user.Plan?.PlanName} (до {user.PlanExpiresAt:dd.MM})"
-: hasAccess ? "DEV ACCESS" : "НЕТ ПОДПИСКИ";
+: tier > SubscriptionService.TierNone ? "ApexFutures+"
+: user.PlanExpiresAt is not null ? "БЕСПЛАТНЫЙ (подписка истекла)" : "БЕСПЛАТНЫЙ";
 // Только закрытые сделки текущего режима с известным результатом; частичные закрытия и остаток
 // одной позиции (одинаковые Symbol/Side/OpenedAt) складываются в одну сделку.
 var curMode = session.Mode;
@@ -658,7 +665,17 @@ bot = config["TG_BOT_USERNAME"],
 botEnabled = !string.IsNullOrWhiteSpace(config["TG_BOT_TOKEN"])
 });
 }
-private sealed class BtJob { public volatile string Status = "running"; public object? Report; public object? Used; public string? Error; public DateTime At = DateTime.UtcNow; }
+private sealed class BtJob { public volatile string Status = "running"; public object? Report; public object? Used; public string? Error; public DateTime At = DateTime.UtcNow; public readonly CancellationTokenSource Cts = new(TimeSpan.FromMinutes(10)); }
+private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, CancellationTokenSource> SweepJobs = new();
+
+private static IResult CancelBacktest(ClaimsPrincipal principal)
+{
+var userId = GetUserId(principal);
+if (userId <= 0) return Results.Unauthorized();
+if (BtJobs.TryRemove(userId, out var job)) job.Cts.Cancel();
+if (SweepJobs.TryRemove(userId, out var sweep)) sweep.Cancel();
+return Results.Ok(new { ok = true });
+}
 private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, BtJob> BtJobs = new();
 
 // Бэктест идёт в фоне на сервере: если экран выключили или Mini App свернули, результат не теряется (клиент забирает его через /backtest/result).
@@ -685,8 +702,7 @@ _ = Task.Run(async () =>
 {
 try
 {
-using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(10));
-job.Report = await engine.RunAsync(pair, filters, cts.Token, useMakerEntry: maker);
+job.Report = await engine.RunAsync(pair, filters, job.Cts.Token, useMakerEntry: maker);
 job.Status = "done";
 }
 catch (Exception ex)
@@ -725,6 +741,10 @@ if (userId <= 0) return Results.Unauthorized();
 if (!await subs.HasAccessAsync(userId, ct))
 return Results.Json(new { error = "Бэктест доступен по активной подписке" }, statusCode: StatusCodes.Status403Forbidden);
 var session = await registry.GetAsync(userId, ct);
+// Один расчёт на пользователя: новый отменяет прежний.
+using var run = CancellationTokenSource.CreateLinkedTokenSource(ct);
+run.CancelAfter(TimeSpan.FromMinutes(10));
+SweepJobs.AddOrUpdate(userId, run, (_, old) => { try { old.Cancel(); } catch (ObjectDisposedException) { } return run; });
 var rows = new List<SweepRow>();
 var split = DateTime.UtcNow.AddDays(-30); // train = всё до split, test = последние 30 дней
 var pair = "1h + 15m";
@@ -732,13 +752,13 @@ var rr = Math.Min(session.TargetRr, 1.2m);
 var baseF = session.Filters with { BetaAdjust = false, RegimeMaxPhi = 0m, BtcTrendMax = 0m };
 var variants = new (string Label, ScalpFilterSettings F)[]
 {
-    ("База (ln alt/BTC)", baseF),
-    ("β-спред", baseF with { BetaAdjust = true }),
-    ("β + режим 0.92", baseF with { BetaAdjust = true, RegimeMaxPhi = 0.92m }),
-    ("β + тренд BTC 3%", baseF with { BetaAdjust = true, BtcTrendMax = 0.03m }),
-    ("β + режим + тренд", baseF with { BetaAdjust = true, RegimeMaxPhi = 0.92m, BtcTrendMax = 0.03m }),
-    ("β + ход/стоп ≥ 0.8", baseF with { BetaAdjust = true, MinReversionToRisk = 0.8m }),
-    ("β, вход |Z| ≥ 3.5", baseF with { BetaAdjust = true, ZEntry = 3.5m, ZMax = Math.Max(baseF.ZMax, 4.5m) }),
+    ("Обычный расчёт", baseF),
+    ("С учётом силы монеты (β)", baseF with { BetaAdjust = true }),
+    ("β + фильтр возврата", baseF with { BetaAdjust = true, RegimeMaxPhi = 0.92m }),
+    ("β + фильтр тренда BTC", baseF with { BetaAdjust = true, BtcTrendMax = 0.03m }),
+    ("β + оба фильтра", baseF with { BetaAdjust = true, RegimeMaxPhi = 0.92m, BtcTrendMax = 0.03m }),
+    ("β + только выгодные входы", baseF with { BetaAdjust = true, MinReversionToRisk = 0.8m }),
+    ("β + только сильные отклонения", baseF with { BetaAdjust = true, ZEntry = 3.5m, ZMax = Math.Max(baseF.ZMax, 4.5m) }),
 };
 try
 {
@@ -749,17 +769,25 @@ var cfg = vf with
 {
 Mode = "ZScore", RiskRewardRatio = rr, MinRank = "-", UseOrderBook = false, UseSessionFilter = false
 };
-var train = await engine.RunAsync(pair, cfg, ct, useMakerEntry: maker, periodToUtc: split);
-var test = await engine.RunAsync(pair, cfg, ct, useMakerEntry: maker, periodFromUtc: split);
+var train = await engine.RunAsync(pair, cfg, run.Token, useMakerEntry: maker, periodToUtc: split);
+var test = await engine.RunAsync(pair, cfg, run.Token, useMakerEntry: maker, periodFromUtc: split);
 rows.Add(new SweepRow(pair, label, rr, train.TotalTrades, train.ExpectancyR, train.ProfitFactor,
 test.TotalTrades, test.ExpectancyR, test.ProfitFactor, test.TotalR, test.MaxDrawdownR));
 }
 // Сортировка по худшему из двух периодов: ценится стабильность, а не лучший срез.
 return Results.Ok(rows.OrderByDescending(x => Math.Min(x.TrainExpectancyR, x.TestExpectancyR)).ToList());
 }
-catch (Exception ex) when (ex is not OperationCanceledException)
+catch (OperationCanceledException)
 {
-return Results.Json(new { error = "Ошибка перебора: " + ex.Message }, statusCode: StatusCodes.Status502BadGateway);
+return Results.Json(new { error = "Расчёт остановлен" }, statusCode: StatusCodes.Status409Conflict);
+}
+catch (Exception ex)
+{
+return Results.Json(new { error = "Ошибка проверки: " + ex.Message }, statusCode: StatusCodes.Status502BadGateway);
+}
+finally
+{
+SweepJobs.TryRemove(new KeyValuePair<long, CancellationTokenSource>(userId, run));
 }
 }
 private static async Task<long> ValidateUserIdAsync(ClaimsPrincipal p, AppDbContext db, CancellationToken ct)

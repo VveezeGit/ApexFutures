@@ -46,16 +46,18 @@ public static class AdminEndpoints
                 })
                 .ToListAsync(ct);
 
-            var users = rows.Select(u => new
+            var users = rows.Select(r => new { Row = r, Role = subs.IsAdmin(r.TelegramId, r.TelegramUsername) ? UserRole.SuperAdmin : r.Role })
+                .Select(x => new
             {
-                u.Id,
-                u.Username,
-                u.TelegramId,
-                u.TelegramUsername,
-                plan = u.IsLifetime ? "UNSTOPPABLE" : (u.PlanName ?? "NONE"),
-                u.PlanExpiresAt,
-                active = u.IsLifetime || (u.PlanName != null && u.PlanExpiresAt != null && u.PlanExpiresAt > DateTime.UtcNow),
-                role = u.Role.ToString()
+                x.Row.Id,
+                x.Row.Username,
+                x.Row.TelegramId,
+                x.Row.TelegramUsername,
+                plan = x.Role != UserRole.User || x.Row.IsLifetime ? "ApexFutures+" : (x.Row.PlanName ?? "NONE"),
+                lifetime = x.Role != UserRole.User || x.Row.IsLifetime,
+                x.Row.PlanExpiresAt,
+                active = x.Role != UserRole.User || x.Row.IsLifetime || (x.Row.PlanName != null && x.Row.PlanExpiresAt != null && x.Row.PlanExpiresAt > DateTime.UtcNow),
+                role = x.Role.ToString()
             });
 
             return Results.Ok(users);
@@ -123,7 +125,18 @@ public static class AdminEndpoints
                 .OrderByDescending(a => a.CreatedAt)
                 .Take(Math.Clamp(take ?? 100, 1, 500))
                 .ToListAsync(ct);
-            return Results.Ok(log);
+            var ids = log.Select(a => a.ActorUserId)
+                .Concat(log.Where(a => a.TargetUserId != null).Select(a => a.TargetUserId!.Value))
+                .Distinct().ToList();
+            var names = await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id))
+                .ToDictionaryAsync(u => u.Id, u => u.Username, ct);
+            string Name(long id) => id == 0 ? "Система" : names.TryGetValue(id, out var n) ? n : $"удалён #{id}";
+            return Results.Ok(log.Select(a => new
+            {
+                a.Id, a.Action, a.Details, a.CreatedAt, a.ActorUserId, a.TargetUserId,
+                actor = Name(a.ActorUserId),
+                target = a.TargetUserId is { } t ? Name(t) : null
+            }));
         });
 
         // Промокоды: только суперпользователь

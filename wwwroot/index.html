@@ -519,7 +519,7 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
 <div class="auth-gate" id="authGate">
   <div class="auth-card">
     <div style="text-align:center;font-size:16px;font-weight:800;letter-spacing:.14em">▲ APEX FUTURES</div>
-    <div class="note" style="text-align:center;margin:6px 0 18px">Торговый терминал · Bybit V5 · Z-Score</div>
+    <div class="note" style="text-align:center;margin:6px 0 18px">Торговый терминал · Bybit</div>
     <div class="auth-tabs">
       <button class="active" id="authTabLogin" type="button">Вход</button>
       <button id="authTabReg" type="button">Регистрация</button>
@@ -599,21 +599,21 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
     <section class="page on" id="pageTerminal">
       <div class="hero">
         <div>
-          <div class="label">Суммарный PnL за сессию</div>
+          <div class="label">Ваша прибыль по закрытым сделкам</div>
           <div class="pnl"><span id="pnlValue">0.00</span> <small>USDT</small></div>
           <div class="note" style="margin-top:9px" id="heroStats"><b class="mono" style="color:var(--text)">0</b> сделок сегодня · винрейт <b class="mono" style="color:var(--text)">—</b> · позиций: <b class="mono" style="color:var(--text)">0</b></div>
         </div>
-        <div class="hero-chip" id="heroChip">◉ Z-радар · сканер остановлен</div>
+        <div class="hero-chip" id="heroChip">◉ Поиск сделок выключен</div>
       </div>
 
       <div class="grid g4 mb">
         <div class="card kpi">
-          <div class="label">PnL сегодня</div>
+          <div class="label">Прибыль сегодня</div>
           <span class="value pos" id="kpiPnl" data-count="0" data-dec="2" data-prefix="+">0</span>
           <div class="hint" id="kpiPnlHint">закрытых сделок сегодня: 0</div>
         </div>
         <div class="card kpi">
-          <div class="label">Win Rate</div>
+          <div class="label">Удачных сделок</div>
           <span class="value" id="kpiWr" data-count="0" data-dec="0" data-suffix="%">0</span>
           <div class="bar"><i id="kpiWrBar" data-w="0"></i></div>
         </div>
@@ -643,7 +643,7 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
 
           <div class="card">
             <div class="card-head">
-              <h2>Радар · Z-Score (Alt / BTC)</h2>
+              <h2>Что проверяет бот</h2>
               <span class="live" id="radarLive"><i></i>пауза</span>
             </div>
             <div id="radarBody">
@@ -663,10 +663,10 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
         <div class="term-col">
           <div class="card" id="presetCard">
             <div class="label">Стратегии и пресеты</div>
-            <div class="note" style="margin-bottom:8px"><b>🏆 Ядро</b>: |Z| 3.5–4.5. Сделок меньше, результат в бэктесте надёжнее.<br><b>🏅 Ядро+</b>: |Z| 3.5–5.5. Сделок больше, статистика слабее.</div>
+            <div class="note" style="margin-bottom:8px"><b>🛡 Осторожная</b>: входит реже, пропускает слишком резкие скачки. Спокойнее.<br><b>🔥 Рискованная</b>: берёт и более резкие скачки. Сделок больше, риск выше.</div>
             <div class="chips">
-              <button class="chip" data-preset="core" type="button">🏆 Ядро · кубок</button>
-              <button class="chip" data-preset="core2" type="button">🏅 Ядро+ · медаль</button>
+              <button class="chip" data-preset="core" type="button">🛡 Осторожная</button>
+              <button class="chip" data-preset="core2" type="button">🔥 Рискованная</button>
             </div>
             <div id="presetNote" class="note" style="margin-top:8px"></div>
           </div>
@@ -680,7 +680,7 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
 
           <div class="card">
             <div class="card-head" style="margin-bottom:4px"><h2>Последние сделки</h2><span class="pill" id="tradesPill">сегодня</span></div>
-            <div class="t-row head"><span>Пара</span><span>Сторона</span><span>PnL</span><span>Время</span></div>
+            <div class="t-row head"><span>Пара</span><span>Сторона</span><span>Итог</span><span>Время</span></div>
             <div id="tradesBody">
               <div class="empty-state" style="padding:16px">Закрытых сделок пока нет</div>
             </div>
@@ -698,22 +698,22 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
       </div>
       <div class="grid g4 mb">
         <div class="card kpi">
-          <div class="label">Итоговый PnL</div>
+          <div class="label">Общая прибыль</div>
           <span class="value pos" id="anTotalR" data-count="0" data-dec="2" data-prefix="+">0</span>
           <div class="hint" id="anTotalHint">нет закрытых сделок</div>
         </div>
         <div class="card kpi">
-          <div class="label">Win Rate</div>
+          <div class="label">Удачных сделок</div>
           <span class="value" id="anWr" data-count="0" data-dec="0" data-suffix="%">0</span>
           <div class="bar"><i id="anWrBar" data-w="0"></i></div>
         </div>
         <div class="card kpi">
-          <div class="label">Profit Factor</div>
+          <div class="label">Прибыль ÷ убыток</div>
           <span class="value" id="anPf" data-count="0" data-dec="2">0</span>
           <div class="hint" id="anPfHint">прибыль / убыток</div>
         </div>
         <div class="card kpi">
-          <div class="label">Max Drawdown</div>
+          <div class="label">Худший спад</div>
           <span class="value negc" id="anDd" data-count="0" data-dec="2" data-prefix="−">0</span>
           <div class="hint" id="anDdHint">USDT · пики просадки</div>
         </div>
@@ -722,8 +722,8 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
       <div class="card mb">
         <div class="row between">
           <div>
-            <b style="font-size:14px">Исторический бэктест и Train / Test</b>
-            <div class="note" style="margin-top:4px">Проверка Z-Score за 90 дней на свечах Bybit · 60д train / 30д test</div>
+            <b style="font-size:14px">Проверка стратегии на истории</b>
+            <div class="note" style="margin-top:4px">Как стратегия отработала бы за последние 90 дней на ценах Bybit</div>
           </div>
           <button class="btn btn-acc big" type="button" id="openBt">📊 Открыть бэктест</button>
         </div>
@@ -772,7 +772,7 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
           <input class="inp" type="text" id="jSearch" placeholder="Поиск по паре, причине...">
           <select class="inp" id="jSide"><option value="all">Все стороны</option><option value="Buy">Long</option><option value="Sell">Short</option></select>
           <select class="inp" id="jMode"><option value="all">Все режимы</option><option value="LIVE">Live</option><option value="DEMO">Demo</option><option value="PAPER">Paper</option></select>
-          <select class="inp" id="jSort"><option value="date_desc">Сначала новые</option><option value="date_asc">Сначала старые</option><option value="pnl_desc">PnL ↓</option><option value="pnl_asc">PnL ↑</option><option value="symbol">Пара A→Z</option></select>
+          <select class="inp" id="jSort"><option value="date_desc">Сначала новые</option><option value="date_asc">Сначала старые</option><option value="pnl_desc">Прибыль ↓</option><option value="pnl_asc">Прибыль ↑</option><option value="symbol">Пара A→Z</option></select>
         </div>
         <div class="row between" style="margin-bottom:4px">
           <div class="chips" id="jfChips">
@@ -789,7 +789,7 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
         <div class="tbl-wrap">
           <table class="tbl">
             <thead>
-              <tr><th></th><th>Дата</th><th>Пара</th><th>Сторона</th><th>PnL</th><th>Вход → Выход</th><th>Режим</th><th>Причина</th></tr>
+              <tr><th></th><th>Дата</th><th>Пара</th><th>Сторона</th><th>Итог</th><th>Вход → Выход</th><th>Режим</th><th>Причина</th></tr>
             </thead>
             <tbody id="journalBody">
               <tr><td colspan="8"><div class="empty-state" style="padding:16px">Закрытых сделок пока нет</div></td></tr>
@@ -805,12 +805,12 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
 
           <div class="card">
             <div class="card-head" style="margin-bottom:2px">
-              <h2 class="big">Алгоритм: Z-Score (Alt / BTC)</h2>
+              <h2 class="big">Как бот ищет сделки</h2>
               <span class="pill green">АКТИВЕН</span>
             </div>
             <div class="note">Парный возврат к средней относительно BTC на 12 ликвидных парах.</div>
             <div class="row" style="margin-top:12px">
-              <span class="note">Целевой R:R</span>
+              <span class="note">Цель к риску</span>
               <div class="chips" id="rrChips">
                 <button class="chip" data-rr="0.8" type="button">1:0.8</button>
                 <button class="chip" data-rr="1" type="button">1:1</button>
@@ -858,7 +858,7 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
                 <button class="chip" data-pct="10" type="button">Разгон (10%)</button>
               </div>
               <div class="note" style="margin-bottom:8px" id="paceHint">Ставки по рангам: ZN ×1.75 · SS ×1.5 · S+ ×1.25 · S ×1.0 · A ×0.75 от базовой.</div>
-              <div class="note" style="margin-bottom:6px" id="budgetInfo">Бюджет — · PnL с момента сброса —</div>
+              <div class="note" style="margin-bottom:6px" id="budgetInfo">Бюджет — · Итог с момента сброса —</div>
               <div class="note" id="paperBalance" style="margin-bottom:10px"></div>
             </div>
             <div class="hidden" id="manualRiskBox">
@@ -902,13 +902,13 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
           </div>
 
           <div class="card">
-            <div class="label">Параметры Z-Score</div>
+            <div class="label">Тонкая настройка поиска</div>
             <div class="grid g2" style="gap:10px">
               <label class="note">Вход при |Z| ≥<select class="inp" id="zEntrySel" style="margin-top:4px"><option value="1.5">1.5</option><option value="2">2.0</option><option value="2.25">2.25</option><option value="2.5" selected>2.5</option><option value="2.75">2.75</option><option value="3">3.0</option><option value="3.25">3.25</option><option value="3.5">3.5</option><option value="3.75">3.75</option><option value="4">4.0</option></select></label>
               <label class="note">Не входить при |Z| ><select class="inp" id="zMaxSel" style="margin-top:4px"><option value="3">3.0</option><option value="3.5">3.5</option><option value="4" selected>4.0</option><option value="4.5">4.5</option><option value="5">5.0</option><option value="5.5">5.5</option><option value="6">6.0</option><option value="7">7.0</option></select></label>
               <label class="note">Окно Z<select class="inp" id="zWindowSel" style="margin-top:4px"><option value="24">24 свечи</option><option value="36">36 свечей</option><option value="48" selected>48 свечей</option><option value="60">60 свечей</option></select></label>
               <label class="note">Стоп-фильтр BTC за 3 свечи<select class="inp" id="btcMoveSel" style="margin-top:4px"><option value="0.008">0.8%</option><option value="0.01">1.0%</option><option value="0.012" selected>1.2%</option><option value="0.015">1.5%</option><option value="0.02">2.0%</option></select></label>
-              <label class="note">Фильтр «возврата к среднему» (phi)<select class="inp" id="regimeSel" style="margin-top:4px"><option value="0">Выкл</option><option value="0.95" selected>мягкий (0.95)</option><option value="0.9">средний (0.90)</option><option value="0.85">жёсткий (0.85)</option><option value="0.82">φ ≤ 0.82 (Ядро)</option><option value="0.8">φ ≤ 0.80 (5m+1m)</option></select></label>
+              <label class="note">Фильтр «возврата к среднему» (phi)<select class="inp" id="regimeSel" style="margin-top:4px"><option value="0">Выкл</option><option value="0.95" selected>мягкий (0.95)</option><option value="0.9">средний (0.90)</option><option value="0.85">жёсткий (0.85)</option><option value="0.82">φ ≤ 0.82</option><option value="0.8">φ ≤ 0.80 (5m+1m)</option><option value="0.7">φ ≤ 0.70 (Осторожная, Рискованная)</option></select></label>
               <label class="note">Фильтр тренда BTC<select class="inp" id="btcTrendSel" style="margin-top:4px"><option value="0">Выкл</option><option value="0.04" selected>4% / 2ч</option><option value="0.03">3% / 2ч</option><option value="0.02">2% / 2ч</option></select></label>
               <label class="note">Спред<select class="inp" id="betaSel" style="margin-top:4px"><option value="0" selected>ln(alt/BTC), β = 1</option><option value="1">β-скорректированный</option></select></label>
             </div>
@@ -926,7 +926,7 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
 
         <div class="card" style="position:sticky;top:74px">
           <div class="card-head" style="margin-bottom:14px"><h2 class="big">Калькулятор сделки</h2></div>
-          <div class="l"><span class="mut">Целевой R:R</span><b class="mono" id="calcRrV">2.0</b></div>
+          <div class="l"><span class="mut">Цель к риску</span><b class="mono" id="calcRrV">2.0</b></div>
           <input type="range" id="calcRr" min="0.8" max="4" step="0.1" value="2" style="margin-bottom:12px">
           <div class="l"><span class="mut">Стоп (%)</span><b class="mono" id="calcStopV">1.50%</b></div>
           <input type="range" id="calcStop" min="0.5" max="3" step="0.1" value="1.5" style="margin-bottom:12px">
@@ -1037,7 +1037,7 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
         <div class="card-head" style="margin-bottom:10px"><h2 class="big">Справка по настройкам</h2></div>
         <div class="note" style="margin-bottom:12px">Всё простыми словами: что делает настройка, для чего она и как лучше. Для новичка: начните с PAPER и пресета «Баланс».</div>
         <div style="font-size:13px;line-height:1.55;display:flex;flex-direction:column;gap:11px">
-          <div><b>Z-Score.</b> Бот смотрит, насколько монета «убежала» от BTC по сравнению с обычным. Z=+2.5: необычно сильно выросла против BTC. Z=−2.5: необычно просела. Ставка на возврат: выросла — шорт, просела — лонг.</div>
+          <div><b>Отклонение (Z).</b> Бот смотрит, насколько монета «убежала» от BTC по сравнению с обычным. Z=+2.5: необычно сильно выросла против BTC. Z=−2.5: необычно просела. Ставка на возврат: выросла — шорт, просела — лонг.</div>
           <div><b>Вход при |Z| ≥.</b> Порог «насколько сильно убежала». Меньше (2.0) — больше сигналов, но слабее. Больше (3.0) — реже, но точнее. Середина: 2.25–2.5.</div>
           <div><b>Не входить при |Z| &gt;.</b> Верхний предел. Если Z улетел за 4–4.5, это уже тренд или новость, возврата может не быть. Оставьте 4.0–4.5.</div>
           <div><b>Окно Z.</b> По скольким свечам считается «нормальное» поведение. 24 — быстро и шумно, 60 — спокойно. Обычно 48.</div>
@@ -1072,7 +1072,19 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
         </div>
 
         <div class="ver-card latest">
-          <div class="row between"><b>Новый интерфейс и регистрация</b><span class="pill green">Актуально</span></div>
+          <div class="row between"><b>1.1 ЗБТ — Понятные названия и исправления</b><span class="pill green">Актуально</span></div>
+          <ul class="ver-list">
+            <li><b>Расчёт стратегии.</b> Возвращена версия от 11.12 10:10 (фильтры входа, фиксация, тайм-стоп).</li>
+            <li><b>Стратегии.</b> Переименованы в «Осторожная» и «Рискованная», добавлено описание разницы.</li>
+            <li><b>Простые слова.</b> Главный экран и окно проверки без PnL, Win Rate и Train / Test.</li>
+            <li><b>Бэктест.</b> Вернулся подробный отчёт. Расчёт останавливается при смене стратегии и закрытии окна.</li>
+            <li><b>Подписка.</b> После окончания действуют бесплатные ограничения: PAPER, «Осторожная», 5 сделок в день.</li>
+            <li><b>Админы.</b> Вместо UNSTOPPABLE показывается ApexFutures+, выдать подписку себе или админу нельзя.</li>
+            <li><b>Журнал действий.</b> Видно, кто, что и кому сделал.</li>
+          </ul>
+        </div>
+        <div class="ver-card">
+          <div class="row between"><b>Новый интерфейс и регистрация</b><span class="pill">Пройдено</span></div>
           <ul class="ver-list">
             <li><b>Строгая тема.</b> Новая тема по умолчанию без неона и свечений; прежние темы остались в «Оформлении».</li>
             <li><b>Регистрация.</b> Никнейм, юзернейм Telegram, пароль, согласия и 6-значный код от бота.</li>
@@ -1214,7 +1226,7 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
 
           <div class="card">
             <div class="label">Бюджет риска</div>
-            <div class="note" style="margin-bottom:12px" id="profBudgetNote">Бюджет — · PnL с момента сброса —</div>
+            <div class="note" style="margin-bottom:12px" id="profBudgetNote">Бюджет — · Итог с момента сброса —</div>
             <div class="row">
               <button class="btn" id="btnResetBudget" type="button">♻ Сбросить баланс</button>
               <button class="btn hidden" id="btnTestSignal" type="button">🧪 Тестовый сигнал</button>
@@ -1298,13 +1310,13 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
     <button id="btnCloseBt" class="chip" type="button">✕</button>
   </div>
   <div class="grid g4" style="margin-bottom:12px">
-    <div class="sig-cell" style="margin:0"><span>Итоговый R</span><b id="btTotalRr">—</b></div>
-    <div class="sig-cell" style="margin:0"><span>Win Rate</span><b id="btWr">—</b></div>
-    <div class="sig-cell" style="margin:0"><span>Avg R</span><b id="btAvgR">—</b></div>
-    <div class="sig-cell" style="margin:0"><span>Max DD</span><b id="btDd">—</b></div>
+    <div class="sig-cell" style="margin:0"><span>Итог (R)</span><b id="btTotalRr">—</b></div>
+    <div class="sig-cell" style="margin:0"><span>Удачных</span><b id="btWr">—</b></div>
+    <div class="sig-cell" style="margin:0"><span>На сделку</span><b id="btAvgR">—</b></div>
+    <div class="sig-cell" style="margin:0"><span>Худший спад</span><b id="btDd">—</b></div>
   </div>
   <button id="btRunBtn" class="btn btn-acc" style="width:100%" type="button">Запустить на свечах Bybit</button>
-  <button id="btSweepBtn" class="btn" style="margin-top:8px;width:100%" type="button">🧪 Проверка Train / Test (60д / 30д)</button>
+  <button id="btSweepBtn" class="btn" style="margin-top:8px;width:100%" type="button">🧪 Проверить на свежих данных</button>
   <div id="btRanks" style="margin-top:10px"></div>
   <div id="btSweepOut"></div>
 </div>
