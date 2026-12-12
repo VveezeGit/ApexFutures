@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: apexfutures
+    runtime: docker
+    plan: starter
+    numInstances: 1
+    healthCheckPath: /health
+    envVars:
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Production
+      - key: ASPNETCORE_URLS
+        value: http://0.0.0.0:10000
+      - key: PORT
+        value: "10000"
+      - key: TRADING_ENABLED
+        value: "false"
+      - key: BYBIT_TESTNET
+        value: "true"
+      - key: DEV_FREE_ACCESS
+        value: "false"
+      - key: DB_CONNECTION_STRING
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: MASTER_KEY
+        sync: false
+      - key: TG_BOT_TOKEN
+        sync: false
+      - key: TRUSTED_PROXIES
+        value: ""
