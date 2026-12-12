@@ -24,13 +24,22 @@ public sealed class StrategySettingsService(IServiceScopeFactory scopeFactory, I
     public IReadOnlyCollection<KeyValuePair<long, UserStrategySet>> Snapshot() => _cache.ToArray();
 
     public UserStrategySet Get(long userId) =>
-        _cache.TryGetValue(userId, out var set) ? set : StrategyProfiles.Normalize(null);
+        _cache.GetOrAdd(userId, _ => StrategyProfiles.Normalize(null));
+
+    // Market-data detectors are shared workers; accepted signals are fanned out to each
+    // enabled user's own account session by StrategyCoordinator.
+    public bool IsEnabledForAnyUser(string key) =>
+        _cache.Values.Any(set => set.Strategies.TryGetValue(key, out var item) && item.Enabled);
 
     public void LoadAll(AppDbContext db)
     {
-        foreach (var row in db.UserSettings.AsNoTracking().Where(x => x.StrategyJson != null)
-                     .Select(x => new { x.UserId, x.StrategyJson }).ToList())
-            _cache[row.UserId] = StrategyProfiles.Normalize(Parse(row.UserId, row.StrategyJson));
+        var rows = db.UserSettings.AsNoTracking()
+            .Select(x => new { x.UserId, x.StrategyJson }).ToDictionary(x => x.UserId, x => x.StrategyJson);
+        foreach (var userId in db.Users.AsNoTracking().Select(x => x.Id).ToList())
+        {
+            rows.TryGetValue(userId, out var json);
+            _cache[userId] = StrategyProfiles.Normalize(Parse(userId, json));
+        }
         Changed?.Invoke();
     }
 

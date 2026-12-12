@@ -106,8 +106,8 @@ public static class StrategyProfiles
                     if (old.Params.TryGetValue(s.Key, out var v)) values[s.Key] = Math.Clamp(v, s.Min, s.Max);
             result.Strategies[key] = new UserStrategy
             {
-                // Основной сканер по умолчанию включён, дополнительные — выключены.
-                Enabled = old?.Enabled ?? key == Btc,
+                // В экспериментальной копии все четыре детектора доступны сразу.
+                Enabled = old?.Enabled ?? true,
                 Preset = preset,
                 Priority = Math.Clamp(old?.Priority ?? 2, 1, 3),
                 Params = values
