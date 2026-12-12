@@ -1,3 +1,11 @@
+# v14.2 — Institutional Desk visual layer
+
+- Added an additive graphite/steel visual theme in `wwwroot/apex-desk.css`; existing DOM structure, IDs, JavaScript handlers, routes, and trading controls are retained.
+- Removed the animated canvas/vignette treatment from the presentation layer to reduce visual noise.
+- Refined cards, tables, navigation, controls, status pills, focus states, and mobile spacing without removing existing sections.
+- No change to trading execution permissions: the three secondary strategy modules remain configuration-controlled signal generators; automatic order execution is not wired for them. Their UI statuses are not interactive toggles in this release. This is intentionally not represented as completed functionality.
+- Safe defaults remain unchanged: PAPER/TESTNET defaults and LIVE safeguards are preserved.
+
 # Аудит и исправления
 
 ## Журнал сканера

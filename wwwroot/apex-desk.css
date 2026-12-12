@@ -1,0 +1,48 @@
+/* ApexFutures Institutional Desk — restrained graphite theme. Additive layer; preserves existing layout and controls. */
+:root{
+  --bg:#11151a!important;--bg2:#191f26!important;--card:#1b222a!important;
+  --line:rgba(190,205,220,.12)!important;--line-hi:rgba(190,205,220,.22)!important;
+  --acc:#a7bacd!important;--acc-soft:rgba(145,170,194,.10)!important;--acc-line:rgba(145,170,194,.28)!important;
+  --acc2:#b7a88e!important;--acc2-soft:rgba(183,168,142,.10)!important;
+  --text:#e2e7ec!important;--mut:#929eaa!important;--glass:#171d24!important;
+  --pos:#79ad91!important;--neg:#c77d78!important;
+}
+html,body{background:#11151a!important;color:var(--text)!important}
+body{background-image:linear-gradient(180deg,#171d24 0%,#11151a 38%,#101419 100%)!important;font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif!important}
+#bg,.vignette,body::before{display:none!important}
+.app-shell,.main-area{background:transparent!important}
+.sidebar,.topbar{background:#171d24!important;border-color:var(--line)!important;backdrop-filter:none!important;box-shadow:none!important}
+.card,.kpi,.auth-card,.modal-card,.panel,.pos-card,.lock-row{background:#1a2129!important;border:1px solid var(--line)!important;border-radius:12px!important;box-shadow:0 5px 18px rgba(0,0,0,.12)!important;backdrop-filter:none!important}
+.card:hover,.kpi:hover{border-color:var(--line-hi)!important;transform:none!important}
+.card{padding:16px!important}
+.kpi{padding:13px 15px!important}
+h1,h2,h3,.big{letter-spacing:-.02em!important}
+.nav-list button,.nav-btn{border-radius:8px!important;box-shadow:none!important}
+.nav-list button.active,.nav-btn.active{background:#26313b!important;border-color:#536575!important;color:#e5edf4!important}
+.nav-list button.active::before{background:#9fb4c7!important;box-shadow:none!important}
+.btn,.chip,.seg button,.inp,select,input[type=number],input[type=text],textarea{border-radius:8px!important;box-shadow:none!important}
+.btn-primary,.chip.on,.seg button.active{background:#354653!important;border:1px solid #617789!important;color:#edf3f7!important}
+.btn-primary:hover,.chip.on:hover,.seg button.active:hover{filter:brightness(1.08);box-shadow:none!important}
+.btn-danger{background:rgba(159,83,79,.14)!important;border-color:rgba(199,125,120,.35)!important}
+.pill{border-radius:6px!important;letter-spacing:.06em!important;background:#222b34!important;border-color:var(--line)!important;color:#b9c5cf!important}
+.pill.green{color:#9bc5aa!important;border-color:rgba(121,173,145,.34)!important;background:rgba(72,119,91,.12)!important}
+.pill.gold{color:#c9b48c!important;border-color:rgba(183,168,142,.34)!important;background:rgba(135,111,70,.12)!important}
+.pill.red{color:#d99a95!important;border-color:rgba(199,125,120,.34)!important;background:rgba(145,75,70,.12)!important}
+.note{background:#202832!important;border:1px solid rgba(190,205,220,.07)!important;border-radius:8px!important}
+.empty{background:#171e26!important;border-color:#46525e!important;border-radius:9px!important}
+.tbl th{color:#9aa8b5!important;letter-spacing:.09em!important}
+.tbl td{border-color:rgba(190,205,220,.08)!important}
+.rank-badge{color:#b4c8d8!important;border-color:#506577!important;background:#25323d!important}
+.geo{background:#303943!important}
+.dot::after{display:none!important}
+.page.on,.page.on>.card,.page.on>.kpi,.page.on .grid>.kpi{animation:none!important}
+#toast{border:1px solid var(--line)!important;background:#202832!important;backdrop-filter:none!important}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #91a9bd!important;outline-offset:2px!important}
+@media(max-width:900px){
+ .sidebar{background:#171d24!important;border-top:1px solid var(--line)!important;box-shadow:0 -8px 24px rgba(0,0,0,.28)!important}
+ .nav-btn.active{background:#26313b!important;border-color:#536575!important}
+ .card{padding:13px!important}
+ .kpi{padding:11px!important}
+ .topbar{box-shadow:0 3px 14px rgba(0,0,0,.16)!important}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
