@@ -1,4 +1,5 @@
-﻿using System.Security.Claims;
+﻿using ApexFutures.Strategies;
+using System.Security.Claims;
 using System.Text;
 using System.Threading.RateLimiting;
 using ApexFutures.Data;
@@ -155,9 +156,54 @@ builder.Services.AddSingleton<MarketDataCache>();
 builder.Services.AddSingleton(new QuantScalpStrategy(bybitOptions.MaxTradesPerDay));
 builder.Services.AddSingleton<BacktestEngine>();
 builder.Services.AddSingleton<SubscriptionService>();
-builder.Services.AddSingleton<LeadLagService>();
 builder.Services.AddSingleton<ScannerLogService>();
 builder.Services.AddSingleton<TraderRegistry>();
+builder.Services.AddSingleton<RiskLockManager>();
+bool StrategyFlag(string key, bool fallback = false) =>
+    bool.TryParse(builder.Configuration[$"Strategies:{key}"], out var value) ? value : fallback;
+decimal StrategyDecimal(string key, decimal fallback) =>
+    decimal.TryParse(builder.Configuration[$"Strategies:{key}"], System.Globalization.NumberStyles.Any,
+        System.Globalization.CultureInfo.InvariantCulture, out var value) ? value : fallback;
+int StrategyInt(string key, int fallback) =>
+    int.TryParse(builder.Configuration[$"Strategies:{key}"], out var value) ? value : fallback;
+
+builder.Services.AddSingleton(new ImpulseReversalOptions
+{
+    Enabled = StrategyFlag("ImpulseReversalEnabled"),
+    ImpulsePct = Math.Clamp(StrategyDecimal("ImpulsePct", 1.5m), 1.0m, 3.0m),
+    VolumeMultiplier = Math.Clamp(StrategyDecimal("ImpulseVolumeMultiplier", 5m), 1m, 20m),
+    Max24hMovePct = Math.Clamp(StrategyDecimal("ImpulseMax24hMovePct", 15m), 1m, 30m),
+    TakeProfitPct = Math.Clamp(StrategyDecimal("ImpulseTakeProfitPct", 0.6m), 0.2m, 2m),
+    StopLossPct = Math.Clamp(StrategyDecimal("ImpulseStopLossPct", 0.4m), 0.1m, 1.5m)
+});
+builder.Services.AddSingleton(new PostFundingReactionOptions
+{
+    Enabled = StrategyFlag("PostFundingReactionEnabled"),
+    FundingThreshold = Math.Clamp(StrategyDecimal("FundingThreshold", 0.003m), 0.0005m, 0.02m),
+    MinTurnover24h = Math.Max(100_000m, StrategyDecimal("FundingMinTurnover24h", 5_000_000m)),
+    MaxCandidates = Math.Clamp(StrategyInt("FundingMaxCandidates", 2), 1, 2),
+    TakeProfitPct = Math.Clamp(StrategyDecimal("FundingTakeProfitPct", 0.8m), 0.2m, 3m),
+    StopLossPct = Math.Clamp(StrategyDecimal("FundingStopLossPct", 0.45m), 0.1m, 1.5m)
+});
+builder.Services.AddSingleton(new RangeExpansionOptions
+{
+    Enabled = StrategyFlag("RangeExpansionEnabled"),
+    CompressionWindowSeconds = Math.Clamp(StrategyInt("RangeCompressionWindowSeconds", 180), 60, 900),
+    MaxRangePct = Math.Clamp(StrategyDecimal("RangeMaxRangePct", 0.65m), 0.1m, 3m),
+    VolumeWindowSeconds = Math.Clamp(StrategyInt("RangeVolumeWindowSeconds", 5), 1, 30),
+    VolumeMultiplier = Math.Clamp(StrategyDecimal("RangeVolumeMultiplier", 3m), 1m, 20m),
+    BreakoutBufferPct = Math.Clamp(StrategyDecimal("RangeBreakoutBufferPct", 0.10m), 0.01m, 1m),
+    TakeProfitPct = Math.Clamp(StrategyDecimal("RangeTakeProfitPct", 0.90m), 0.2m, 3m),
+    StopLossPct = Math.Clamp(StrategyDecimal("RangeStopLossPct", 0.45m), 0.1m, 1.5m),
+    Max24hMovePct = Math.Clamp(StrategyDecimal("RangeMax24hMovePct", 12m), 1m, 30m),
+    CooldownMinutes = Math.Clamp(StrategyInt("RangeCooldownMinutes", 10), 1, 120)
+});
+builder.Services.AddSingleton<ImpulseReversalStrategy>();
+builder.Services.AddSingleton<PostFundingReactionStrategy>();
+builder.Services.AddSingleton<RangeExpansionStrategy>();
+builder.Services.AddSingleton<StrategyCoordinator>();
+builder.Services.AddSingleton<BybitServerClock>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<BybitServerClock>());
 builder.Services.AddHostedService<TradingEngine>();
 
 var tgBotToken = builder.Configuration["TG_BOT_TOKEN"];

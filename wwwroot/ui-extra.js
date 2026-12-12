@@ -78,7 +78,7 @@ try{(function(){
     ['Уровень фикса','Частичная фиксация'],
     ['Калькулятор сделки','R:R']
   ];
-  var EXTRA={'Стратегии и пресеты':['Стратегии и пресеты','Один тап переключает целую стратегию: таймфрейм, пороги Z, фильтры и мин. ранг. «Осторожная» — реже и осторожнее; «Рискованная» — чаще, но рискованнее.']};
+  var EXTRA={};
   function addQ(el,title,body){
     if(!el||$('.qbtn',el))return;
     var q=document.createElement('button');q.type='button';q.className='qbtn';q.textContent='?';q.setAttribute('aria-label','Что это');

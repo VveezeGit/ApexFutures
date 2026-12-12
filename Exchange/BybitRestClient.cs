@@ -102,6 +102,17 @@ public sealed class BybitRestClient(BybitOptions options) : IDisposable
     public Task<JsonNode> GetApiKeyInfoAsync(CancellationToken ct = default) =>
         SendAsync(HttpMethod.Get, "/v5/user/query-api", "", null, signed: true, ct);
 
+    /// <summary>Bybit server clock in UTC; used to align funding settlement windows.</summary>
+    public async Task<DateTime> GetServerTimeUtcAsync(CancellationToken ct = default)
+    {
+        var result = await SendAsync(HttpMethod.Get, "/v5/market/time", "", null, signed: false, ct);
+        if (long.TryParse(result["timeNano"]?.ToString(), out var nanos))
+            return DateTimeOffset.FromUnixTimeMilliseconds(nanos / 1_000_000).UtcDateTime;
+        if (long.TryParse(result["timeSecond"]?.ToString(), out var seconds))
+            return DateTimeOffset.FromUnixTimeSeconds(seconds).UtcDateTime;
+        throw new InvalidOperationException("Bybit /v5/market/time returned no valid timestamp");
+    }
+
     public Task<JsonNode> GetWalletBalanceAsync(CancellationToken ct = default) =>
         SendAsync(HttpMethod.Get, "/v5/account/wallet-balance", "accountType=UNIFIED", null, signed: true, ct);
 
@@ -111,6 +122,155 @@ public sealed class BybitRestClient(BybitOptions options) : IDisposable
             ? $"category={Category}&settleCoin=USDT"
             : $"category={Category}&symbol={symbol}";
         return SendAsync(HttpMethod.Get, "/v5/position/list", query, null, signed: true, ct);
+    }
+
+    /// <summary>
+    /// Reads the complete USDT-linear position snapshot. Bybit may paginate position/list;
+    /// callers doing reconciliation must not treat a partial page as an authoritative snapshot.
+    /// </summary>
+    /// <summary>
+    /// Returns every active USDT-linear order. A failed/incomplete page must never be
+    /// interpreted as an empty order book by recovery code.
+    /// </summary>
+    public async Task<JsonArray> GetAllOpenOrdersAsync(CancellationToken ct = default)
+    {
+        var all = new JsonArray();
+        string? cursor = null;
+        var seenCursors = new HashSet<string>(StringComparer.Ordinal);
+        for (var page = 0; page < 20; page++)
+        {
+            var query = "category=linear&settleCoin=USDT&limit=50";
+            if (!string.IsNullOrWhiteSpace(cursor))
+                query += "&cursor=" + Uri.EscapeDataString(cursor);
+            var result = await SendAsync(HttpMethod.Get, "/v5/order/realtime", query, null, signed: true, ct);
+            if (result["list"] is not JsonArray list)
+                throw new InvalidOperationException("Bybit order/realtime returned no list; active-order snapshot is incomplete.");
+
+            foreach (var item in list)
+                if (item is not null) all.Add(item.DeepClone());
+
+            var next = result["nextPageCursor"]?.GetValue<string>();
+            if (string.IsNullOrWhiteSpace(next)) return all;
+            if (!seenCursors.Add(next))
+                throw new InvalidOperationException("Bybit order/realtime repeated a pagination cursor; refusing incomplete order snapshot.");
+            cursor = next;
+        }
+        throw new InvalidOperationException("Bybit order/realtime exceeded the 20-page safety limit; refusing incomplete order snapshot.");
+    }
+
+    /// <summary>
+    /// Returns recent USDT-linear order history. Bybit's history endpoint is limited to 7-day
+    /// windows; cancelled/rejected/deactivated records are queried separately for the latest
+    /// 24 hours because current API rules exclude them from the unfiltered result set.
+    /// </summary>
+    public async Task<JsonArray> GetRecentOrderHistoryAsync(CancellationToken ct = default)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var end = now.ToUnixTimeMilliseconds();
+        var start = now.AddDays(-7).ToUnixTimeMilliseconds();
+        var terminalStart = now.AddHours(-24).ToUnixTimeMilliseconds();
+        var all = new Dictionary<string, JsonNode>(StringComparer.Ordinal);
+
+        async Task ReadWindowAsync(long from, long to, string? statuses)
+        {
+            string? cursor = null;
+            var seenCursors = new HashSet<string>(StringComparer.Ordinal);
+            for (var page = 0; page < 20; page++)
+            {
+                var query = $"category={Category}&settleCoin=USDT&startTime={from}&endTime={to}&limit=50";
+                if (!string.IsNullOrWhiteSpace(statuses))
+                    query += "&orderStatus=" + Uri.EscapeDataString(statuses);
+                if (!string.IsNullOrWhiteSpace(cursor))
+                    query += "&cursor=" + Uri.EscapeDataString(cursor);
+
+                var result = await SendAsync(HttpMethod.Get, "/v5/order/history", query, null, signed: true, ct);
+                if (result["list"] is not JsonArray list)
+                    throw new InvalidOperationException("Bybit order/history returned no list; order-history snapshot is incomplete.");
+
+                foreach (var item in list)
+                {
+                    if (item is null) continue;
+                    var id = item["orderId"]?.ToString();
+                    if (string.IsNullOrWhiteSpace(id)) continue;
+                    all[id] = item.DeepClone();
+                }
+
+                var next = result["nextPageCursor"]?.GetValue<string>();
+                if (string.IsNullOrWhiteSpace(next)) return;
+                if (!seenCursors.Add(next))
+                    throw new InvalidOperationException("Bybit order/history repeated a pagination cursor; refusing incomplete order snapshot.");
+                cursor = next;
+            }
+            throw new InvalidOperationException("Bybit order/history exceeded the 20-page safety limit; refusing incomplete order snapshot.");
+        }
+
+        // The unfiltered endpoint returns filled/triggered and other non-excluded statuses.
+        await ReadWindowAsync(start, end, null);
+        // Since 2026-12-03, terminal no-fill statuses are omitted unless explicitly requested;
+        // Bybit exposes these statuses only for the last 24 hours when filtered.
+        await ReadWindowAsync(terminalStart, end, "Cancelled,Rejected,Deactivated");
+
+        var output = new JsonArray();
+        foreach (var item in all.Values) output.Add(item.DeepClone());
+        return output;
+    }
+
+    /// <summary>Returns recent USDT-linear executions, traversing every page in the 7-day API window.</summary>
+    public async Task<JsonArray> GetRecentExecutionsAsync(DateTime? fromUtc = null, CancellationToken ct = default)
+    {
+        var all = new JsonArray();
+        var now = DateTimeOffset.UtcNow;
+        var end = now.ToUnixTimeMilliseconds();
+        var requestedStart = fromUtc.HasValue
+            ? new DateTimeOffset(DateTime.SpecifyKind(fromUtc.Value, DateTimeKind.Utc))
+            : now.AddDays(-7);
+        // Bybit execution history has a bounded query window. Clamp instead of issuing an invalid request.
+        var start = Math.Max(requestedStart.ToUnixTimeMilliseconds(), now.AddDays(-7).ToUnixTimeMilliseconds());
+        string? cursor = null;
+        var seenCursors = new HashSet<string>(StringComparer.Ordinal);
+        for (var page = 0; page < 20; page++)
+        {
+            var query = $"category={Category}&settleCoin=USDT&startTime={start}&endTime={end}&limit=100";
+            if (!string.IsNullOrWhiteSpace(cursor))
+                query += "&cursor=" + Uri.EscapeDataString(cursor);
+            var result = await SendAsync(HttpMethod.Get, "/v5/execution/list", query, null, signed: true, ct);
+            if (result["list"] is not JsonArray list)
+                throw new InvalidOperationException("Bybit execution/list returned no list; execution snapshot is incomplete.");
+            foreach (var item in list)
+                if (item is not null) all.Add(item.DeepClone());
+            var next = result["nextPageCursor"]?.GetValue<string>();
+            if (string.IsNullOrWhiteSpace(next)) return all;
+            if (!seenCursors.Add(next))
+                throw new InvalidOperationException("Bybit execution/list repeated a pagination cursor; refusing incomplete execution snapshot.");
+            cursor = next;
+        }
+        throw new InvalidOperationException("Bybit execution/list exceeded the 20-page safety limit; refusing incomplete execution snapshot.");
+    }
+
+    public async Task<JsonArray> GetAllOpenPositionsAsync(CancellationToken ct = default)
+    {
+        var all = new JsonArray();
+        string? cursor = null;
+        var seenCursors = new HashSet<string>(StringComparer.Ordinal);
+        for (var page = 0; page < 20; page++)
+        {
+            var query = "category=linear&settleCoin=USDT&limit=200";
+            if (!string.IsNullOrWhiteSpace(cursor))
+                query += "&cursor=" + Uri.EscapeDataString(cursor);
+            var result = await SendAsync(HttpMethod.Get, "/v5/position/list", query, null, signed: true, ct);
+            if (result["list"] is not JsonArray list)
+                throw new InvalidOperationException("Bybit position/list returned no list; reconciliation snapshot is incomplete.");
+
+            foreach (var item in list)
+                if (item is not null) all.Add(item.DeepClone());
+
+            var next = result["nextPageCursor"]?.GetValue<string>();
+            if (string.IsNullOrWhiteSpace(next)) return all;
+            if (!seenCursors.Add(next))
+                throw new InvalidOperationException("Bybit position/list repeated a pagination cursor; refusing incomplete reconciliation.");
+            cursor = next;
+        }
+        throw new InvalidOperationException("Bybit position/list exceeded the 20-page safety limit; refusing incomplete reconciliation.");
     }
 
     public async Task<InstrumentSpec> GetInstrumentSpecAsync(string symbol, CancellationToken ct = default)
@@ -261,7 +421,7 @@ public sealed class BybitRestClient(BybitOptions options) : IDisposable
 
     public Task<string> PlaceMarketOrderAsync(
         string symbol, string side, decimal quantity,
-        decimal? stopLoss = null, decimal? takeProfit = null, CancellationToken ct = default)
+        decimal? stopLoss = null, decimal? takeProfit = null, CancellationToken ct = default, string? orderLinkId = null)
     {
         var payload = new Dictionary<string, object>
         {
@@ -271,7 +431,7 @@ public sealed class BybitRestClient(BybitOptions options) : IDisposable
             ["orderType"] = "Market",
             ["qty"] = FormatDecimal(quantity),
             ["positionIdx"] = GetPositionIdx(side, reduceOnly: false),
-            ["orderLinkId"] = $"apex-{Guid.NewGuid():N}"
+            ["orderLinkId"] = string.IsNullOrWhiteSpace(orderLinkId) ? $"apex-{Guid.NewGuid():N}" : orderLinkId
         };
         if (stopLoss is > 0) payload["stopLoss"] = FormatDecimal(stopLoss.Value);
         if (takeProfit is > 0) payload["takeProfit"] = FormatDecimal(takeProfit.Value);
@@ -280,7 +440,7 @@ public sealed class BybitRestClient(BybitOptions options) : IDisposable
 
     public Task<string> PlaceLimitOrderAsync(
         string symbol, string side, decimal quantity, decimal price,
-        decimal? stopLoss = null, decimal? takeProfit = null, bool postOnly = true, CancellationToken ct = default)
+        decimal? stopLoss = null, decimal? takeProfit = null, bool postOnly = true, CancellationToken ct = default, string? orderLinkId = null)
     {
         var payload = new Dictionary<string, object>
         {
@@ -292,7 +452,7 @@ public sealed class BybitRestClient(BybitOptions options) : IDisposable
             ["price"] = FormatDecimal(price),
             ["timeInForce"] = postOnly ? "PostOnly" : "GTC",
             ["positionIdx"] = GetPositionIdx(side, reduceOnly: false),
-            ["orderLinkId"] = $"apex-lim-{Guid.NewGuid():N}"
+            ["orderLinkId"] = string.IsNullOrWhiteSpace(orderLinkId) ? $"apex-lim-{Guid.NewGuid():N}" : orderLinkId
         };
         if (stopLoss is > 0) payload["stopLoss"] = FormatDecimal(stopLoss.Value);
         if (takeProfit is > 0) payload["takeProfit"] = FormatDecimal(takeProfit.Value);
@@ -398,7 +558,7 @@ return result["orderId"]?.GetValue<string>() ?? throw new InvalidOperationExcept
 }
 private static decimal ParseDec(JsonNode? node, decimal fallback = 0m)
 {
-var s = node?.GetValue<string>();
+var s = node?.ToString();
 return !string.IsNullOrWhiteSpace(s) && decimal.TryParse(s, NumberStyles.Any, CultureInfo.InvariantCulture, out var val)
 ? val
 : fallback;

@@ -207,3 +207,109 @@
 - НОВЫЙ ДОКУМЕНТ `IMPROVEMENT-PLAN.md` — план повышения прибыльности с формулами: тюнинг Z-Score сеткой Train/Test, матожидание E = p·W − q·L − c и точка безубытка p_be = (L+c)/(W+L), дробный Келли f* = (p·b − q)/b, maker-преимущество по издержкам, ставки по рангам (SS 1.5 / S+ 1.25 / A 1.0 / B 0.5) с проверкой по ранговому разрезу, walk-forward 60/30 с критериями приёмки.
 - Вкладка «Обновления» дополнена карточкой нового интерфейса.
 - Проверки: dotnet build — 0 ошибок (только пре-существующие NU1903); node --check app.js и ui-kernel.js — OK; кросс-сверка 159 ссылок на ID в app.js и 24 в ui-kernel.js ↔ index.html — все найдены; все скрипты внешние (CSP соблюдён: inline-скриптов нет); smoke-тест живого сервера: register/login/state/settings (15 параметров)/control вкл-выкл/plans/trades/profile/budget-reset/paper-test-signal/telegram-link-code/admin users-plans-audit-grant/reveal-403 при неверном пароле/гейты 403 для tier 0 — зелёный; /api/plans после фикса культуры — 6 тарифов; статика раздаётся (/, /app.js, /ui-kernel.js — 200).
+
+
+## Редакционная унификация и техническая корректировка
+- Пользовательские профили переименованы в «Консервативный», «Стандартный», «Расширенный» и «Агрессивный»; описания параметров приведены к нейтральной технической терминологии.
+- Пользовательские названия новых модулей: «Импульсный разворот» и «Постфандинговая реакция». Внутренние типы `SqueezeHunter*` / `FundingSniper*` переименованы в `ImpulseReversal*` / `PostFundingReaction*`.
+- Исправлен расчёт базового объёма импульсного детектора: вместо повторного учёта скользящей суммы на каждом трейде используются завершённые неперекрывающиеся 2-секундные интервалы за минутное окно.
+- Уточнена документация: новые детекторы пока не подключены к полному циклу исполнения ордеров, а менеджер блокировок ещё не охватывает действующую BTC-стратегию и все позиции. LIVE для новых модулей не включать до завершения интеграции и тестирования.
+
+
+## Расширение стратегического контура
+- Добавлен независимый модуль `RangeExpansionStrategy`: поиск сжатого ценового диапазона и пробоя с подтверждением всплеском оборота. Параметры вынесены в `RangeExpansionOptions`; по умолчанию модуль выключен.
+- Координатор получает сделки и направляет их в детекторы импульсного разворота и пробоя диапазона через общий маршрут сигналов.
+- Исправлена обработка funding settlement: сохраняется последний предрасчётный снимок (время события, funding rate и цена), поскольку Bybit может сразу передвинуть `nextFundingTime` на следующий интервал. Сигнал привязывается к сохранённому времени расчёта.
+- Удалён интерфейс пресетов торговых профилей и связанные обработчики. Индивидуальные настройки риска, фильтров и таймфреймов сохранены.
+- В интерфейсе добавлен реестр четырёх модулей с указанием их назначения и текущего ограничения исполнения.
+
+
+## Раунд 19: качество рыночных данных и точность детекторов
+- Исправлена обработка `tickers.{symbol}`: Bybit присылает snapshot + delta, поэтому отсутствующие в delta поля теперь сохраняют предыдущее значение, а не обнуляются. Состояние тикера хранится отдельно по символу и переживает переподключение WebSocket в рамках процесса.
+- Переработан детектор «Импульсный разворот»: сигнал требует подтверждённого 2-секундного движения и агрессивного объёма относительно 30 завершённых 2-секундных интервалов, фиксируется максимум агрессивного потока в 500-мс окнах, проверяется его снижение минимум вдвое, отсутствие обновления экстремума 500–1000 мс и откат от экстремума. Состояние импульса сбрасывается по тайм-ауту, cooldown сохраняется на 5 минут.
+- «Постфандинговая реакция» теперь ограничена top-1/top-2 контрактами с наибольшим абсолютным funding rate среди ликвидных кандидатов, относящихся к одному времени расчёта. Это устраняет ситуацию, когда каждый контракт выше порога мог сформировать сигнал.
+- Параметры трёх новых детекторов вынесены в секцию `Strategies` конфигурации. Все новые модули по умолчанию выключены; диапазоны параметров ограничиваются при старте. Можно переопределять через стандартные переменные окружения вида `Strategies__ImpulseReversalEnabled`.
+- Сигналы новых модулей без подключённого execution handler теперь явно записываются в журнал сканера с пометкой, что автоматическое исполнение не подключено. Блокировка символа не захватывается для неисполняемого сигнала.
+- В `/api/state` добавлен динамический реестр модулей: состояние включения и число обнаруженных сигналов. На странице «Стратегия» статусы теперь отражают фактическую конфигурацию сервера, а не статические подписи.
+- Проверки: `appsettings.json` разобран JSON-парсером; `node --check` для всех JS-файлов — успешно. Сборка C# не запускалась: .NET SDK отсутствует в среде.
+- Ограничения остаются: менеджер блокировок не объединён с позициями всех пользовательских аккаунтов; детекторы не выставляют ордера; Range Expansion не прошёл replay/backtest; UI-переключатели новых модулей пока не подключены. LIVE-торговля этими модулями запрещена.
+
+## Iteration 20 — account-scoped risk reservations
+- Extended `RiskLockManager` to key reservations by account + normalized symbol, preventing unrelated accounts from blocking each other while allowing the execution layer to enforce per-account exclusivity.
+- Added detailed lock snapshots with owner, token, acquisition timestamp and state label for operational diagnostics.
+- Preserved the existing default-account overloads for backward compatibility. The current coordinator still uses the compatibility overload; wiring actual account IDs and persisted Bybit positions remains a required execution integration step.
+- No live order execution was enabled.
+
+## Iteration 21 — conservative Bybit position reconciliation
+- Защищена сверка от потери данных в hedge mode: если Bybit возвращает более одной ненулевой стороны по одному символу, reconciliation останавливается до любых операций восстановления/финализации. Модель локальной позиции пока индексируется только символом и не может корректно представить long+short одновременно; прежнее поведение молча перезаписывало одну сторону другой.
+- Добавлена диагностика расхождений локальной и биржевой позиции по направлению, количеству (>0,5%) и средней цене входа (>0,25%). Событие попадает в лог и уведомление пользователя; одинаковая комбинация расхождений ограничена одним уведомлением в минуту.
+- Расхождения намеренно не исправляются автоматически: изменение локального объёма/стороны/цены без отдельного процесса учёта частичных исполнений может исказить риск, комиссии и PnL.
+- Проверка C# сборки в этой среде недоступна (нет .NET SDK). Перед развёртыванием необходимы build и интеграционный тест на Bybit Demo, включая hedge-mode ответ с двумя сторонами одного символа.
+
+
+## Iteration 21 — Hedge-mode reconciliation guard
+- Reconciliation now validates Bybit `positionIdx` for every non-zero position row.
+- Any non-zero `positionIdx` (hedge leg) halts the entire reconciliation pass before restore/close logic. This applies even when only one hedge leg is currently open; a symbol-only local model cannot safely identify the exchange leg across later order/stop/partial-close operations.
+- Missing or malformed `positionIdx` also halts reconciliation rather than assuming one-way mode.
+- No exchange orders, stops, or local position records are modified by this guard; it logs and notifies the account owner.
+- Full hedge-mode support remains a separate migration: local position keys, persistence, stop management, partial closes, and realized-PnL matching must all carry `(symbol, positionIdx)`.
+
+
+## Iteration 22 — complete Bybit position snapshots
+- Added paginated `GetAllOpenPositionsAsync` for USDT linear positions (`limit=200`, cursor traversal).
+- Reconciliation now consumes the complete snapshot instead of the first page only.
+- Repeated cursors, missing `list`, request errors, and a 20-page safety-limit breach fail closed: the reconciliation exception path logs the error and skips restore/finalize mutations.
+- This prevents a local position omitted from page one from being incorrectly finalized as exchange-closed.
+
+
+## Iteration 23 — active-order recovery audit
+- Added cursor-paginated `GetAllOpenOrdersAsync` for active USDT-linear orders.
+- Live reconciliation now audits active orders with Apex orderLinkId prefixes and warns when an order exists without a recoverable local pending-state.
+- Orders are deliberately not cancelled or modified: a missing in-memory pending signal is not proof that an exchange order is unwanted.
+- Missing lists, repeated cursors, API errors, or pagination limits fail the reconciliation pass closed.
+
+
+## Iteration 21 — durable pending-order intent
+- Added `PendingOrder` persistence for exchange entry orders, including user, symbol, side, type, client order link ID, exchange order ID, requested quantity/price, cumulative execution, average price, mode and lifecycle status.
+- SQLite and PostgreSQL schema patchers create the table and indexes idempotently.
+- Entry order intent is committed before the Bybit request. If persistence fails, the exchange order is not submitted.
+- Entry orders use the persisted client-generated `orderLinkId`; acknowledgements/fill results update the durable record.
+- Reconciliation now matches active Apex orders to persisted intents and refreshes exchange status/execution fields. Unknown active Apex orders remain warnings; no automatic cancellation.
+- Ambiguous submission failures remain in `Submitting` for manual/reconciliation review; no unsafe retry is performed.
+- Not yet implemented: order-history reconciliation for orders that are no longer active, deduplicated execution/fill ledger, and automated restart continuation of partially filled maker entries.
+
+## Iteration 24 — журнал фактических исполнений Bybit
+- Добавлена сущность `ExchangeExecution`: неизменяемая запись факта исполнения с `execId`, `orderId`, `orderLinkId`, символом, стороной, ценой, количеством, комиссией, типом исполнения, maker-флагом и временем.
+- В SQLite/PostgreSQL добавлена таблица `ExchangeExecutions`, уникальный индекс `(UserId, ExecId)` и индекс для поиска исполнений ордера.
+- Добавлен постраничный запрос `/v5/execution/list` за доступное API окно (до 7 дней), с проверкой отсутствующего списка, повторного курсора и лимита страниц.
+- Импорт использует watermark последнего сохранённого исполнения с 5-минутным перекрытием; повторные `execId` пропускаются. Уникальный индекс БД остаётся последней защитой от конкурентной вставки.
+- Если последняя сохранённая запись старше доступного 7-дневного окна, журнал сообщает о невосстановимом автоматически разрыве.
+- Исполнения сохраняются как факты и пока не изменяют позиции, PnL или объём PendingOrder. Это намеренное ограничение до отдельной сверки закрытых/частичных ордеров и тестов.
+- Не компилировалось в этой среде: требуется .NET 10 SDK. Перед DEMO/LIVE требуется сборка и интеграционные тесты на Bybit testnet.
+
+
+## Iteration 21 — execution-to-order reconciliation
+
+- Added a one-way reconciliation pass from immutable `ExchangeExecutions` facts into matching `PendingOrders`.
+- Matching prefers the exchange `OrderId`; it falls back to `OrderLinkId` only when no exchange order id is known.
+- Rebuilds cumulative filled quantity and volume-weighted average execution price from the stored execution ledger.
+- Terminal cancellation/rejection states are preserved; the pass does not create, close, or resize positions and does not submit/cancel exchange orders.
+- Reconciliation also runs when the latest execution poll contains only already-imported records, allowing recovery of stale order aggregates after a prior interrupted run.
+- C# compilation/integration tests remain unverified in this environment because the .NET SDK is unavailable.
+
+
+## Iteration 25 — история ордеров и безопасная сверка частичных исполнений
+- Добавлена постраничная загрузка `/v5/order/history` за доступное 7-дневное окно; статусы Cancelled/Rejected/Deactivated запрашиваются отдельно в пределах 24 часов согласно актуальным ограничениям Bybit.
+- Активные и исторические Apex-ордера сопоставляются с `PendingOrders` по `orderLinkId` с обязательной фильтрацией `TradingMode`. Исторические неизвестные ордера не трактуются как активные и не вызывают ложных предупреждений.
+- Снимки больше не уменьшают `CumExecQty`; устаревший active snapshot не может перезаписать терминальный статус. Исполненный объём и VWAP затем пересчитываются из immutable execution ledger.
+- `ExchangeExecution` теперь изолирован по `TradingMode`: уникальность `execId`, watermark, поиск и агрегация учитывают режим; добавлены upgrade-патчи SQLite/PostgreSQL.
+- Частично исполненный и затем отменённый ордер сохраняет терминальный статус Bybit, а объём/VWAP берутся из фактических исполнений. Позиции не изменяются, ордера не отправляются и не отменяются.
+- Сборка .NET и интеграционные тесты требуют .NET 10 SDK и подключения к Bybit testnet; в текущей среде не подтверждены.
+
+
+## Iteration 22 — эксплуатационная диагностика и изоляция блокировок
+- WebSocket теперь отдельно фиксирует время последней сделки и последнего ticker-события, время успешного подключения, число успешных подключений и последнюю ошибку.
+- `/api/state` отдаёт свежесть trade/ticker потока и сведения о последней ошибке; подсказка индикатора ONLINE/OFFLINE показывает эти данные без изменения интерфейсной компоновки.
+- `RiskLockManager` получил ключ блокировки по тройке account + TradingMode + symbol. Старые совместимые перегрузки изолированы в default/Paper и не должны использоваться как производственный account-aware execution path.
+- Добавлен `tools/validate_release.py` для повторяемых статических проверок и `TESTNET-READINESS.md` с регрессионными сценариями перезапуска, ledger, изоляции, риска и трёх основных стратегий.
+- LIVE не включается; проверка не отправляет и не отменяет биржевые ордера.

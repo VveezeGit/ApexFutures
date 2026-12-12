@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net.WebSockets;
 using System.Text;
@@ -5,7 +6,9 @@ using System.Text.Json;
 
 namespace ApexFutures.Exchange;
 
-public readonly record struct MarketTick(string Symbol, decimal Price, decimal Volume, DateTime Timestamp);
+public readonly record struct MarketTick(string Symbol, decimal Price, decimal Volume, DateTime Timestamp, string Side = "");
+public readonly record struct BybitTicker(string Symbol, decimal LastPrice, decimal Price24hPcnt,
+    decimal FundingRate, long NextFundingTimeMs, decimal Turnover24h, DateTime Timestamp);
 
 public sealed class BybitWebSocketFeed(BybitOptions options, ILogger<BybitWebSocketFeed> logger)
 {
@@ -13,8 +16,18 @@ public sealed class BybitWebSocketFeed(BybitOptions options, ILogger<BybitWebSoc
     private static readonly TimeSpan ReceiveTimeout = TimeSpan.FromSeconds(40);
 
     public bool IsConnected { get; private set; }
+    /// <summary>Last market-data event of any type, in UTC.</summary>
     public DateTime LastTickAt { get; private set; }
+    /// <summary>Last publicTrade event, in UTC. Distinguishes a live socket from a stale trade stream.</summary>
+    public DateTime LastTradeAt { get; private set; }
+    /// <summary>Last ticker snapshot/delta, in UTC.</summary>
+    public DateTime LastTickerAt { get; private set; }
+    public DateTime? LastConnectedAt { get; private set; }
+    public long SuccessfulConnections { get; private set; }
+    public string? LastConnectionError { get; private set; }
     public event Action<MarketTick>? OnTick;
+    public event Action<BybitTicker>? OnTicker;
+    private readonly ConcurrentDictionary<string, BybitTicker> _tickerState = new(StringComparer.OrdinalIgnoreCase);
 
     public async Task RunAsync(CancellationToken ct)
     {
@@ -27,6 +40,9 @@ public sealed class BybitWebSocketFeed(BybitOptions options, ILogger<BybitWebSoc
                 {
                     delay = TimeSpan.FromSeconds(1);
                     IsConnected = true;
+                    LastConnectedAt = DateTime.UtcNow;
+                    SuccessfulConnections++;
+                    LastConnectionError = null;
                 });
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -36,6 +52,7 @@ public sealed class BybitWebSocketFeed(BybitOptions options, ILogger<BybitWebSoc
             catch (Exception ex)
             {
                 IsConnected = false;
+                LastConnectionError = ex.Message.Length > 240 ? ex.Message[..240] : ex.Message;
                 logger.LogWarning("WebSocket: {Message}. Переподключение через {Delay}с", ex.Message, delay.TotalSeconds);
             }
 
@@ -53,7 +70,7 @@ public sealed class BybitWebSocketFeed(BybitOptions options, ILogger<BybitWebSoc
         socket.Options.KeepAliveInterval = PingInterval;
         await socket.ConnectAsync(new Uri(options.PublicWsUrl), ct);
 
-        var topics = options.Symbols.Select(s => $"publicTrade.{s}").ToArray();
+        var topics = options.Symbols.SelectMany(s => new[] { $"publicTrade.{s}", $"tickers.{s}" }).ToArray();
         foreach (var chunk in topics.Chunk(10))
         {
             var sub = JsonSerializer.SerializeToUtf8Bytes(new { op = "subscribe", args = chunk });
@@ -142,12 +159,45 @@ public sealed class BybitWebSocketFeed(BybitOptions options, ILogger<BybitWebSoc
                 return;
 
             var topic = topicProp.GetString();
-            if (topic is null || !topic.StartsWith("publicTrade.", StringComparison.Ordinal))
-                return;
+            if (topic is null || !root.TryGetProperty("data", out var dataProp)) return;
+            if (topic.StartsWith("tickers.", StringComparison.Ordinal))
+            {
+                if (dataProp.ValueKind != JsonValueKind.Object) return;
+                var symbol = topic["tickers.".Length..];
+                var receivedUtc = DateTime.UtcNow;
+                var exchangeUtc = root.TryGetProperty("ts", out var tsProp) &&
+                    long.TryParse(tsProp.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var tsMs)
+                    ? DateTimeOffset.FromUnixTimeMilliseconds(tsMs).UtcDateTime
+                    : receivedUtc;
 
-            if (!root.TryGetProperty("data", out var dataProp) || dataProp.ValueKind != JsonValueKind.Array)
-                return;
+                // Bybit linear tickers are snapshot + delta. Missing properties in a delta
+                // mean "unchanged", not zero; merge them with the last known ticker state.
+                var previous = _tickerState.GetValueOrDefault(symbol);
+                decimal ReadDecimal(string name, decimal current) =>
+                    dataProp.TryGetProperty(name, out var value) &&
+                    decimal.TryParse(value.ToString(), NumberStyles.Any, CultureInfo.InvariantCulture, out var parsed)
+                        ? parsed : current;
+                long ReadLong(string name, long current) =>
+                    dataProp.TryGetProperty(name, out var value) &&
+                    long.TryParse(value.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+                        ? parsed : current;
 
+                var merged = new BybitTicker(
+                    symbol,
+                    ReadDecimal("lastPrice", previous.LastPrice),
+                    ReadDecimal("price24hPcnt", previous.Price24hPcnt),
+                    ReadDecimal("fundingRate", previous.FundingRate),
+                    ReadLong("nextFundingTime", previous.NextFundingTimeMs),
+                    ReadDecimal("turnover24h", previous.Turnover24h),
+                    exchangeUtc);
+                _tickerState[symbol] = merged;
+                LastTickAt = receivedUtc;
+                LastTickerAt = receivedUtc;
+                OnTicker?.Invoke(merged);
+                return;
+            }
+            if (!topic.StartsWith("publicTrade.", StringComparison.Ordinal) || dataProp.ValueKind != JsonValueKind.Array)
+                return;
             var fallbackSymbol = topic["publicTrade.".Length..];
 
             foreach (var trade in dataProp.EnumerateArray())
@@ -166,8 +216,12 @@ public sealed class BybitWebSocketFeed(BybitOptions options, ILogger<BybitWebSoc
                     ? symProp.GetString() ?? fallbackSymbol
                     : fallbackSymbol;
 
+                var side = trade.TryGetProperty("S", out var sideProp) ? sideProp.GetString() ?? "" : "";
+                var time = trade.TryGetProperty("T", out var timeProp) && long.TryParse(timeProp.ToString(), out var ms)
+                    ? DateTimeOffset.FromUnixTimeMilliseconds(ms).UtcDateTime : DateTime.UtcNow;
                 LastTickAt = DateTime.UtcNow;
-                OnTick?.Invoke(new MarketTick(symbol, price, volume, DateTime.UtcNow));
+                LastTradeAt = LastTickAt;
+                OnTick?.Invoke(new MarketTick(symbol, price, volume, time, side));
             }
         }
         catch (Exception ex)

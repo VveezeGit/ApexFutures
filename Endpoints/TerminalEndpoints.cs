@@ -6,6 +6,7 @@ using ApexFutures.Exchange;
 using ApexFutures.Quant;
 using ApexFutures.Services;
 using ApexFutures.Trading;
+using ApexFutures.Strategies;
 using Microsoft.EntityFrameworkCore;
 
 namespace ApexFutures.Endpoints;
@@ -52,6 +53,12 @@ public static class TerminalEndpoints
         BybitWebSocketFeed feed,
         TraderRegistry registry,
         SubscriptionService subs,
+        ImpulseReversalOptions impulseOptions,
+        PostFundingReactionOptions fundingOptions,
+        RangeExpansionOptions rangeOptions,
+        ImpulseReversalStrategy impulseStrategy,
+        PostFundingReactionStrategy fundingStrategy,
+        RangeExpansionStrategy rangeStrategy,
         CancellationToken ct)
     {
         var userId = await ValidateUserIdAsync(principal, db, ct);
@@ -125,6 +132,18 @@ public static class TerminalEndpoints
             node = "SINGAPORE",
             wsConnected = feed.IsConnected,
             lastTickSec,
+            lastTradeSec = feed.LastTradeAt == default ? (double?)null : Math.Max(0, (DateTime.UtcNow - feed.LastTradeAt).TotalSeconds),
+            lastTickerSec = feed.LastTickerAt == default ? (double?)null : Math.Max(0, (DateTime.UtcNow - feed.LastTickerAt).TotalSeconds),
+            wsSuccessfulConnections = feed.SuccessfulConnections,
+            wsLastConnectedAt = feed.LastConnectedAt,
+            wsLastError = feed.LastConnectionError,
+            strategyModules = new[]
+            {
+                new { key = "btcDeviation", name = "Отклонение относительно BTC", enabled = session.IsScannerActive, signals = (long?)null, executionEnabled = true },
+                new { key = "impulseReversal", name = "Импульсный разворот", enabled = impulseOptions.Enabled, signals = (long?)impulseStrategy.Stats.Signals, executionEnabled = false },
+                new { key = "postFundingReaction", name = "Постфандинговая реакция", enabled = fundingOptions.Enabled, signals = (long?)fundingStrategy.Stats.Signals, executionEnabled = false },
+                new { key = "rangeExpansion", name = "Пробой сжатого диапазона", enabled = rangeOptions.Enabled, signals = (long?)rangeStrategy.Stats.Signals, executionEnabled = false }
+            },
             tgBound,
             isAdmin,
             hasAccess,

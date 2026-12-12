@@ -10,6 +10,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<SubscriptionPlan> SubscriptionPlans => Set<SubscriptionPlan>();
     public DbSet<PromoCode> PromoCodes => Set<PromoCode>();
     public DbSet<TradeRecord> Trades => Set<TradeRecord>();
+    public DbSet<PendingOrder> PendingOrders => Set<PendingOrder>();
+    public DbSet<ExchangeExecution> ExchangeExecutions => Set<ExchangeExecution>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<PaymentRequest> PaymentRequests => Set<PaymentRequest>();
 
@@ -28,6 +30,12 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.Entity<TradeRecord>(e =>
         {
             e.HasIndex(t => t.UserId);
+        });
+
+        modelBuilder.Entity<ExchangeExecution>(e =>
+        {
+            e.HasIndex(x => new { x.UserId, x.TradingMode, x.ExecId }).IsUnique();
+            e.HasIndex(x => new { x.UserId, x.TradingMode, x.OrderLinkId, x.ExecutedAt });
         });
 
         modelBuilder.Entity<AuditLog>(e =>

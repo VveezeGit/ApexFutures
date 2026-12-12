@@ -67,6 +67,7 @@ public sealed class TraderService
     private readonly ConcurrentDictionary<string, PendingSignalItem> _pendingSignals = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, DateTime> _lastScannedBarClose = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _symbolLocks = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, DateTime> _positionMismatchNotified = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly object _riskLock = new();
     private DateOnly _currentDay = DateOnly.FromDateTime(DateTime.UtcNow);
@@ -202,7 +203,7 @@ public sealed class TraderService
     public int? PlanDailyCap { get; set; }
     private int DayCap => PlanDailyCap is { } c ? Math.Min(c, _options.MaxTradesPerDay) : _options.MaxTradesPerDay;
 
-    /// <summary>Бесплатный доступ (в т.ч. после окончания подписки): PAPER, только «Осторожная», лимит сделок в день.</summary>
+    /// <summary>Бесплатный доступ (в т.ч. после окончания подписки): PAPER, базовая конфигурация параметров и лимит сделок в день.</summary>
     public void ApplyPlan(bool hasPlus)
     {
         PlanDailyCap = hasPlus ? null : SubscriptionService.FreeDailyTradeLimit;
@@ -1023,29 +1024,36 @@ public sealed class TraderService
             var actualEntry = entryTarget;
             var actualQty = qty;
             var orderId = $"paper-{Guid.NewGuid():N}";
+            var pendingLinkId = UseMakerEntry ? $"apex-lim-{Guid.NewGuid():N}" : $"apex-{Guid.NewGuid():N}";
+            long? pendingOrderRowId = null;
             if (!isPaper)
             {
+                pendingOrderRowId = await CreatePendingOrderIntentAsync(signal.Symbol, signal.Side,
+                    UseMakerEntry ? "Limit" : "Market", pendingLinkId, qty, UseMakerEntry ? entryTarget : 0m, tradeMode, ct);
                 if (UseMakerEntry)
                 {
                     orderId = await _tradeClient!.PlaceLimitOrderAsync(
-                        signal.Symbol, signal.Side, qty, entryTarget, sl, tp, postOnly: true, ct);
+                        signal.Symbol, signal.Side, qty, entryTarget, sl, tp, postOnly: true, ct, pendingLinkId);
                     var filled = await WaitForMakerFillAsync(signal.Symbol, orderId, ct);
                     if (filled.CumQty <= 0)
                     {
+                        await UpdatePendingOrderAsync(pendingOrderRowId, orderId, "CancelledOrUnfilled", 0m, 0m, ct);
                         ScanLogAdd($"❌ {signal.Symbol}: лимитный ордер не исполнен за {MakerTimeoutSeconds}с и отменён — входа нет", ScannerLogCategory.Error, signal.Symbol);
                         return false;
                     }
                     actualQty = spec.FloorQty(filled.CumQty);
                     if (actualQty <= 0) return false;
                     if (filled.AvgPrice > 0) actualEntry = filled.AvgPrice;
+                    await UpdatePendingOrderAsync(pendingOrderRowId, orderId, "PartiallyFilledOrFilled", filled.CumQty, filled.AvgPrice, ct);
                 }
                 else
                 {
                     orderId = await _tradeClient!.PlaceMarketOrderAsync(
-                        signal.Symbol, signal.Side, qty, sl, tp, ct);
+                        signal.Symbol, signal.Side, qty, sl, tp, ct, pendingLinkId);
                     var status = await FetchOrderFillWithRetryAsync(signal.Symbol, orderId, ct);
                     if (status.CumQty > 0) actualQty = status.CumQty;
                     if (status.AvgPrice > 0) actualEntry = status.AvgPrice;
+                    await UpdatePendingOrderAsync(pendingOrderRowId, orderId, status.Status, status.CumQty, status.AvgPrice, ct);
                 }
             }
 
@@ -1345,8 +1353,9 @@ public sealed class TraderService
         try
         {
             _lastReconcileUtc = DateTime.UtcNow;
-            var res = await _tradeClient.GetOpenPositionsAsync(null, ct);
-            if (res["list"] is not JsonArray list) return;
+            // Reconciliation is allowed to infer "closed" only from a complete exchange snapshot.
+            // Fetch every Bybit page; any page/cursor error throws and skips all local mutations.
+            var list = await _tradeClient.GetAllOpenPositionsAsync(ct);
             var exchangeOpen = new Dictionary<string, (string Side, decimal Qty, decimal Entry, decimal Sl, decimal Tp)>(StringComparer.OrdinalIgnoreCase);
             foreach (var item in list)
             {
@@ -1356,11 +1365,89 @@ public sealed class TraderService
                 if (string.IsNullOrWhiteSpace(sym) || string.IsNullOrWhiteSpace(side)) continue;
                 decimal.TryParse(item["size"]?.GetValue<string>(), NumberStyles.Any, CultureInfo.InvariantCulture, out var size);
                 if (size <= 0) continue;
+
+                // The in-memory model is still one-position-per-symbol. A single hedge leg is
+                // also unsafe to manage: the opposite leg may be opened later and legacy order
+                // helpers infer positionIdx from side rather than carrying the exchange leg ID.
+                var positionIdxText = item["positionIdx"]?.ToString();
+                if (!int.TryParse(positionIdxText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var positionIdx))
+                {
+                    var message = $"Сверка остановлена: Bybit не вернул корректный positionIdx для {sym}. Позиция не будет восстановлена или закрыта автоматически.";
+                    _logger.LogError("User {UserId} [{Mode}]: {Message}", UserId, Mode, message);
+                    ScanLogAdd($"❌ {message}", ScannerLogCategory.Error, sym);
+                    Notice(message);
+                    return;
+                }
+                if (positionIdx != 0)
+                {
+                    var message = $"Сверка остановлена: {sym} использует hedge positionIdx={positionIdx}, а модель сопровождения пока поддерживает только one-way mode. Позиция оставлена без автоматических изменений.";
+                    _logger.LogError("User {UserId} [{Mode}]: {Message}", UserId, Mode, message);
+                    ScanLogAdd($"❌ {message}", ScannerLogCategory.Error, sym);
+                    Notice(message);
+                    return;
+                }
                 decimal.TryParse(item["avgPrice"]?.GetValue<string>(), NumberStyles.Any, CultureInfo.InvariantCulture, out var avgPrice);
                 decimal.TryParse(item["stopLoss"]?.GetValue<string>(), NumberStyles.Any, CultureInfo.InvariantCulture, out var sl);
                 decimal.TryParse(item["takeProfit"]?.GetValue<string>(), NumberStyles.Any, CultureInfo.InvariantCulture, out var tp);
-                exchangeOpen[sym] = (side, size, avgPrice, sl, tp);
+                if (!exchangeOpen.TryAdd(sym, (side, size, avgPrice, sl, tp)))
+                {
+                    // The in-memory position model is keyed by symbol and cannot represent hedge-mode
+                    // long+short legs independently. Never continue with a lossy snapshot: doing so
+                    // could incorrectly finalize a still-open local position.
+                    var message = $"Сверка остановлена: Bybit вернул несколько открытых сторон по {sym}. Требуется ручная проверка hedge mode.";
+                    _logger.LogError("User {UserId} [{Mode}]: {Message}", UserId, Mode, message);
+                    ScanLogAdd($"❌ {message}", ScannerLogCategory.Error, sym);
+                    Notice(message);
+                    return;
+                }
             }
+
+            // Reconcile active and recently completed Apex-owned orders. The history endpoint
+            // is advisory: if unavailable, active-order and execution reconciliation still run.
+            var activeOrders = await _tradeClient.GetAllOpenOrdersAsync(ct);
+            JsonArray historicalOrders = new();
+            try
+            {
+                historicalOrders = await _tradeClient.GetRecentOrderHistoryAsync(ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "User {UserId} [{Mode}]: Bybit order history unavailable; using active orders only", UserId, Mode);
+                ScanLogAdd("⚠️ История ордеров Bybit недоступна; выполнена только сверка активных ордеров.", ScannerLogCategory.Scanner);
+            }
+
+            foreach (var order in activeOrders)
+                await ReconcileApexOrderSnapshotAsync(order, isActiveSnapshot: true, ct: ct);
+            foreach (var order in historicalOrders)
+                await ReconcileApexOrderSnapshotAsync(order, isActiveSnapshot: false, ct: ct);
+
+            // Persist exchange executions as immutable facts. The unique (UserId, TradingMode, ExecId)
+            // index makes repeated polling idempotent per account mode; executions never mutate positions.
+            await ImportRecentExecutionsAsync(ct);
+
+            // Report exchange/local drift, but do not silently rewrite quantity, side or entry price.
+            // Position management and PnL accounting must be reconciled explicitly before mutation.
+            foreach (var local in _positions.Values.Where(p => !p.IsPaper))
+            {
+                if (!exchangeOpen.TryGetValue(local.Symbol, out var exchange)) continue;
+                var sideMismatch = !string.Equals(local.Side, exchange.Side, StringComparison.OrdinalIgnoreCase);
+                var qtyMismatch = local.Quantity > 0 && Math.Abs(local.Quantity - exchange.Qty) / local.Quantity > 0.005m;
+                var entryMismatch = local.EntryPrice > 0 && exchange.Entry > 0 &&
+                    Math.Abs(local.EntryPrice - exchange.Entry) / local.EntryPrice > 0.0025m;
+                if (!sideMismatch && !qtyMismatch && !entryMismatch) continue;
+
+                var signature = $"{local.Symbol}:{sideMismatch}:{qtyMismatch}:{entryMismatch}";
+                var now = DateTime.UtcNow;
+                if (_positionMismatchNotified.TryGetValue(signature, out var last) && now - last < TimeSpan.FromMinutes(1))
+                    continue;
+                _positionMismatchNotified[signature] = now;
+                var details = $"расхождение локальной и биржевой позиции {local.Symbol}: " +
+                    $"side {local.Side}/{exchange.Side}, qty {local.Quantity}/{exchange.Qty}, entry {local.EntryPrice}/{exchange.Entry}";
+                _logger.LogWarning("User {UserId} [{Mode}]: {Details}", UserId, Mode, details);
+                ScanLogAdd($"⚠️ Сверка: {details}. Автоматическая коррекция не выполнялась.", ScannerLogCategory.Scanner, local.Symbol);
+                Notice($"Обнаружено расхождение позиции {local.Symbol}; проверьте состояние на Bybit.");
+            }
+
             if (restoreMissing)
             {
                 foreach (var (sym, info) in exchangeOpen)
@@ -1584,6 +1671,254 @@ public sealed class TraderService
         {
             if (item.QueuedAt < cutoff)
                 _pendingSignals.TryRemove(id, out _);
+        }
+    }
+
+    private async Task ReconcileApexOrderSnapshotAsync(JsonNode? order, bool isActiveSnapshot, CancellationToken ct)
+    {
+        if (order is null) return;
+        var orderLinkId = order["orderLinkId"]?.ToString() ?? string.Empty;
+        if (!orderLinkId.StartsWith("apex-", StringComparison.OrdinalIgnoreCase)) return;
+
+        var orderId = order["orderId"]?.ToString();
+        var symbol = order["symbol"]?.ToString() ?? "?";
+        var incomingStatus = order["orderStatus"]?.ToString() ?? "Unknown";
+        var incomingQty = decimal.TryParse(order["cumExecQty"]?.ToString(), NumberStyles.Any,
+            CultureInfo.InvariantCulture, out var parsedQty) ? parsedQty : 0m;
+        var incomingAvg = decimal.TryParse(order["avgPrice"]?.ToString(), NumberStyles.Any,
+            CultureInfo.InvariantCulture, out var parsedAvg) ? parsedAvg : 0m;
+        var recovered = false;
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var pending = await db.PendingOrders.FirstOrDefaultAsync(x =>
+                x.UserId == UserId && x.TradingMode == Mode && x.OrderLinkId == orderLinkId, ct);
+            if (pending is not null)
+            {
+                if (!string.IsNullOrWhiteSpace(orderId)) pending.ExchangeOrderId = orderId;
+
+                // Never let a stale realtime snapshot downgrade a terminal history state.
+                var currentTerminal = IsTerminalOrderStatus(pending.Status);
+                if (!currentTerminal && !string.Equals(incomingStatus, "Unknown", StringComparison.Ordinal))
+                    pending.Status = incomingStatus.Length > 24 ? incomingStatus[..24] : incomingStatus;
+
+                // Cumulative execution is monotonic. The immutable execution ledger will
+                // recalculate weighted average price after import and handles partial-cancelled fills.
+                if (incomingQty > pending.CumExecQty)
+                {
+                    pending.CumExecQty = incomingQty;
+                    if (incomingAvg > 0) pending.AvgPrice = incomingAvg;
+                }
+                else if (pending.CumExecQty == 0 && incomingAvg > 0)
+                {
+                    pending.AvgPrice = incomingAvg;
+                }
+                pending.UpdatedAt = DateTime.UtcNow;
+                await db.SaveChangesAsync(ct);
+                recovered = true;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "User {UserId} [{Mode}]: could not reconcile Apex order {OrderId}", UserId, Mode, orderId);
+        }
+
+        if (recovered || !isActiveSnapshot) return;
+        var message = $"На Bybit найден активный ордер Apex без локальной записи намерения: {symbol}, {incomingStatus}, id={orderId ?? "?"}. Автоматическая отмена не выполнялась.";
+        var signature = $"order:{orderId ?? orderLinkId}";
+        var now = DateTime.UtcNow;
+        if (_positionMismatchNotified.TryGetValue(signature, out var last) && now - last < TimeSpan.FromMinutes(5)) return;
+        _positionMismatchNotified[signature] = now;
+        _logger.LogWarning("User {UserId} [{Mode}]: {Message}", UserId, Mode, message);
+        ScanLogAdd($"⚠️ {message}", ScannerLogCategory.Scanner, symbol);
+        Notice($"Обнаружен активный ордер {symbol}, требующий проверки.");
+    }
+
+    private static bool IsTerminalOrderStatus(string? status) => status is
+        "Cancelled" or "CancelledOrUnfilled" or "PartiallyFilledCanceled" or
+        "PartiallyFilledCancelled" or "Rejected" or "Deactivated" or "Filled";
+
+    private async Task ImportRecentExecutionsAsync(CancellationToken ct)
+    {
+        JsonArray executions;
+        try
+        {
+            using var readScope = _scopeFactory.CreateScope();
+            var readDb = readScope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var latestRecorded = await readDb.ExchangeExecutions
+                .Where(x => x.UserId == UserId && x.TradingMode == Mode)
+                .Select(x => (DateTime?)x.ExecutedAt)
+                .MaxAsync(ct);
+            var requestedFrom = latestRecorded?.AddMinutes(-5) ?? DateTime.UtcNow.AddDays(-7);
+            executions = await _tradeClient!.GetRecentExecutionsAsync(requestedFrom, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "User {UserId}: Bybit execution history could not be read; no execution snapshot was applied", UserId);
+            ScanLogAdd("⚠️ История исполнений Bybit недоступна; импорт исполнений пропущен.", ScannerLogCategory.Scanner);
+            return;
+        }
+
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var inserted = 0;
+        var seenInBatch = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in executions)
+        {
+            if (item is null) continue;
+            var execId = item["execId"]?.ToString();
+            var symbol = item["symbol"]?.ToString();
+            var side = item["side"]?.ToString();
+            if (string.IsNullOrWhiteSpace(execId) || string.IsNullOrWhiteSpace(symbol) || string.IsNullOrWhiteSpace(side))
+                continue;
+            if (!seenInBatch.Add(execId)) continue;
+            if (await db.ExchangeExecutions.AnyAsync(x => x.UserId == UserId && x.TradingMode == Mode && x.ExecId == execId, ct))
+                continue;
+
+            if (!long.TryParse(item["execTime"]?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var execMs)
+                || execMs <= 0) continue;
+            var price = decimal.TryParse(item["execPrice"]?.ToString(), NumberStyles.Any, CultureInfo.InvariantCulture, out var parsedPrice) ? parsedPrice : 0m;
+            var qty = decimal.TryParse(item["execQty"]?.ToString(), NumberStyles.Any, CultureInfo.InvariantCulture, out var parsedQty) ? parsedQty : 0m;
+            var fee = decimal.TryParse(item["execFee"]?.ToString(), NumberStyles.Any, CultureInfo.InvariantCulture, out var parsedFee) ? parsedFee : 0m;
+            if (price <= 0 || qty <= 0) continue;
+
+            db.ExchangeExecutions.Add(new ExchangeExecution
+            {
+                UserId = UserId,
+                TradingMode = Mode,
+                ExecId = execId,
+                OrderId = item["orderId"]?.ToString(),
+                OrderLinkId = item["orderLinkId"]?.ToString(),
+                Symbol = symbol,
+                Side = side,
+                Price = price,
+                Quantity = qty,
+                Fee = fee,
+                ExecType = item["execType"]?.ToString(),
+                IsMaker = bool.TryParse(item["isMaker"]?.ToString(), out var maker) && maker,
+                ExecutedAt = DateTimeOffset.FromUnixTimeMilliseconds(execMs).UtcDateTime,
+                RecordedAt = DateTime.UtcNow
+            });
+            inserted++;
+        }
+
+        if (inserted == 0)
+        {
+            await ReconcilePendingOrdersFromExecutionsAsync(db, ct);
+            return;
+        }
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            _logger.LogInformation("User {UserId}: imported {Count} unique Bybit executions", UserId, inserted);
+            ScanLogAdd($"Импортировано новых исполнений Bybit: {inserted}.", ScannerLogCategory.Scanner);
+            await ReconcilePendingOrdersFromExecutionsAsync(db, ct);
+        }
+        catch (DbUpdateException ex)
+        {
+            // A concurrent reconciliation may have inserted the same execId. The unique index
+            // is authoritative; rollback this batch and retry on the next poll rather than double count.
+            _logger.LogWarning(ex, "User {UserId}: execution import collided with a concurrent poll; batch deferred", UserId);
+            ScanLogAdd("⚠️ Конкурирующий импорт исполнений; повтор будет выполнен при следующей сверке.", ScannerLogCategory.Scanner);
+        }
+    }
+
+    /// <summary>
+    /// Rebuilds the cumulative fill fields from immutable exchange execution facts.
+    /// This is deliberately one-way: it never creates/closes positions or sends exchange orders.
+    /// </summary>
+    private async Task ReconcilePendingOrdersFromExecutionsAsync(AppDbContext db, CancellationToken ct)
+    {
+        try
+        {
+            var pendingOrders = await db.PendingOrders
+                .Where(x => x.UserId == UserId && x.TradingMode == Mode &&
+                            (x.ExchangeOrderId != null || x.OrderLinkId != null))
+                .ToListAsync(ct);
+
+            foreach (var pending in pendingOrders)
+            {
+                var facts = db.ExchangeExecutions.Where(x => x.UserId == UserId && x.TradingMode == Mode);
+                if (!string.IsNullOrWhiteSpace(pending.ExchangeOrderId))
+                    facts = facts.Where(x => x.OrderId == pending.ExchangeOrderId);
+                else
+                    facts = facts.Where(x => x.OrderLinkId == pending.OrderLinkId);
+
+                // Materialize primitive rows before decimal aggregation: SQLite stores decimal
+                // values as TEXT in the legacy schema and provider-side SUM(decimal) is not portable.
+                var fills = await facts.Select(x => new { x.Price, x.Quantity }).ToListAsync(ct);
+                if (fills.Count == 0)
+                    continue;
+
+                var totalQuantity = fills.Sum(x => x.Quantity);
+                var totalNotional = fills.Sum(x => x.Price * x.Quantity);
+                if (totalQuantity <= pending.CumExecQty)
+                    continue;
+
+                pending.CumExecQty = totalQuantity;
+                pending.AvgPrice = totalQuantity > 0 ? totalNotional / totalQuantity : 0m;
+                var terminal = IsTerminalOrderStatus(pending.Status);
+                if (!terminal)
+                    pending.Status = totalQuantity >= pending.Quantity ? "Filled" : "PartiallyFilled";
+                pending.UpdatedAt = DateTime.UtcNow;
+            }
+
+            await db.SaveChangesAsync(ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Order-ledger recovery is advisory and must not interrupt the broader position
+            // reconciliation. Immutable execution rows remain available for the next poll.
+            _logger.LogWarning(ex, "User {UserId}: pending-order fill aggregates could not be rebuilt", UserId);
+            ScanLogAdd("⚠️ Не удалось обновить сводку исполнений ордеров; повтор будет выполнен при следующей сверке.", ScannerLogCategory.Scanner);
+        }
+    }
+
+    private async Task<long?> CreatePendingOrderIntentAsync(string symbol, string side, string orderType,
+        string orderLinkId, decimal quantity, decimal price, TradingMode mode, CancellationToken ct)
+    {
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<ApexFutures.Data.AppDbContext>();
+            var row = new PendingOrder
+            {
+                UserId = UserId, Symbol = symbol, Side = side, OrderType = orderType,
+                OrderLinkId = orderLinkId, Quantity = quantity, Price = price,
+                TradingMode = mode, Status = "Submitting", CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow
+            };
+            db.PendingOrders.Add(row);
+            await db.SaveChangesAsync(ct);
+            return row.Id;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "User {UserId}: не удалось сохранить намерение ордера {Symbol}; отправка ордера отменена", UserId, symbol);
+            throw new InvalidOperationException("Не удалось надёжно сохранить намерение ордера. Отправка на биржу отменена.", ex);
+        }
+    }
+
+    private async Task UpdatePendingOrderAsync(long? rowId, string? exchangeOrderId, string status,
+        decimal cumExecQty, decimal avgPrice, CancellationToken ct)
+    {
+        if (rowId is null) return;
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<ApexFutures.Data.AppDbContext>();
+            var row = await db.PendingOrders.FirstOrDefaultAsync(x => x.Id == rowId.Value && x.UserId == UserId, ct);
+            if (row is null) return;
+            row.ExchangeOrderId = exchangeOrderId;
+            row.Status = status.Length > 24 ? status[..24] : status;
+            row.CumExecQty = cumExecQty;
+            row.AvgPrice = avgPrice;
+            row.UpdatedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync(ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "User {UserId}: не удалось обновить состояние ордера {OrderId}", UserId, rowId);
         }
     }
 

@@ -139,17 +139,6 @@ public static class AdminEndpoints
             }));
         });
 
-        // Lead-Lag: виртуальный тест, только суперпользователь
-        group.MapGet("/leadlag", async (ClaimsPrincipal p, SubscriptionService subs, LeadLagService ll, CancellationToken ct) =>
-            await RequireAsync(p, subs, UserRole.SuperAdmin, ct) is null ? Results.Forbid() : Results.Ok(ll.Status()));
-        group.MapPost("/leadlag/{action}", async (string action, ClaimsPrincipal p, SubscriptionService subs, LeadLagService ll, CancellationToken ct) =>
-        {
-            if (await RequireAsync(p, subs, UserRole.SuperAdmin, ct) is null) return Results.Forbid();
-            if (action == "start") ll.Start(TimeSpan.FromHours(6));
-            else ll.Stop();
-            return Results.Ok(ll.Status());
-        });
-
         // Промокоды: только суперпользователь
         group.MapGet("/promos", async (ClaimsPrincipal p, SubscriptionService subs, CancellationToken ct) =>
         {

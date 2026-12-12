@@ -196,3 +196,61 @@ public class TradeRecord
 
     public int? Confidence { get; set; }
 }
+
+
+/// <summary>Durable exchange-order intent and lifecycle record used for crash recovery.</summary>
+public class PendingOrder
+{
+    [Key]
+    [DatabaseGenerated(DatabaseGeneratedOption.Identity)]
+    public long Id { get; set; }
+    public long UserId { get; set; }
+    [Required, MaxLength(20)]
+    public string Symbol { get; set; } = string.Empty;
+    [Required, MaxLength(8)]
+    public string Side { get; set; } = string.Empty;
+    [Required, MaxLength(12)]
+    public string OrderType { get; set; } = string.Empty;
+    [Required, MaxLength(64)]
+    public string OrderLinkId { get; set; } = string.Empty;
+    [MaxLength(64)]
+    public string? ExchangeOrderId { get; set; }
+    public decimal Quantity { get; set; }
+    public decimal Price { get; set; }
+    public decimal CumExecQty { get; set; }
+    public decimal AvgPrice { get; set; }
+    [Required, MaxLength(24)]
+    public string Status { get; set; } = "Submitting";
+    public TradingMode TradingMode { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+}
+
+
+/// <summary>Immutable exchange execution fact, deduplicated by Bybit execId per user and trading mode.</summary>
+public class ExchangeExecution
+{
+    [Key]
+    [DatabaseGenerated(DatabaseGeneratedOption.Identity)]
+    public long Id { get; set; }
+    public long UserId { get; set; }
+    public TradingMode TradingMode { get; set; } = TradingMode.Paper;
+    [Required, MaxLength(64)]
+    public string ExecId { get; set; } = string.Empty;
+    [MaxLength(64)]
+    public string? OrderId { get; set; }
+    [MaxLength(64)]
+    public string? OrderLinkId { get; set; }
+    [Required, MaxLength(20)]
+    public string Symbol { get; set; } = string.Empty;
+    [Required, MaxLength(8)]
+    public string Side { get; set; } = string.Empty;
+    public decimal Price { get; set; }
+    public decimal Quantity { get; set; }
+    public decimal Fee { get; set; }
+    [MaxLength(24)]
+    public string? ExecType { get; set; }
+    public bool IsMaker { get; set; }
+    public DateTime ExecutedAt { get; set; }
+    public DateTime RecordedAt { get; set; } = DateTime.UtcNow;
+}

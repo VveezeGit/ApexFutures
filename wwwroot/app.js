@@ -65,72 +65,10 @@ try { savedViews = JSON.parse(localStorage.getItem('apex_views') || '[]'); } cat
 
 const MAKER_FEE = 0.0002, TAKER_FEE = 0.00055, SLIP = 0.0001;
 
-const PRESETS = {
-  core:  { tf: '1h + 15m', zEntry: 3.5,  zMax: 4.5, zWindow: 36, btcMoveMax: 0.015, regimeMaxPhi: 0.70, btcTrendMax: 0.04, minRank: 'S+', orderBook: true,  rsi: true,  note: 'Осторожная: реже входит и пропускает слишком резкие скачки цены. Берёт только сильные сигналы.' },
-  core2: { tf: '1h + 15m', zEntry: 3.5,  zMax: 5.5, zWindow: 36, btcMoveMax: 0.015, regimeMaxPhi: 0.70, btcTrendMax: 0.04, minRank: 'S+', orderBook: true,  rsi: true, shortOnly: true,  note: 'Рискованная: берёт и резкие скачки, но только на понижение (Short). Покупки (Long) отключены: в проверке они были в минусе.' },
-  m15:   { tf: '15m + 5m', zEntry: 3.25, zMax: 4.5, zWindow: 48, btcMoveMax: 0.01,  regimeMaxPhi: 0.82, btcTrendMax: 0.03, minRank: 'S+', orderBook: true,  rsi: true,  note: 'ЭКСПЕРИМЕНТ 15m+5m: строгие фильтры против комиссий. Только PAPER.' },
-  m5:    { tf: '5m + 1m',  zEntry: 3.75, zMax: 5.0, zWindow: 60, btcMoveMax: 0.008, regimeMaxPhi: 0.80, btcTrendMax: 0.03, minRank: 'SS', orderBook: true,  rsi: true,  note: 'ЭКСПЕРИМЕНТ 5m+1m: только экстремальные перекосы (ранг SS). Только PAPER.' },
-  safe:  { tf: '1h + 15m', zEntry: 3.0,  zMax: 5.0, zWindow: 48, btcMoveMax: 0.01,  regimeMaxPhi: 0.9,  btcTrendMax: 0.03, minRank: 'S',  orderBook: true,  rsi: true,  note: 'Осторожно: сигналов мало, но они сильнее; BTC-фильтры строже.' },
-  bal:   { tf: '1h + 15m', zEntry: 2.75, zMax: 5.0, zWindow: 48, btcMoveMax: 0.012, regimeMaxPhi: 0.95, btcTrendMax: 0.04, minRank: 'A',  orderBook: true,  rsi: true,  note: 'Баланс: стандартные параметры по умолчанию.' },
-  more:  { tf: '1h + 15m', zEntry: 2.5,  zMax: 7.0, zWindow: 36, btcMoveMax: 0.015, regimeMaxPhi: 0.95, btcTrendMax: 0.04, minRank: 'A',  orderBook: false, rsi: false, note: 'Больше сигналов: порог ниже, стакан и RSI отключены.' }
-};
-
 function getZVal(key) {
   if (state[key] !== undefined && state[key] !== null) return state[key];
   if (state.filters && state.filters[key] !== undefined && state.filters[key] !== null) return state.filters[key];
   return null;
-}
-
-function syncPresetHighlight() {
-  const near = (a, b) => Math.abs(Number(a) - Number(b)) < 0.005;
-  let matchedKey = null;
-  for (const [key, p] of Object.entries(PRESETS)) {
-    const ok =
-      state.timeframePair === p.tf &&
-      near(getZVal('zEntry'), p.zEntry) &&
-      near(getZVal('zMax'), p.zMax) &&
-      Number(getZVal('zWindow')) === Number(p.zWindow) &&
-      near(getZVal('btcMoveMax'), p.btcMoveMax) &&
-      near(getZVal('regimeMaxPhi'), p.regimeMaxPhi) &&
-      near(getZVal('btcTrendMax'), p.btcTrendMax) &&
-      state.minRank === p.minRank &&
-      Boolean(getZVal('shortOnly')) === (p.shortOnly === true) &&
-      Boolean(state.filters?.orderBook) === p.orderBook &&
-      Boolean(state.filters?.rsi) === p.rsi;
-    if (ok) { matchedKey = key; break; }
-  }
-  document.querySelectorAll('[data-preset]').forEach((b) => {
-    b.classList.toggle('active', b.dataset.preset === matchedKey);
-  });
-  const noteEl = el('presetNote');
-  if (noteEl) {
-    noteEl.textContent = matchedKey
-      ? PRESETS[matchedKey].note
-      : '⚙ Индивидуальные настройки (изменены вручную относительно пресетов).';
-  }
-}
-
-function applyPreset(key) {
-  const p = PRESETS[key];
-  if (!p) return;
-  btCancel(); btClear();
-  const patch = {
-    timeframePair: p.tf,
-    zEntry: p.zEntry,
-    zMax: p.zMax,
-    zWindow: p.zWindow,
-    btcMoveMax: p.btcMoveMax,
-    regimeMaxPhi: p.regimeMaxPhi,
-    btcTrendMax: p.btcTrendMax,
-    shortOnly: p.shortOnly === true,
-    minRank: p.minRank,
-    orderBook: p.orderBook,
-    rsi: p.rsi
-  };
-  state.filters = { ...(state.filters || {}), ...patch };
-  Object.assign(state, patch);
-  setSetting(patch, null, 'Стратегия «' + key + '» применена');
-  syncControls();
 }
 
 function markMutation() { lastMutationAt = Date.now(); }
@@ -466,13 +404,41 @@ function setBar(id, pct) {
   e.style.width = p + '%';
 }
 
+function renderStrategyModules() {
+  const modules = Array.isArray(state.strategyModules) ? state.strategyModules : [];
+  const map = {
+    btcDeviation: ['moduleBtcStatus', null],
+    impulseReversal: ['moduleImpulseStatus', 'moduleImpulseCount'],
+    postFundingReaction: ['moduleFundingStatus', 'moduleFundingCount'],
+    rangeExpansion: ['moduleRangeStatus', 'moduleRangeCount']
+  };
+  for (const module of modules) {
+    const ids = map[module.key];
+    if (!ids) continue;
+    const status = el(ids[0]);
+    if (status) {
+      status.textContent = module.key === 'btcDeviation' ? 'ОСНОВНАЯ' : (module.enabled ? 'СБОР СИГНАЛОВ' : 'ВЫКЛЮЧЕН');
+      status.className = 'pill' + (module.key === 'btcDeviation' || module.enabled ? ' green' : '');
+    }
+    const count = ids[1] && el(ids[1]);
+    if (count) count.textContent = Number(module.signals || 0) + ' сигналов';
+  }
+}
+
 function renderState() {
   if (!el('pageTerminal')) return;
+  renderStrategyModules();
   const tMode = curMode();
   const online = !!state.wsConnected;
 
   el('connPill').className = 'pill' + (online ? ' ok' : '');
   el('connText').textContent = online ? 'ONLINE' : 'ОФЛАЙН';
+  const tradeAge = state.lastTradeSec != null && Number.isFinite(Number(state.lastTradeSec)) ? Math.round(Number(state.lastTradeSec)) + 'с' : 'нет данных';
+  const tickerAge = state.lastTickerSec != null && Number.isFinite(Number(state.lastTickerSec)) ? Math.round(Number(state.lastTickerSec)) + 'с' : 'нет данных';
+  const wsDetails = 'Сделки: ' + tradeAge + ' · Тикер: ' + tickerAge +
+    ' · Подключений: ' + Number(state.wsSuccessfulConnections || 0) +
+    (state.wsLastError ? ' · Последняя ошибка: ' + String(state.wsLastError) : '');
+  el('connPill').title = wsDetails;
   el('modePill').textContent = tMode;
   el('modePill').className = 'pill' + (tMode === 'LIVE' ? ' ok' : tMode === 'PAPER' ? ' gold' : '');
   el('tfBadge').textContent = state.timeframePair;
@@ -562,7 +528,7 @@ function renderSignal() {
     hide('sigBody');
     show('sigEmpty');
     el('sigEmptyText').textContent = state.isRunning
-      ? 'Сканер активен: отслеживаю спред ln(Alt/BTC), отклонение Z-Score и импульс BTC по 12 парам...'
+      ? 'Сканер активен: анализируются относительная цена Alt/BTC, отклонение Z-Score и импульс BTC по 12 парам.'
       : 'Сканер остановлен. Нажмите «ЗАПУСТИТЬ СКАНЕР» для поиска точек входа.';
   }
 }
@@ -691,13 +657,10 @@ function applyTierUi() {
   });
   if (!c.live) show('modeLockPlate'); else hide('modeLockPlate');
   ['rankChips', 'filterChips', 'segRisk'].forEach((id) => lockEl(el(id) && el(id).closest('.card'), !c.settings, 'Настройки — с ApexFutures+'));
-  document.querySelectorAll('[data-preset]').forEach((b) => lockEl(b, !(c.presets || []).includes(b.dataset.preset), 'Стратегия недоступна на вашем тарифе'));
   ['zEntrySel', 'zMaxSel', 'zWindowSel'].forEach((id) => lockEl(el(id) && el(id).closest('label'), !c.deep, 'Глубокие настройки — с ApexFutures+'));
   ['btcMoveSel', 'regimeSel', 'btcTrendSel', 'betaSel', 'shortSel'].forEach((id) => lockEl(el(id) && el(id).closest('label'), !c.reversal, 'Фильтры разворота — с ApexFutures+'));
   lockEl(el('segDll') && el('segDll').closest('.card'), !c.dailyLimit, 'Защита от слива за день — с ApexFutures+');
   lockEl(el('calcFrac') && el('calcFrac').closest('.card'), !c.deep, 'Калькулятор частичного фикса — с ApexFutures+');
-  const fullBtn = document.querySelector('#perfSeg [data-perf="full"]');
-  lockEl(fullBtn, !c.fullTheme, 'Полная тема — с ApexFutures+');
   if (!c.fullTheme && !window.__lite) { const lb = document.querySelector('#perfSeg [data-perf="lite"]'); if (lb) lb.click(); }
 }
 
@@ -993,17 +956,9 @@ function btStrategyName(d) {
   const u = d._used || null;
   const tfp = (u && u.pair) || d.timeframePair || state.timeframePair;
   if (!u) return tfp;
-  const near = (a, b) => Math.abs(Number(a) - Number(b)) < 0.006;
-  for (const k of Object.keys(PRESETS)) {
-    const p = PRESETS[k];
-    if (p.tf && p.tf !== u.pair) continue;
-    if (near(p.zEntry, u.zEntry) && near(p.zMax, u.zMax) && Number(p.zWindow) === Number(u.zWindow) && near(p.btcMoveMax, u.btcMoveMax) && near(p.regimeMaxPhi, u.regimeMaxPhi) && near(p.btcTrendMax, u.btcTrendMax) && (p.shortOnly === true) === Boolean(u.shortOnly)) {
-      const b = document.querySelector('[data-preset="' + k + '"]');
-      return (b ? b.textContent.trim() : k) + ' (' + tfp + ')';
-    }
-  }
-  return 'свои настройки (' + tfp + ', |Z| ' + u.zEntry + '–' + u.zMax + ', окно ' + u.zWindow + ', ранг ≥ ' + u.minRank + ')';
+  return 'Индивидуальные параметры (' + tfp + ', |Z| ' + u.zEntry + '–' + u.zMax + ', окно ' + u.zWindow + ', ранг ≥ ' + u.minRank + ')';
 }
+
 async function runBt(resume) {
   resume = resume === true;
   if (btPolling) return;
@@ -1181,7 +1136,6 @@ function syncControls() {
   document.querySelectorAll('#jfChips .chip').forEach((c) => c.classList.toggle('active', c.dataset.jf === journal.filterPnl));
   syncZParams();
   syncRiskControls();
-  syncPresetHighlight();
 }
 
 const Z_PARAM_MAP = { zEntrySel: 'zEntry', zMaxSel: 'zMax', zWindowSel: 'zWindow', btcMoveSel: 'btcMoveMax', regimeSel: 'regimeMaxPhi', btcTrendSel: 'btcTrendMax', betaSel: 'betaAdjust', shortSel: 'shortOnly' };
@@ -1279,7 +1233,7 @@ async function loadProfile() {
 
 const pay = { plan: null, phone: '+7 *** *** ** **', isAdmin: false, pending: null };
 const TIER_PERKS = {
-  'START': 'PAPER и DEMO, только «Осторожная», настройки закрыты',
+  'START': 'PAPER и DEMO, базовый набор настроек',
   'BEGINNER': 'Настройки, реальный счёт, 2 стратегии',
   'STARTUP': 'Все стратегии + полная тема',
   'STARTUP+': '+ защита от слива за день, фильтры разворота (без полной темы)',
@@ -1355,30 +1309,8 @@ async function detectAdmin() {
   admState.isAdmin = r.ok; admState.isSuper = false;
   if (r.ok) { const a = await apiJson('/api/admin/audit?take=1'); admState.isSuper = a.ok; }
   el('adminCard').classList.toggle('hidden', !admState.isAdmin);
-  el('leadlagCard').classList.toggle('hidden', !admState.isSuper);
-  if (admState.isSuper) { el('llBtn').onclick = () => llRefresh(llRunning ? 'stop' : 'start'); llRefresh(); }
   el('admRole').textContent = admState.isSuper ? 'SUPERADMIN' : 'ADMIN';
   if (admState.isAdmin) { await loadAdminPlans(); await loadAdminUsers(); }
-}
-let llRunning = false, llTimer = null;
-async function llRefresh(action) {
-  clearTimeout(llTimer);
-  const r = await apiJson('/api/admin/leadlag' + (action ? '/' + action : ''), action ? {} : undefined);
-  if (!r.ok) { if (llRunning) llTimer = setTimeout(llRefresh, 5000); return; }
-  const d = r.data; llRunning = !!d.running;
-  el('llPill').textContent = llRunning ? 'работает' : 'выключена';
-  el('llBtn').textContent = llRunning ? 'Остановить' : 'Запустить на 6 часов';
-  const line = (k, v) => '<div class="l"><span class="mut">' + esc(k) + '</span><b class="mono">' + esc(v) + '</b></div>';
-  el('llBody').innerHTML = (d.error ? '<div class="note" style="color:var(--neg)">' + esc(d.error) + '</div>' : '') + (d.startedUtc ?
-    line('Данные Binance / Bybit', d.binanceMessages + ' / ' + d.bybitMessages) +
-    line('Задержка от Binance', d.lagMs + ' мс') +
-    d.variants.map((v) => '<div style="margin-top:8px"><b>' + esc(v.name) + '</b></div>' +
-      line('Сигналов / сделок', v.signals + ' / ' + v.trades) +
-      line('Удачных', v.trades ? Math.round(v.wins / v.trades * 100) + '%' : '—') +
-      line('Итог после комиссий', (v.netPct > 0 ? '+' : '') + v.netPct + '%')).join('') +
-    '<div style="margin-top:8px"></div>' +
-    d.last.map((x) => line(x.variant + ' · ' + x.symbol + ' ' + x.side + ' · ' + x.holdMs + ' мс', (x.netPct > 0 ? '+' : '') + x.netPct + '%')).join('') : '');
-  if (llRunning) llTimer = setTimeout(llRefresh, 3000);
 }
 async function loadAdminPlans() {
   const r = await apiJson('/api/admin/plans');
@@ -1571,7 +1503,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   el('riskUsdtInp').addEventListener('keydown', (e) => { if (e.key === 'Enter') saveRisk(); });
   el('modeLockGo').onclick = () => { hide('modeLockPlate'); goTab('profile'); };
 
-  document.querySelectorAll('[data-preset]').forEach((b) => { b.onclick = () => applyPreset(b.dataset.preset); });
   document.querySelectorAll('#tfChips .chip').forEach((c) => c.onclick = () => setSetting({ timeframePair: c.dataset.tf }, { timeframePair: state.timeframePair }, 'ТФ: ' + c.dataset.tf));
   document.querySelectorAll('#rankChips .chip').forEach((c) => c.onclick = () => setSetting({ minRank: c.dataset.r }, { minRank: state.minRank }, 'Ранг: ' + c.dataset.r));
   document.querySelectorAll('#paceChips .chip').forEach((c) => c.onclick = () => setSetting({ baseRiskPct: Number(c.dataset.pct) }, null, null));
@@ -1595,7 +1526,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   el('btnTestSignal').onclick = async () => {
     const { ok, data } = await apiJson('/api/paper/test-signal', {});
     if (!ok) { toast((data && data.error) || 'Не удалось отправить тестовый сигнал'); haptic('error'); return; }
-    toast('Тестовый сигнал отправлен в бота'); refreshState();
+    toast('Тестовый сигнал отправлен в Telegram'); refreshState();
   };
 
   el('sigBody').addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (b) (b.dataset.act === 'accept' ? acceptSignal() : skipSignal()); });
@@ -1689,7 +1620,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   bindZParams();
   bindPromo();
   renderViewsSelect();
-  syncPresetHighlight();
   if (token) showTerminal();
   else await tryTelegramAuth();
 });

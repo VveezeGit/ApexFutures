@@ -200,3 +200,95 @@ E_portfolio = Σ_rank n_rank × f_rank × E_rank / Σ_rank n_rank × f_rank
 8. Запустить walk-forward (§6), записать результат в CHANGES.md; повторять ежемесячно.
 
 Каждый шаг менять по одному и прогонять бэктест: иначе эффект нельзя атрибутировать.
+
+
+## Редакционный стандарт и терминология интерфейса
+
+Пользовательские названия стратегий:
+- **Отклонение относительно BTC** — статистическая стратегия относительной стоимости (BTC Relative Value).
+- **Импульсный разворот** — поиск возврата цены после подтверждённого краткосрочного импульса (Impulse Reversal).
+- **Постфандинговая реакция** — торговля краткосрочной реакцией рынка после расчёта Funding Rate (Post-Funding Reaction).
+
+В интерфейсе используются нейтральные формулировки: «профиль параметров», «историческое моделирование», «журнал сканера», «торговый режим», «результат после комиссий». Сленг, рекламные обещания и антропоморфные описания системы не используются. Названия внутренних классов отражают назначение модулей и не являются обещанием их готовности к LIVE-исполнению.
+
+## Ограничения текущей интеграционной версии
+
+Детекторы импульсного разворота и постфандинговой реакции пока формируют сигналы, но не подключены к полному циклу выставления, подтверждения исполнения и сопровождения ордеров. Общий менеджер блокировок также ещё не охватывает действующую стратегию отклонения относительно BTC и все существующие позиции пользователей. До завершения этих этапов LIVE-исполнение новых стратегий должно оставаться отключённым.
+
+
+## Следующие этапы — продуктовая дорожная карта
+1. Ввести account-scoped `RiskLockManager`: блокировка по идентификатору торгового аккаунта + символу, а не только по тикеру.
+2. Подключить к одному реестру позиции и активные ордера всех трёх основных стратегий; восстанавливать блокировки из Bybit после рестарта.
+3. Реализовать execution adapter для PAPER/DEMO/LIVE с идемпотентными clientOrderId, PostOnly/IOC, cancel/replace и обработкой частичных исполнений.
+4. Добавить независимый менеджер выхода: exchange-side TP/SL, тайм-аут, аварийное закрытие и сверка фактической позиции.
+5. Сделать replay-тесты на исторических `publicTrade`/`tickers` событиях для импульсной, funding и range-expansion стратегий.
+6. Ввести статистику сигналов отдельно от сделок: конверсия сигнала в исполнение, fill ratio, adverse selection, net PnL после комиссий/проскальзывания.
+7. Добавлять новые стратегии только через контракт `IStrategy`/единый coordinator и feature flags; ни одна стратегия не должна самостоятельно выставлять ордера.
+
+### Новая дополнительная стратегия
+`RangeExpansionStrategy` — пробой сжатого диапазона. Сначала используется как независимый сигнал-генератор в тестовом контуре; включение исполнения запрещено до replay-валидации и интеграции общего риск-менеджера.
+
+## Iteration 20 — account-scoped reservation model
+`RiskLockManager` now supports account-scoped reservations (`accountId + symbol`) and detailed snapshots. This is a prerequisite for multi-account execution isolation, not a claim that exchange positions are already reconciled. The current signal coordinator retains a compatibility path using the default account namespace. Before execution rollout, every caller must pass the real account identity and bootstrap locks from open Bybit positions and active orders.
+
+## Iteration 21 — ограничения reconciliation
+- [x] Не допускать продолжения сверки при нескольких открытых сторонах одного символа: текущая модель `Position` не поддерживает hedge-mode legs.
+- [x] Логировать расхождения side/qty/entry между локальным состоянием и Bybit без опасной автоматической коррекции.
+- [ ] Перевести позиционную модель с ключа `Symbol` на ключ `(Symbol, PositionIdx)` и провести миграцию сопровождения, закрытия, UI и БД; только после этого разрешать hedge mode.
+- [ ] Отдельно сверять активные ордера и частичные исполнения, прежде чем синхронизировать локальный объём.
+
+
+## Iteration 21 — безопасная граница hedge mode
+- [x] Сверка проверяет `positionIdx` каждой ненулевой позиции Bybit.
+- [x] При `positionIdx != 0`, отсутствующем или некорректном значении прекращает проход до восстановления и логики закрытия.
+- [ ] Полная поддержка hedge mode: ключ `(Symbol, PositionIdx)` в памяти/БД, перенос всех методов SL/TP/partial close/close и сопоставление closed-PnL по `positionIdx`.
+- Текущий режим сопровождения явно ограничен one-way (`positionIdx=0`); hedge-позиции остаются под управлением биржи и требуют ручного контроля до завершения миграции.
+
+
+## Iteration 22 — полнота снимка позиций
+- [x] Сверка получает все страницы `/v5/position/list` через `nextPageCursor`.
+- [x] Повтор курсора, отсутствие `list`, ошибка запроса или превышение лимита страниц отменяют сверку без локального закрытия позиций.
+- [ ] Добавить тесты пагинации и fault-injection для ошибок API после установки .NET SDK.
+
+
+## Iteration 23 — аудит активных ордеров
+- [x] Постраничное получение активных USDT-linear ордеров Bybit.
+- [x] Поиск активных ордеров с `orderLinkId` префиксом `apex-` и предупреждение при отсутствии локального pending-state.
+- [x] Никакой автоматической отмены: намерение ордера нельзя выводить только из отсутствия сигнала в памяти.
+- [ ] Построить постоянную модель PendingOrder и безопасное восстановление статусов через realtime/history/execution.
+
+
+## Pending-order persistence (Iteration 21)
+Implemented durable pre-submit intent records and active-order matching by `orderLinkId`. Next: query order history for terminal orders, consume execution records with unique `execId`, and resume/cancel partially filled maker orders only after position state and remaining quantity are reconciled. Unknown/ambiguous orders must remain non-actionable.
+
+## Iteration 24 — журнал исполнений
+- [x] Добавлена отдельная таблица `ExchangeExecutions` с уникальностью `(UserId, ExecId)`.
+- [x] Добавлена постраничная загрузка `/v5/execution/list` в пределах доступного 7-дневного окна.
+- [x] Инкрементальный импорт с 5-минутным overlap и дедупликацией по `execId`.
+- [x] Разрыв старше API retention window явно диагностируется; автоматическое заполнение недоступного периода не имитируется.
+- [ ] Сопоставить execution facts с terminal order history, агрегировать cumulative quantity/weighted average price и только затем обновлять PendingOrder.
+- [ ] Добавить тесты повторной доставки, пересечения страниц, конкурентной вставки, пропуска API и частичных исполнений.
+- [ ] Не менять локальные позиции/PnL на основании execution import до отдельного reconciliation-прохода.
+
+
+## Execution ledger reconciliation — iteration 21
+
+The execution ledger is now used to rebuild `PendingOrder.CumExecQty` and `PendingOrder.AvgPrice` from immutable exchange facts. Matching uses `orderId` first and `orderLinkId` as a fallback. This pass is intentionally one-way and does not mutate live positions or issue exchange commands. A later phase must add order-history recovery (including terminal orders), explicit per-mode/account execution scoping, and tested handling of partial fills followed by cancellation before any position-level accounting is enabled.
+
+
+## Iteration 25 — история ордеров и partial-fill/cancel
+- [x] Постраничный `/v5/order/history` в пределах API retention/query windows.
+- [x] Раздельный запрос отменённых/отклонённых/деактивированных ордеров с учётом 24-часового ограничения Bybit.
+- [x] Сопоставление active/history snapshots по `orderLinkId` с изоляцией по TradingMode.
+- [x] Монотонный `CumExecQty` и защита терминальных статусов от stale active snapshots.
+- [x] Изоляция execution ledger и дедупликации по TradingMode.
+- [ ] Добавить unit/integration tests на pagination, repeated cursor, partial-fill-then-cancel, stale snapshot и одновременные Demo/Live execId; выполнить на .NET 10 и Bybit testnet.
+- [ ] Проверить поведение при старых отменённых ордерах за пределами 24-часового окна: Bybit API ограничивает их доступность, восстановление не должно заявляться как полное.
+
+
+---
+
+## Iteration 22 — эксплуатационная готовность
+1. Сверять не только факт подключения WebSocket, но и свежесть отдельно trade- и ticker-потоков; показывать время последнего успешного подключения и последнюю ошибку.
+2. Блокировки стратегии адресовать по `accountId + TradingMode + symbol`. Совместимые вызовы без контекста оставлены только для default/Paper; глобальный `StrategyCoordinator` пока остаётся генератором сигналов без account-aware исполнения.
+3. Использовать `TESTNET-READINESS.md` как обязательный ручной чек-лист. Статические проверки не заменяют сборку, unit/integration tests и soak test.
