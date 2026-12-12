@@ -103,6 +103,30 @@ public sealed class TelegramBotService(
 
     private async Task HandleUpdateAsync(ITelegramBotClient client, Update update, CancellationToken ct)
     {
+        try
+        {
+            await HandleUpdateCoreAsync(client, update, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Telegram update handler failed for update {UpdateId}", update.Id);
+            var chatId = update.Message?.Chat.Id;
+            if (chatId is { } id)
+            {
+                try { await client.SendMessage(id, "Не удалось выполнить команду из-за внутренней ошибки. Попробуйте ещё раз или используйте /help.", cancellationToken: ct); }
+                catch (Exception sendEx) { logger.LogWarning(sendEx, "Could not send Telegram error response"); }
+            }
+            if (update.CallbackQuery is { } callback)
+            {
+                try { await client.AnswerCallbackQuery(callback.Id, "Ошибка выполнения. Попробуйте ещё раз.", showAlert: true, cancellationToken: ct); }
+                catch (Exception answerEx) { logger.LogWarning(answerEx, "Could not answer Telegram callback"); }
+            }
+        }
+    }
+
+    private async Task HandleUpdateCoreAsync(ITelegramBotClient client, Update update, CancellationToken ct)
+    {
         if (update.CallbackQuery is { } cq)
         {
             await HandleCallbackAsync(client, cq, ct);
@@ -163,14 +187,13 @@ public sealed class TelegramBotService(
             return;
         }
 
+        // ReplyKeyboard may return the exact caption or a text variant without emoji.
         var isOpenPositions = cmd is "/positions" or "/pos"
-                              || trimmed.Equals("📊 Открытые позиции", StringComparison.OrdinalIgnoreCase)
-                              || trimmed.Equals("открытые позиции", StringComparison.OrdinalIgnoreCase);
+                              || trimmed.Contains("Открытые позиции", StringComparison.OrdinalIgnoreCase);
         var isDayStats = cmd is "/day" or "/today"
-                         || trimmed.Equals("📈 Статистика за день", StringComparison.OrdinalIgnoreCase)
-                         || trimmed.Equals("статистика за день", StringComparison.OrdinalIgnoreCase);
-        var isStatus = cmd == "/status" || trimmed.Equals("ℹ️ Статус", StringComparison.OrdinalIgnoreCase);
-        var isPanic = cmd == "/panic" || trimmed.Equals("🛑 Паника", StringComparison.OrdinalIgnoreCase);
+                         || trimmed.Contains("Статистика за день", StringComparison.OrdinalIgnoreCase);
+        var isStatus = cmd == "/status" || trimmed.Contains("Статус", StringComparison.OrdinalIgnoreCase);
+        var isPanic = cmd == "/panic" || trimmed.Contains("Паника", StringComparison.OrdinalIgnoreCase);
 
         if (isOpenPositions || isDayStats || isStatus || isPanic || cmd == "/stop")
         {
@@ -254,8 +277,7 @@ public sealed class TelegramBotService(
                              || trimmed.Equals("👑 Статистика", StringComparison.OrdinalIgnoreCase)
                              || trimmed.Equals("статистика", StringComparison.OrdinalIgnoreCase);
         var isCreatePromo = cmd is "/promo" or "/createpromo"
-                              || trimmed.StartsWith("🎟 Создать промокод", StringComparison.OrdinalIgnoreCase)
-                              || trimmed.StartsWith("создать промокод", StringComparison.OrdinalIgnoreCase);
+                              || trimmed.Contains("Создать промокод", StringComparison.OrdinalIgnoreCase);
 
         if (cmd == "/grant" && parts.Length >= 2)
         {

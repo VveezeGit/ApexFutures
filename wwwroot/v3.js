@@ -122,16 +122,27 @@ document.addEventListener('DOMContentLoaded', function () {
 
   /* ---------- главный экран ---------- */
   const page = $('pageTerminal');
-  if (page && $('presetCard') && $('segMode') && $('scanBtn') && $('panicBtn') && !$('modeCard')) {
-    const modeCard = make('div', 'card', '<div class="label" style="margin-bottom:8px">Режим</div>');
-    modeCard.id = 'modeCard';
-    modeCard.append($('segMode'));
-    if ($('modeLockPlate')) modeCard.append($('modeLockPlate'));
+  // The preset card was removed from the current HTML, so it must not be a
+  // prerequisite for rendering the scanner controls. Keep the actual scanner
+  // start/stop button visible on both desktop and mobile by placing it in the
+  // terminal's dedicated action slot.
+  if (page && $('segMode') && $('scanBtn') && $('panicBtn') && !$('scanSlot')) {
+    if (! $('modeCard')) {
+      const modeCard = make('div', 'card', '<div class="label" style="margin-bottom:8px">Режим торговли</div>');
+      modeCard.id = 'modeCard';
+      modeCard.append($('segMode'));
+      if ($('modeLockPlate')) modeCard.append($('modeLockPlate'));
+      modeCard.style.marginBottom = '14px';
+      page.prepend(modeCard);
+    }
     const scanSlot = make('div');
     scanSlot.id = 'scanSlot';
+    scanSlot.setAttribute('aria-label', 'Управление сканером');
     scanSlot.append($('scanBtn'), $('panicBtn'));
-    page.prepend(modeCard, $('presetCard'), scanSlot);
-    modeCard.style.marginBottom = $('presetCard').style.marginBottom = scanSlot.style.marginBottom = '14px';
+    scanSlot.style.marginBottom = '14px';
+    const hero = page.querySelector('.hero');
+    if (hero) hero.after(scanSlot);
+    else page.prepend(scanSlot);
   }
 
   const homeBtn = document.querySelector('.nav-btn[data-tab="terminal"]');
