@@ -118,27 +118,16 @@ public sealed class TelegramBotService(
 
         if (cmd == "/start" || cmd == "/help")
         {
-            var help = "ApexFutures Bot
-
-" +
-                       "/link КОД — привязать Telegram к аккаунту
-" +
-                       "Открытые позиции — список активных позиций
-" +
-                       "Статистика за день — итоги сделок за сегодня (UTC)
-" +
-                       "/stop — остановить сканер
-" +
+            var help = "ApexFutures Bot\n\n" +
+                       "/link КОД — привязать Telegram к аккаунту\n" +
+                       "Открытые позиции — список активных позиций\n" +
+                       "Статистика за день — итоги сделок за сегодня (UTC)\n" +
+                       "/stop — остановить сканер\n" +
                        "/panic — закрыть позиции и остановить сканер";
             if (isSuper)
-                help += "
-
-Суперпользователь:
-" +
-                        "Статистика — общая статистика системы
-" +
-                        "Создать промокод [скидка%] [активаций] — создать промокод на ApexFutures+
-" +
+                help += "\n\nСуперпользователь:\n" +
+                        "Статистика — общая статистика системы\n" +
+                        "Создать промокод [скидка%] [активаций] — создать промокод на ApexFutures+\n" +
                         "/grant логин|tg_id [1|7|30] — выдать ApexFutures+";
 
             await client.SendMessage(msg.Chat.Id, help, replyMarkup: kb, cancellationToken: ct);
@@ -201,9 +190,7 @@ public sealed class TelegramBotService(
                     var lines = positions.Select(p => string.Format(CultureInfo.InvariantCulture,
                         "{0} {1} | Вход: {2} | SL: {3} | TP: {4}",
                         p.Side == "Buy" ? "LONG" : "SHORT", p.Symbol, p.EntryPrice, p.StopLoss, p.TakeProfit));
-                    await client.SendMessage(msg.Chat.Id, "Открытые позиции:
-" + string.Join("
-", lines), replyMarkup: kb, cancellationToken: ct);
+                    await client.SendMessage(msg.Chat.Id, "Открытые позиции:\n" + string.Join("\n", lines), replyMarkup: kb, cancellationToken: ct);
                 }
             }
             else if (isDayStats)
@@ -222,11 +209,7 @@ public sealed class TelegramBotService(
                 var winrate = closed.Count > 0 ? Math.Round(wins * 100.0 / closed.Count, 1) : 0.0;
 
                 var report = string.Format(CultureInfo.InvariantCulture,
-                    "Статистика за день ({0:dd.MM.yyyy} UTC):
-Всего сделок: {1}
-Закрыто: {2}
-Винрейт: {3}%
-PnL: {4:+0.00;-0.00;0.00} USDT",
+                    "Статистика за день ({0:dd.MM.yyyy} UTC):\nВсего сделок: {1}\nЗакрыто: {2}\nВинрейт: {3}%\nPnL: {4:+0.00;-0.00;0.00} USDT",
                     dayStart, dayTrades.Count, closed.Count, winrate, pnl);
                 await client.SendMessage(msg.Chat.Id, report, replyMarkup: kb, cancellationToken: ct);
             }
@@ -238,12 +221,9 @@ PnL: {4:+0.00;-0.00;0.00} USDT",
                 var limitLine = hasPlus
                     ? "Лимит сделок: безлимит (ApexFutures+)"
                     : $"Лимит сделок сегодня: {usedToday}/{SubscriptionService.FreeDailyTradeLimit}";
-                var status = $"Режим: {(session.IsLive ? "LIVE" : "PAPER")}
-" +
-                             $"Сканер: {(session.IsScannerActive ? "работает" : "остановлен")}
-" +
-                             $"Открытых позиций: {positions.Count}
-" +
+                var status = $"Режим: {(session.IsLive ? "LIVE" : "PAPER")}\n" +
+                             $"Сканер: {(session.IsScannerActive ? "работает" : "остановлен")}\n" +
+                             $"Открытых позиций: {positions.Count}\n" +
                              limitLine;
                 await client.SendMessage(msg.Chat.Id, status, replyMarkup: kb, cancellationToken: ct);
             }
@@ -279,7 +259,7 @@ PnL: {4:+0.00;-0.00;0.00} USDT",
             var discount = numericTokens.Count >= 1 ? numericTokens[0] : 20m;
             var uses = numericTokens.Count >= 2 ? Math.Max(1, (int)Math.Round(numericTokens[1])) : 1;
 
-            var (_, message, _) = await subscriptions.CreateGeneratedPromoAsync(discount, uses, 30, ct);
+            var (_, message, _) = await subscriptions.CreateGeneratedPromoAsync(discount, uses, 30, null, ct);
             await client.SendMessage(msg.Chat.Id, message, replyMarkup: kb, cancellationToken: ct);
         }
         else if (isSuperStats)
@@ -293,18 +273,12 @@ PnL: {4:+0.00;-0.00;0.00} USDT",
             var (wipeUsed, wipeRemaining, wipeLocked) = await ResetDataHelper.GetStatusAsync(db, ct);
 
             await client.SendMessage(msg.Chat.Id,
-                $"Статистика суперпользователя:
-" +
-                $"Пользователей: {users.Count}
-" +
-                $"Активных ApexFutures+: {activePlus}
-" +
-                $"Сделок за сегодня: {dayTradesCount}
-" +
-                $"Активных сканеров: {registry.ActiveScanners}
-" +
-                $"Открытых позиций: {registry.OpenPositionsTotal}
-" +
+                $"Статистика суперпользователя:\n" +
+                $"Пользователей: {users.Count}\n" +
+                $"Активных ApexFutures+: {activePlus}\n" +
+                $"Сделок за сегодня: {dayTradesCount}\n" +
+                $"Активных сканеров: {registry.ActiveScanners}\n" +
+                $"Открытых позиций: {registry.OpenPositionsTotal}\n" +
                 $"Стирание данных: {wipeUsed}/{ResetDataHelper.MaxResetUses} (осталось: {wipeRemaining}, {(wipeLocked ? "заблокировано" : "доступно")})",
                 replyMarkup: kb, cancellationToken: ct);
         }
@@ -320,9 +294,7 @@ PnL: {4:+0.00;-0.00;0.00} USDT",
     {
         var side = pos.Side == "Buy" ? "LONG" : "SHORT";
         var text = string.Format(CultureInfo.InvariantCulture,
-            "[{0}] {1} {2} | Ранг {3}
-Вход: {4} | SL: {5} | TP: {6}
-{7}",
+            "[{0}] {1} {2} | Ранг {3}\nВход: {4} | SL: {5} | TP: {6}\n{7}",
             pos.IsPaper ? "PAPER" : "LIVE", side, pos.Symbol, pos.Rank, pos.EntryPrice, pos.StopLoss, pos.TakeProfit, pos.Reason);
         return SendToUserAsync(userId, text, ct, executions: true);
     }
@@ -340,10 +312,7 @@ PnL: {4:+0.00;-0.00;0.00} USDT",
         var s = item.Signal;
         var side = s.Side == "Buy" ? "LONG" : "SHORT";
         var text = string.Format(CultureInfo.InvariantCulture,
-            "Новый сетап | Ранг {0}
-{1} {2}
-Вход: {3} | SL: {4} | TP: {5}
-{6}",
+            "Новый сетап | Ранг {0}\n{1} {2}\nВход: {3} | SL: {4} | TP: {5}\n{6}",
             s.Rank, side, s.Symbol, s.EntryPrice, s.StopLoss, s.TakeProfit, s.Reason);
         decimal risk = 0m;
         try { risk = (await registry.GetAsync(userId, ct)).PreviewRiskUsdt(s.Side, s.Rank); } catch { }
