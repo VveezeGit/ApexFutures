@@ -7,3 +7,6 @@ obj/
 *.db-wal
 CHANGES.md
 IMPROVEMENT-PLAN.md
+# Exclude obsolete files that may remain when updating an existing deployment folder
+Endpoints/StrategyEndpoints.cs
+Services/StrategySettingsService.cs

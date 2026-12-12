@@ -1,0 +1,25 @@
+APEXFUTURES v23.2.4.1 — CLEAN BUILD CONTEXT PATCH
+
+This package is based on v23.2.4. It addresses the reported Docker build errors
+when an older deployment directory is reused and obsolete C# files remain there.
+
+The project in this archive does not contain:
+  Endpoints/StrategyEndpoints.cs
+  Services/StrategySettingsService.cs
+
+The .dockerignore now explicitly excludes those two obsolete paths from the Docker
+build context. This prevents Docker COPY from bringing stale copies into /src.
+
+DEPLOYMENT
+1. Extract apex_finalize/af as the project directory (the directory containing
+   ApexFutures.csproj and Dockerfile).
+2. Build from that exact directory so its .dockerignore is applied:
+      docker build --no-cache -t apexfutures:v23.2.4.1 .
+3. If using a platform that builds from a Git repository, commit the updated
+   .dockerignore and ensure the configured build context is this project directory.
+
+IMPORTANT
+- This is a build-context hygiene fix for the two reported stale-file errors.
+- It does not claim that a full .NET publish was executed here; the .NET SDK is
+  unavailable in the authoring environment.
+- It does not change trading behavior, strategy enablement, credentials, or LIVE settings.
