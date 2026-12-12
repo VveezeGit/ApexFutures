@@ -813,13 +813,18 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
           </div>
 
           <div class="card">
-            <div class="card-head" style="margin-bottom:8px"><h2>Модули стратегий</h2><span class="pill">4 МОДУЛЯ</span></div>
-            <div class="note" style="margin-bottom:10px">Три основных алгоритма и дополнительная стратегия расширения диапазона. Все сигналы должны проходить единый контроль риска и проверку исполнения.</div>
-            <div class="t-row" style="grid-template-columns:1fr auto"><span><b>Отклонение относительно BTC</b><small class="note" style="display:block">Возврат относительной цены к среднему</small></span><span class="pill green" id="moduleBtcStatus">ОСНОВНАЯ</span></div>
-            <div class="t-row" style="grid-template-columns:1fr auto"><span><b>Импульсный разворот</b><small class="note" style="display:block">Разворот после экстремального потока сделок · <span id="moduleImpulseCount">0 сигналов</span></small></span><span class="pill" id="moduleImpulseStatus">ВЫКЛЮЧЕН</span></div>
-            <div class="t-row" style="grid-template-columns:1fr auto"><span><b>Постфандинговая реакция</b><small class="note" style="display:block">Реакция цены после расчёта финансирования · <span id="moduleFundingCount">0 сигналов</span></small></span><span class="pill" id="moduleFundingStatus">ВЫКЛЮЧЕН</span></div>
-            <div class="t-row" style="grid-template-columns:1fr auto"><span><b>Пробой сжатого диапазона</b><small class="note" style="display:block">Пробой консолидации при подтверждении объёмом · <span id="moduleRangeCount">0 сигналов</span></small></span><span class="pill" id="moduleRangeStatus">ВЫКЛЮЧЕН</span></div>
-            <div class="note" style="margin-top:8px">Дополнительные модули управляются конфигурацией сервера и по умолчанию выключены. Они формируют и регистрируют сигналы, но не размещают ордера. Исполнение будет подключено после общей блокировки позиций, ордерного цикла и проверки на Bybit Demo.</div>
+            <div class="card-head" style="margin-bottom:8px"><h2>Стратегии и координатор</h2><span class="pill">4 МОДУЛЯ</span></div>
+            <div class="note" style="margin-bottom:10px">Персональные переключатели стратегий, пресеты, лимиты риска и журнал решений координатора (подтверждаются сервером).</div>
+            <div class="note" id="strategyMsg" style="margin-bottom:8px;color:var(--acc)"></div>
+            <div id="strategyList">
+              <div class="t-row" style="grid-template-columns:1fr auto"><span><b>Отклонение относительно BTC</b><small class="note" style="display:block">Возврат относительной цены к среднему</small></span><span class="pill green" id="moduleBtcStatus">ОСНОВНАЯ</span></div>
+              <div class="t-row" style="grid-template-columns:1fr auto"><span><b>Импульсный разворот</b><small class="note" style="display:block">Разворот после экстремального потока сделок · <span id="moduleImpulseCount">0 сигналов</span></small></span><span class="pill" id="moduleImpulseStatus">ВЫКЛЮЧЕН</span></div>
+              <div class="t-row" style="grid-template-columns:1fr auto"><span><b>Постфандинговая реакция</b><small class="note" style="display:block">Реакция цены после расчёта финансирования · <span id="moduleFundingCount">0 сигналов</span></small></span><span class="pill" id="moduleFundingStatus">ВЫКЛЮЧЕН</span></div>
+              <div class="t-row" style="grid-template-columns:1fr auto"><span><b>Пробой сжатого диапазона</b><small class="note" style="display:block">Пробой консолидации при подтверждении объёмом · <span id="moduleRangeCount">0 сигналов</span></small></span><span class="pill" id="moduleRangeStatus">ВЫКЛЮЧЕН</span></div>
+            </div>
+            <div class="card-head" style="margin:14px 0 8px"><h3 style="margin:0">Решения координатора</h3><span class="pill" id="coordinatorHistoryCount">0</span></div>
+            <div id="strategyJournal" class="note" style="margin-bottom:10px"></div>
+            <div id="coordinatorHistory" class="note" aria-live="polite">Ожидание сигналов стратегий…</div>
           </div>
 
           <div class="card">
@@ -1428,6 +1433,7 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
 <div id="toast"></div>
 <script src="ui-kernel.js"></script>
 <script src="app.js"></script>
+<script src="strategies-ui.js"></script>
 <script src="ui-extra.js"></script>
 <script src="v3.js"></script>
 

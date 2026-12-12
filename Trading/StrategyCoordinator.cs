@@ -8,6 +8,8 @@ namespace ApexFutures.Trading;
 /// Shared market-data strategy host. Produces gated signals; order execution must be routed through
 /// the user's configured trading mode and verified order/position lifecycle before enabling LIVE.
 /// </summary>
+public sealed record CoordinatorHistoryEntry(long Id, DateTime TimestampUtc, string Strategy, string Symbol, string Side, decimal Price, string Status, string Reason);
+
 public sealed class StrategyCoordinator(
     RiskLockManager locks,
     BybitServerClock serverClock,
@@ -18,7 +20,26 @@ public sealed class StrategyCoordinator(
     ILogger<StrategyCoordinator> logger)
 {
     private readonly StrategySignalGate _signalGate = new();
+    private readonly object _historySync = new();
+    private readonly Queue<CoordinatorHistoryEntry> _history = new();
+    private long _historyId;
+    private const int HistoryCapacity = 200;
     public event Action<StrategySignal, string>? OnSignal;
+
+    public IReadOnlyList<CoordinatorHistoryEntry> GetHistory(int limit = 100)
+    {
+        lock (_historySync) return _history.Reverse().Take(Math.Clamp(limit, 1, HistoryCapacity)).ToArray();
+    }
+
+    private void Record(StrategySignal signal, string status, string reason)
+    {
+        lock (_historySync)
+        {
+            _history.Enqueue(new CoordinatorHistoryEntry(++_historyId, DateTime.UtcNow, signal.Strategy.ToString(),
+                signal.Symbol, signal.Side, signal.ReferencePrice, status, reason));
+            while (_history.Count > HistoryCapacity) _history.Dequeue();
+        }
+    }
     public IReadOnlyDictionary<string, string> ActiveLocks => locks.Snapshot();
 
     public void HandleTrade(MarketTick tick)
@@ -46,6 +67,7 @@ public sealed class StrategyCoordinator(
         var nowUtc = serverClock.IsSynced ? serverClock.UtcNow : DateTime.UtcNow;
         if (!_signalGate.TryAccept(signal, nowUtc, out var gateReason))
         {
+            Record(signal, "REJECTED", gateReason);
             scannerLog.AddScanner(signal.Symbol, $"{signal.Strategy}: сигнал {signal.Side} отклонён координатором — {gateReason}");
             logger.LogDebug("Strategy signal rejected by market gate: {Symbol} {Strategy} {Side}: {Reason}",
                 signal.Symbol, signal.Strategy, signal.Side, gateReason);
@@ -56,6 +78,7 @@ public sealed class StrategyCoordinator(
         var handler = OnSignal;
         if (handler is null)
         {
+            Record(signal, "OBSERVED", "Сигнал зарегистрирован; исполнение не подключено");
             var message = $"{signal.Strategy}: обнаружен сигнал {signal.Side} по {signal.Symbol}; автоматическое исполнение не подключено";
             scannerLog.AddScanner(signal.Symbol, message);
             logger.LogWarning(
@@ -68,6 +91,7 @@ public sealed class StrategyCoordinator(
         // trading-mode context. Never fall back to the default Paper lock and never dispatch
         // an executable callback without that context: doing so could bypass account isolation.
         const string contextReason = "execution refused: user/account/trading-mode context is not available";
+        Record(signal, "BLOCKED", contextReason);
         scannerLog.AddScanner(signal.Symbol, $"{signal.Strategy}: сигнал {signal.Side} заблокирован — {contextReason}");
         logger.LogError(
             "Refusing to dispatch strategy signal without account context: {Symbol} {Strategy} {Side}.",

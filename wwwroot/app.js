@@ -435,9 +435,24 @@ function renderStrategyModules() {
   }
 }
 
+function renderCoordinatorHistory() {
+  const host = el('coordinatorHistory');
+  if (!host) return;
+  const rows = Array.isArray(state.coordinatorHistory) ? state.coordinatorHistory : [];
+  const count = el('coordinatorHistoryCount');
+  if (count) count.textContent = String(rows.length);
+  if (!rows.length) { host.textContent = 'Пока нет зарегистрированных сигналов координатора.'; return; }
+  host.innerHTML = rows.slice(0, 40).map(x => {
+    const time = x.timestampUtc ? new Date(x.timestampUtc).toLocaleTimeString('ru-RU') : '—';
+    const status = x.status === 'REJECTED' ? 'ОТКЛОНЁН' : x.status === 'BLOCKED' ? 'ЗАБЛОКИРОВАН' : 'ЗАРЕГИСТРИРОВАН';
+    return '<div class="t-row" style="display:grid;grid-template-columns:1fr auto;gap:8px"><span><b>' + esc(x.strategy) + ' · ' + esc(x.symbol) + ' ' + esc(x.side) + '</b><small class="note" style="display:block">' + esc(x.reason || '') + '</small></span><span class="note" style="text-align:right">' + esc(time) + '<br>' + esc(status) + '</span></div>';
+  }).join('');
+}
+
 function renderState() {
   if (!el('pageTerminal')) return;
   renderStrategyModules();
+  renderCoordinatorHistory();
   const tMode = curMode();
   const online = !!state.wsConnected;
 
@@ -1050,8 +1065,20 @@ async function runBtSweep() {
     const data = await res.json().catch(() => ({}));
     if (ctl.signal.aborted) return;
     if (res.ok && Array.isArray(data)) {
-      box.innerHTML = '<div class="note" style="margin-top:10px">Крупное число — итог за последние 30 дней. Хорошо, когда плюс и раньше, и сейчас.</div>' +
-        data.map(r => `<div class="lock-row" style="margin-top:8px"><div><b>${esc(r.mode)}</b><div class="note">Раньше: ${esc(r.trainTrades)} сд., ${Number(r.trainExpectancyR).toFixed(2)} R в среднем · 30 дней: ${esc(r.testTrades)} сд.</div></div><b class="mono ${r.testTotalR>=0?'pos':'negc'}">${r.testTotalR>=0?'+':''}${Number(r.testTotalR).toFixed(1)}R</b></div>`).join('');
+      box.innerHTML =
+        '<div class="note" style="margin-top:10px">Крупное число — итог за последние 30 дней. Подсвечены варианты с положительным средним R и на Train, и на Test.</div>' +
+        data.map(r => {
+          const bothPos = Number(r.trainExpectancyR) > 0 && Number(r.testExpectancyR) > 0;
+          const border = bothPos ? 'border-color:var(--acc-line);background:var(--acc-soft);' : '';
+          return `<div class="lock-row" style="margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:10px;${border}">
+            <div style="min-width:0;padding-right:8px">
+              <b>${esc(r.mode)}</b> <span class="pill" style="margin-left:4px">R:R 1:${fmt(r.rr, 1)}</span>
+              <div class="note" style="margin-top:4px">Train: <b>${esc(r.trainTrades)}</b> сд. · PF <b>${fmt(r.trainProfitFactor, 2)}</b> · ср. <b>${signed(r.trainExpectancyR, 3)} R</b></div>
+              <div class="note">Test (30д): <b>${esc(r.testTrades)}</b> сд. · PF <b>${fmt(r.testProfitFactor, 2)}</b> · ср. <b>${signed(r.testExpectancyR, 3)} R</b> · DD <b>−${fmt(r.testMaxDrawdownR, 1)} R</b></div>
+            </div>
+            <b class="mono ${Number(r.testTotalR) >= 0 ? 'pos' : 'negc'}" style="font-size:14px;white-space:nowrap">${signed(r.testTotalR, 1)} R</b>
+          </div>`;
+        }).join('');
     } else toast(data.error || 'Ошибка проверки');
   } catch (e) {
     if (!ctl.signal.aborted) toast('Связь прервалась, запустите проверку ещё раз');
@@ -1059,7 +1086,7 @@ async function runBtSweep() {
     if (sweepAbort === ctl) { sweepAbort = null; clearInterval(tm); sw.disabled = false; sw.textContent = SWEEP_LABEL; }
   }
 }
-const SWEEP_LABEL = '🧪 Проверить на свежих данных';
+const SWEEP_LABEL = '🧪 Проверить на свежих данных (Train / Test)';
 
 async function toggleScanner() {
   if (scannerReqInFlight) return;

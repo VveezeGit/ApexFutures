@@ -42,7 +42,7 @@
   }
 
   function select(value, options, onChange) {
-    const s = node('select', { disabled: busy, onchange: () => onChange(s.value) });
+    const s = node('select', { className: 'inp', style: 'width:auto;min-width:160px', disabled: busy, onchange: () => onChange(s.value) });
     for (const [v, label] of options) s.append(node('option', { value: v, textContent: label }));
     s.value = String(value);
     return s;
@@ -73,7 +73,7 @@
     const draft = drafts[item.key] || {};
     for (const p of item.params) {
       const input = node('input', { type: 'number', step: 'any', min: p.min, max: p.max, disabled: busy,
-        value: draft[p.key] ?? p.value, style: 'width:120px' });
+        className: 'inp', value: draft[p.key] ?? p.value, style: 'width:120px' });
       input.oninput = () => { (drafts[item.key] = drafts[item.key] || {})[p.key] = input.value; };
       details.append(node('label', { className: 'row between', style: 'margin-top:6px' },
         node('span', { textContent: p.label }), input));
