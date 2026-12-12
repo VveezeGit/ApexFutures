@@ -302,26 +302,34 @@ public sealed class BybitRestClient(BybitOptions options) : IDisposable
     public async Task<Candle[]> GetCandlesPagedAsync(string symbol, string bybitInterval, int maxBars, CancellationToken ct = default)
     {
         const int PageSize = 1000;
-        maxBars = Math.Max(PageSize, maxBars);
-        var all = new List<Candle>();
-        long? endMs = null;
-        var pagesNeeded = (maxBars + PageSize - 1) / PageSize;
+        // Respect the caller's requested history size. Previously this forced at least
+        // 1,000 bars and could return up to almost twice the requested count.
+        maxBars = Math.Clamp(maxBars, 0, 30_000);
+        if (maxBars == 0) return [];
 
-        for (var page = 0; page < pagesNeeded && !ct.IsCancellationRequested; page++)
+        var all = new List<Candle>(maxBars);
+        long? endMs = null;
+        var remaining = maxBars;
+
+        while (remaining > 0)
         {
-            var query = $"category={Category}&symbol={symbol}&interval={bybitInterval}&limit={PageSize}";
+            ct.ThrowIfCancellationRequested();
+            var pageLimit = Math.Min(PageSize, remaining);
+            var query = $"category={Category}&symbol={symbol}&interval={bybitInterval}&limit={pageLimit}";
             if (endMs.HasValue) query += $"&end={endMs.Value}";
 
             var batch = await GetCandlesRawAsync(query, ct);
             if (batch.Length == 0) break;
 
             all.AddRange(batch);
+            remaining -= batch.Length;
             endMs = ((DateTimeOffset)batch[0].Timestamp).ToUnixTimeMilliseconds();
 
-            if (batch.Length < PageSize) break;
-            if (page < pagesNeeded - 1) await Task.Delay(TimeSpan.FromMilliseconds(120), ct);
+            if (batch.Length < pageLimit || remaining <= 0) break;
+            await Task.Delay(TimeSpan.FromMilliseconds(120), ct);
         }
 
+        ct.ThrowIfCancellationRequested();
         var seen = new HashSet<long>();
         var result = new List<Candle>(all.Count);
         foreach (var c in all.OrderBy(x => x.Timestamp))

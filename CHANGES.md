@@ -1,3 +1,37 @@
+# v23.2.2 — theme-token ownership and release metadata
+
+## Изменено
+- Устранено противоречие в `apex-desk.css`: файл объявлял, что не управляет темой, но повторно задавал базовые `--bg`, `--card`, `--acc` и другие токены. Теперь выбираемыми токенами владеет только `ui-kernel.js`; визуальный слой оставляет только семантические цвета PnL (`--pos`, `--neg`). Это устраняет второй источник значений палитры в CSS cascade.
+- Cache-buster `apex-desk.css` обновлён до `v15.1`.
+- Исправлены `Version`, `AssemblyVersion`, `FileVersion` в `.csproj`: все согласованы на `23.2.2` (ранее ZIP v23.2.1 содержал метаданные сборки 23.2.0).
+- Release validator теперь проверяет согласованность метаданных версии и единственного владельца theme tokens.
+
+## Проверки и ограничения
+- Статический validator, синтаксис JavaScript, структурный HTML и баланс CSS проверены при упаковке; фактические результаты находятся в `VALIDATION-RESULTS.txt`.
+- Это точечное исправление причины конкурирующих CSS-значений, но не доказательство полного устранения пользовательского сброса темы: browser/e2e проверки применения, перезагрузки, навигации и повторного входа не выполнялись.
+- .NET 10 build, C# tests и Bybit Demo не выполнялись: `dotnet` отсутствует в рабочей среде.
+- Пользовательские переключатели, пресеты, account-aware coordinator и полный order lifecycle остаются блокирующими задачами MEGA ROADMAP.
+- `TRADING_ENABLED=false`, `BYBIT_TESTNET=true`; LIVE не включался.
+
+---
+
+# v23.2.1 — точность загрузки исторических свечей (engineering patch; не торговый релиз)
+
+## Изменено
+- `BybitRestClient.GetCandlesPagedAsync` больше не принудительно загружает минимум 1 000 баров, если вызывающая сторона запросила меньше.
+- Последняя страница запрашивает ровно остаток требуемого количества баров; общий размер ограничен 30 000 свечами.
+- Запрос на 0 баров возвращает пустой массив без обращения к Bybit.
+- Отмена запроса теперь явно выбрасывает `OperationCanceledException`, а не может незаметно вернуть неполную историю.
+- Release validator дополнен проверками этих гарантий.
+
+## Проверки и ограничения
+- Статический validator и JavaScript/HTML/CSS smoke checks выполнены.
+- .NET build и runtime-интеграция Bybit не выполнены: .NET SDK отсутствует в рабочей среде.
+- Свечная логика трёх дополнительных стратегий, получение исторического funding rate, пользовательские переключатели и account-aware execution по-прежнему не реализованы полностью. Текущие три дополнительных модуля остаются анализаторами рыночных потоков, а не свечными стратегиями с исполнением.
+- LIVE не активируется; `TRADING_ENABLED=false`, `BYBIT_TESTNET=true`.
+
+---
+
 # v23.2.0 — account-context fail-closed hardening (engineering checkpoint, not a full roadmap release)
 
 ## Изменено
@@ -406,3 +440,11 @@
 - Дополнительные стратегии не подключены к автоматическому исполнению. LIVE не включался.
 
 Подробности: `ROADMAP-STATUS-v23.md`.
+
+## v23.2.3-dev — execution-context hardening (not a final release)
+
+- Added an immutable account-scoped `StrategyExecutionContext` envelope carrying user, account, trading mode, strategy, symbol, direction, UTC creation/expiry, idempotency key and trace ID.
+- Added fail-closed validation for tenant/account/mode, symbol/direction, UTC timestamps, bounded signal lifetime and identifier lengths.
+- Hardened `RiskLockManager` reservation/release inputs against invalid strategy/mode/account/symbol values.
+- No automatic order routing was enabled. `TRADING_ENABLED=false`, `BYBIT_TESTNET=true`; LIVE remains disabled.
+- C# build, automated tests and Bybit Demo integration were not run because .NET SDK/runtime and exchange test credentials are not available in this environment.

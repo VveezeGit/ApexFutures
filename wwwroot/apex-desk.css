@@ -1,12 +1,7 @@
 /* ApexFutures v15 — institutional visual layer.
-   Theme colors are owned by ui-kernel.js. This file styles components but
-   deliberately does not lock CSS custom properties with !important. */
+   ui-kernel.js is the single owner of selectable theme tokens. This file
+   styles components and defines only semantic PnL colors, never theme tokens. */
 :root{
-  --bg:#11151a;--bg2:#191f26;--card:#1b222a;
-  --line:rgba(190,205,220,.12);--line-hi:rgba(190,205,220,.22);
-  --acc:#a7bacd;--acc-soft:rgba(145,170,194,.10);--acc-line:rgba(145,170,194,.28);
-  --acc2:#b7a88e;--acc2-soft:rgba(183,168,142,.10);
-  --text:#e2e7ec;--mut:#929eaa;--glass:#171d24;
   --pos:#79ad91;--neg:#c77d78;
 }
 html,body{background:var(--bg)!important;color:var(--text)!important}

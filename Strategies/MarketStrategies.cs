@@ -28,7 +28,9 @@ public sealed class RiskLockManager
         token = string.Empty;
         var account = Normalize(accountId);
         var normalizedSymbol = NormalizeSymbol(symbol);
-        if (account.Length == 0 || normalizedSymbol.Length == 0 || !Enum.IsDefined(mode)) return false;
+        if (account.Length == 0 || account.Length > 128 || normalizedSymbol.Length == 0 ||
+            normalizedSymbol.Length > 40 || normalizedSymbol.Any(c => !char.IsAsciiLetterOrDigit(c)) ||
+            !Enum.IsDefined(mode) || !Enum.IsDefined(owner)) return false;
 
         token = Guid.NewGuid().ToString("N");
         var key = BuildKey(account, mode, normalizedSymbol);
@@ -50,8 +52,13 @@ public sealed class RiskLockManager
 
     public bool Release(string accountId, TradingMode mode, string symbol, string token)
     {
-        var key = BuildKey(Normalize(accountId), mode, NormalizeSymbol(symbol));
-        if (key.Length == 0 || string.IsNullOrWhiteSpace(token) || !_locks.TryGetValue(key, out var state) || state.Token != token)
+        var account = Normalize(accountId);
+        var normalizedSymbol = NormalizeSymbol(symbol);
+        if (account.Length == 0 || account.Length > 128 || normalizedSymbol.Length == 0 ||
+            normalizedSymbol.Length > 40 || normalizedSymbol.Any(c => !char.IsAsciiLetterOrDigit(c)) || !Enum.IsDefined(mode))
+            return false;
+        var key = BuildKey(account, mode, normalizedSymbol);
+        if (string.IsNullOrWhiteSpace(token) || !_locks.TryGetValue(key, out var state) || state.Token != token)
             return false;
         return ((ICollection<KeyValuePair<string, LockInfo>>)_locks)
             .Remove(new KeyValuePair<string, LockInfo>(key, state));

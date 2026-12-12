@@ -27,9 +27,28 @@ strategy_models = read("Strategies/MarketStrategies.cs")
 feed = read("Exchange/BybitWebSocketFeed.cs")
 terminal = read("Endpoints/TerminalEndpoints.cs")
 program = read("Program.cs")
+project = read("ApexFutures.csproj")
+desk_css = read("wwwroot/apex-desk.css")
+
+require("<Version>23.2.2</Version>" in project and
+        "<AssemblyVersion>23.2.2.0</AssemblyVersion>" in project and
+        "<FileVersion>23.2.2.0</FileVersion>" in project,
+        "Project/package/assembly versions agree on 23.2.2")
+require("--bg:" not in desk_css and "--bg2:" not in desk_css and
+        "--card:" not in desk_css and "--acc:" not in desk_css and
+        "ui-kernel.js is the single owner" in desk_css,
+        "Selectable theme tokens have one CSS/JS owner; visual layer does not reset palette")
+require('apex-desk.css?v=15.1' in read("wwwroot/index.html"),
+        "Theme stylesheet cache-buster updated")
 
 require("GetRecentOrderHistoryAsync" in client and '"/v5/order/history"' in client,
         "Bybit order history endpoint is implemented")
+require("maxBars = Math.Clamp(maxBars, 0, 30_000)" in client and "if (maxBars == 0) return [];" in client,
+        "Paged candle history respects zero and the configured maximum request size")
+require("var pageLimit = Math.Min(PageSize, remaining);" in client and "limit={pageLimit}" in client,
+        "Paged candle history requests only the remaining number of bars")
+require("ct.ThrowIfCancellationRequested();" in client,
+        "Paged candle history does not silently return partial data after cancellation")
 require('"Cancelled,Rejected,Deactivated"' in client,
         "Bybit no-fill terminal statuses are explicitly queried")
 require("ReconcileApexOrderSnapshotAsync(order, isActiveSnapshot: true" in trader and
