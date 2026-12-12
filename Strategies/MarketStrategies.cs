@@ -120,7 +120,7 @@ public sealed class StrategyStats
     public void Signal() => Interlocked.Increment(ref _signals);
 }
 
-public sealed class ImpulseReversalStrategy(ImpulseReversalOptions options)
+public sealed class ImpulseReversalStrategy(ImpulseReversalOptions options, ApexFutures.Services.StrategySettingsService settings)
 {
     private sealed record ImpulseState(int Direction, decimal Extreme, DateTime LastExtremeUtc,
         decimal PeakAggressive500Ms, DateTime StartedUtc);
@@ -133,7 +133,7 @@ public sealed class ImpulseReversalStrategy(ImpulseReversalOptions options)
 
     public StrategySignal? OnTrade(StrategyMarketTrade trade, StrategyTicker? ticker)
     {
-        if (!options.Enabled || ticker is null || trade.Price <= 0 || trade.Quantity <= 0 ||
+        if (!options.Enabled || !settings.IsEnabledForAnyUser(StrategyProfiles.Impulse) || ticker is null || trade.Price <= 0 || trade.Quantity <= 0 ||
             Math.Abs(ticker.Price24hPcnt) >= options.Max24hMovePct / 100m)
             return null;
 
@@ -237,7 +237,7 @@ public sealed class ImpulseReversalStrategy(ImpulseReversalOptions options)
 /// Detects low-range consolidation followed by a volume-confirmed range break.
 /// Signal generation only: execution and position lifecycle are owned by the coordinator/execution layer.
 /// </summary>
-public sealed class RangeExpansionStrategy(RangeExpansionOptions options)
+public sealed class RangeExpansionStrategy(RangeExpansionOptions options, ApexFutures.Services.StrategySettingsService settings)
 {
     private readonly ConcurrentDictionary<string, Queue<StrategyMarketTrade>> _history = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, DateTime> _cooldowns = new(StringComparer.OrdinalIgnoreCase);
@@ -245,7 +245,7 @@ public sealed class RangeExpansionStrategy(RangeExpansionOptions options)
 
     public StrategySignal? OnTrade(StrategyMarketTrade trade, StrategyTicker? ticker)
     {
-        if (!options.Enabled || ticker is null || trade.Price <= 0 || trade.Quantity <= 0 ||
+        if (!options.Enabled || !settings.IsEnabledForAnyUser(StrategyProfiles.Range) || ticker is null || trade.Price <= 0 || trade.Quantity <= 0 ||
             Math.Abs(ticker.Price24hPcnt) >= options.Max24hMovePct / 100m)
             return null;
 
@@ -293,7 +293,7 @@ public sealed class RangeExpansionStrategy(RangeExpansionOptions options)
     }
 }
 
-public sealed class PostFundingReactionStrategy(PostFundingReactionOptions options)
+public sealed class PostFundingReactionStrategy(PostFundingReactionOptions options, ApexFutures.Services.StrategySettingsService settings)
 {
     private sealed record FundingSnapshot(long FundingTimeMs, decimal FundingRate, decimal ReferencePrice);
     private readonly ConcurrentDictionary<string, StrategyTicker> _tickers = new(StringComparer.OrdinalIgnoreCase);
@@ -326,7 +326,7 @@ public sealed class PostFundingReactionStrategy(PostFundingReactionOptions optio
 
     public StrategySignal? OnTickerAfterFunding(StrategyTicker ticker, DateTime serverUtc)
     {
-        if (!options.Enabled || ticker.Turnover24h < options.MinTurnover24h || ticker.LastPrice <= 0) return null;
+        if (!options.Enabled || !settings.IsEnabledForAnyUser(StrategyProfiles.Funding) || ticker.Turnover24h < options.MinTurnover24h || ticker.LastPrice <= 0) return null;
         if (!_snapshots.TryGetValue(ticker.Symbol, out var snapshot)) return null;
         var now = new DateTimeOffset(serverUtc).ToUnixTimeMilliseconds();
         var delta = now - snapshot.FundingTimeMs;

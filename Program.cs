@@ -1,4 +1,4 @@
-﻿using ApexFutures.Strategies;
+using ApexFutures.Strategies;
 using System.Security.Claims;
 using System.Text;
 using System.Threading.RateLimiting;
@@ -157,6 +157,7 @@ builder.Services.AddSingleton(new QuantScalpStrategy(bybitOptions.MaxTradesPerDa
 builder.Services.AddSingleton<BacktestEngine>();
 builder.Services.AddSingleton<SubscriptionService>();
 builder.Services.AddSingleton<ScannerLogService>();
+builder.Services.AddSingleton<StrategySettingsService>();
 builder.Services.AddSingleton<TraderRegistry>();
 builder.Services.AddSingleton<RiskLockManager>();
 bool StrategyFlag(string key, bool fallback = false) =>
@@ -254,6 +255,7 @@ using (var scope = app.Services.CreateScope())
     // Однократное полное стирание старых аккаунтов и подписок (повторно не выполняется).
     await ResetDataHelper.TryResetOnceAsync(db);
     await DbSeeder.SeedAsync(db);
+    scope.ServiceProvider.GetRequiredService<StrategySettingsService>().LoadAll(db);
 }
 
 app.Use(async (ctx, next) =>
@@ -279,6 +281,7 @@ app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 
 app.MapAuthEndpoints().RequireRateLimiting("auth");
 app.MapTerminalEndpoints();
+app.MapStrategyEndpoints();
 app.MapAdminEndpoints();
 app.MapBillingEndpoints();
 
