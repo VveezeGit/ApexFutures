@@ -1131,15 +1131,23 @@ public sealed class TraderService
         return (finalState.CumQty, finalState.AvgPrice);
     }
 
-    private async Task<(decimal CumQty, decimal AvgPrice)> FetchOrderFillWithRetryAsync(string symbol, string orderId, CancellationToken ct)
+    private async Task<(string Status, decimal CumQty, decimal AvgPrice)> FetchOrderFillWithRetryAsync(string symbol, string orderId, CancellationToken ct)
     {
+        var lastStatus = "Unknown";
+        var lastCumQty = 0m;
+        var lastAvgPrice = 0m;
+
         for (var i = 0; i < 3; i++)
         {
             if (i > 0) await Task.Delay(TimeSpan.FromMilliseconds(350), ct);
-            var (_, cum, avg) = await _tradeClient!.GetOrderStatusAsync(symbol, orderId, ct);
-            if (cum > 0 && avg > 0) return (cum, avg);
+            var (status, cum, avg) = await _tradeClient!.GetOrderStatusAsync(symbol, orderId, ct);
+            lastStatus = status;
+            lastCumQty = cum;
+            lastAvgPrice = avg;
+            if (cum > 0 && avg > 0) return (status, cum, avg);
         }
-        return (0m, 0m);
+
+        return (lastStatus, lastCumQty, lastAvgPrice);
     }
 
     private async Task ExecutePartialTakeProfitAsync(Position pos, decimal currentPrice, CancellationToken ct)
