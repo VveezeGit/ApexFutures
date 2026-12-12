@@ -62,6 +62,8 @@
       box.append(node('small', { textContent: 'Основной сканер. Параметры — в профилях сканера.' }));
       return box;
     }
+    if (item.enabled) box.append(node('small', { style: 'display:block;margin-top:4px',
+      textContent: item.status || 'Запускается…' }));
     box.append(node('div', { className: 'row', style: 'gap:8px;flex-wrap:wrap;margin-top:6px' },
       select(item.preset, Object.entries(PRESETS), v => change('/api/strategies/' + item.key, { preset: v })),
       select(item.priority, [[1, 'Приоритет высокий'], [2, 'Приоритет средний'], [3, 'Приоритет низкий']],
@@ -106,7 +108,12 @@
       node('label', { className: 'row between', style: 'margin-top:8px' },
         node('span', { textContent: 'Максимум открытых позиций' }),
         select(data.maxOpenPositions, limits, v => change('/api/risk', { maxOpenPositions: Number(v) }))),
-      node('small', { textContent: 'Открытые позиции и их стопы продолжают работать.' }));
+      node('small', { textContent: 'Открытые позиции и их стопы продолжают работать.' }),
+      node('button', { type: 'button', disabled: busy, className: 'chip' + (data.paperTrade ? ' active' : ''),
+        style: 'display:block;margin-top:8px',
+        textContent: data.paperTrade ? 'Учебные сделки новых стратегий: ВКЛ' : 'Учебные сделки новых стратегий: ВЫКЛ',
+        onclick: () => change('/api/risk', { paperTrade: !data.paperTrade }) }),
+      node('small', { textContent: 'Только PAPER и при запущенном сканере. Считаются в общий дневной лимит сделок и убытка.' }));
   }
 
   function render() {

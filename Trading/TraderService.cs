@@ -557,6 +557,36 @@ public sealed class TraderService
     private volatile bool _btcStrategyEnabled = true;
     public bool BtcStrategyEnabled { get => _btcStrategyEnabled; set => _btcStrategyEnabled = value; }
 
+    /// <summary>Сигнал дополнительной стратегии: только PAPER, через те же лимиты, что и основной сканер.</summary>
+    public async Task<string> TakeStrategySignalAsync(ApexFutures.Strategies.StrategySignal source, string name, CancellationToken ct)
+    {
+        await EnsureStateRestoredAsync(ct);
+        if (Mode != TradingMode.Paper) return "сигнал принят; сделки новых стратегий — только в PAPER";
+        if (!IsScannerActive) return "сигнал принят; сканер остановлен, сделка не открыта";
+
+        var buy = string.Equals(source.Side, "Buy", StringComparison.OrdinalIgnoreCase);
+        var dir = buy ? 1m : -1m;
+        if (_options.UseCorrelationGuard && _positions.Values.Count(p =>
+                string.Equals(p.Side, source.Side, StringComparison.OrdinalIgnoreCase)) >= MaxSameDirectionPositions)
+            return "слишком много позиций в одну сторону";
+
+        var signal = new TradingSignal(source.Symbol, source.Side, source.ReferencePrice,
+            source.ReferencePrice * (1m - dir * source.StopLossPct / 100m),
+            source.ReferencePrice * (1m + dir * source.TakeProfitPct / 100m),
+            60, "A", $"{name} · {source.Reason}", DateTime.UtcNow) { PaperOnly = true };
+
+        if (!IsAutoMode)
+        {
+            var item = new PendingSignalItem(Guid.NewGuid().ToString("N")[..12], signal, DateTime.UtcNow);
+            _pendingSignals[item.Id] = item;
+            OnSignalQueued?.Invoke(UserId, item);
+            return "сигнал ждёт вашего подтверждения";
+        }
+        return await OpenPositionFromSignalAsync(signal, ct)
+            ? "открыта учебная сделка"
+            : "учебная сделка не открыта (причина — в журнале сканера)";
+    }
+
     public async Task ScanAllSymbolsAsync(CancellationToken ct)
     {
         await EnsureStateRestoredAsync(ct);
@@ -1039,6 +1069,8 @@ public sealed class TraderService
 
             var tradeMode = Mode;
             var isPaper = tradeMode == TradingMode.Paper || _tradeClient is null;
+            // Повторная проверка в точке отправки: режим мог смениться, пока сигнал ждал.
+            if (signal.PaperOnly && tradeMode != TradingMode.Paper) return false;
             if (!isPaper)
             {
                 try

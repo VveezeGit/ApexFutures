@@ -123,12 +123,15 @@ public sealed class ImpulseReversalStrategy(ImpulseReversalOptions options)
     private readonly ConcurrentDictionary<string, DateTime> _cooldowns = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, ImpulseState> _impulses = new(StringComparer.OrdinalIgnoreCase);
     public StrategyStats Stats { get; } = new();
+    public long TradesSeen;
+    public decimal BestMovePct;
 
     public StrategySignal? OnTrade(StrategyMarketTrade trade, StrategyTicker? ticker)
     {
         if (!options.Enabled || ticker is null || trade.Price <= 0 || trade.Quantity <= 0 ||
             Math.Abs(ticker.Price24hPcnt) >= options.Max24hMovePct / 100m)
             return null;
+        Interlocked.Increment(ref TradesSeen);
 
         if (_cooldowns.TryGetValue(trade.Symbol, out var until) && until > trade.TimeUtc)
             return null;
@@ -153,6 +156,8 @@ public sealed class ImpulseReversalStrategy(ImpulseReversalOptions options)
 
             var recent = queue.Where(x => (trade.TimeUtc - x.TimeUtc).TotalSeconds <= 2).ToArray();
             if (recent.Length < 3) return null;
+            if (recent[0].Price > 0)
+                BestMovePct = Math.Max(BestMovePct, Math.Abs(trade.Price / recent[0].Price - 1m) * 100m);
 
             if (_impulses.TryGetValue(trade.Symbol, out var staleState) &&
                 (trade.TimeUtc - staleState.StartedUtc).TotalSeconds > 5)
@@ -235,12 +240,15 @@ public sealed class RangeExpansionStrategy(RangeExpansionOptions options)
     private readonly ConcurrentDictionary<string, Queue<StrategyMarketTrade>> _history = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, DateTime> _cooldowns = new(StringComparer.OrdinalIgnoreCase);
     public StrategyStats Stats { get; } = new();
+    public long TradesSeen;
+    public decimal? NarrowestRangePct;
 
     public StrategySignal? OnTrade(StrategyMarketTrade trade, StrategyTicker? ticker)
     {
         if (!options.Enabled || ticker is null || trade.Price <= 0 || trade.Quantity <= 0 ||
             Math.Abs(ticker.Price24hPcnt) >= options.Max24hMovePct / 100m)
             return null;
+        Interlocked.Increment(ref TradesSeen);
 
         var queue = _history.GetOrAdd(trade.Symbol, _ => new Queue<StrategyMarketTrade>());
         lock (queue)
@@ -264,6 +272,7 @@ public sealed class RangeExpansionStrategy(RangeExpansionOptions options)
             var low = window.Min(x => x.Price);
             if (low <= 0) return null;
             var rangePct = (high / low - 1m) * 100m;
+            if (NarrowestRangePct is null || rangePct < NarrowestRangePct) NarrowestRangePct = rangePct;
             if (rangePct > options.MaxRangePct) return null;
 
             var elapsed = Math.Max(1m, (decimal)observedSpan);
@@ -293,6 +302,9 @@ public sealed class PostFundingReactionStrategy(PostFundingReactionOptions optio
     private readonly ConcurrentDictionary<string, long> _fired = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, FundingSnapshot> _snapshots = new(StringComparer.OrdinalIgnoreCase);
     public StrategyStats Stats { get; } = new();
+
+    public decimal MaxFundingSeen() => _tickers.Values.Where(t => t.Turnover24h >= options.MinTurnover24h)
+        .Select(t => Math.Abs(t.FundingRate)).DefaultIfEmpty(0m).Max();
 
     public void OnTicker(StrategyTicker ticker)
     {

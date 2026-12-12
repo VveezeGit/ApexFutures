@@ -19,7 +19,7 @@ public static class StrategyEndpoints
             var userId = await UserIdAsync(principal, db, ct);
             if (userId <= 0) return Results.Unauthorized();
             var plus = await subs.GetTierAsync(userId, ct) >= SubscriptionService.TierPlus;
-            return Results.Ok(View(settings.Get(userId), coordinator.Decisions(userId), plus));
+            return Results.Ok(View(settings.Get(userId), coordinator, userId, plus));
         });
 
         api.MapPost("/{key}", async (string key, StrategyChange change, ClaimsPrincipal principal, AppDbContext db,
@@ -32,7 +32,7 @@ public static class StrategyEndpoints
                 return Results.Json(new { error = "Пресеты и параметры доступны с ApexFutures+" }, statusCode: 403);
             var result = await settings.UpdateAsync(userId, key, change, ct);
             return result.Status == 200
-                ? Results.Ok(View(result.Set, coordinator.Decisions(userId), plus))
+                ? Results.Ok(View(result.Set, coordinator, userId, plus))
                 : Results.Json(new { error = result.Error }, statusCode: result.Status);
         });
 
@@ -44,15 +44,16 @@ public static class StrategyEndpoints
             var plus = await subs.GetTierAsync(userId, ct) >= SubscriptionService.TierPlus;
             var result = await settings.UpdateRiskAsync(userId, change, ct);
             return result.Status == 200
-                ? Results.Ok(View(result.Set, coordinator.Decisions(userId), plus))
+                ? Results.Ok(View(result.Set, coordinator, userId, plus))
                 : Results.Json(new { error = result.Error }, statusCode: result.Status);
         }).RequireAuthorization();
     }
 
-    private static object View(UserStrategySet set, IReadOnlyList<StrategyDecision> decisions, bool canCustomize) => new
+    private static object View(UserStrategySet set, StrategyCoordinator coordinator, long userId, bool canCustomize) => new
     {
         revision = set.Revision,
         canCustomize,
+        paperTrade = set.PaperTrade,
         stopNewEntries = set.StopNewEntries,
         maxOpenPositions = set.MaxOpenPositions,
         strategies = StrategyProfiles.Specs.Select(pair =>
@@ -65,14 +66,15 @@ public static class StrategyEndpoints
                 enabled = item.Enabled,
                 preset = item.Preset,
                 priority = item.Priority,
-                executionEnabled = pair.Key == StrategyProfiles.Btc,
+                status = coordinator.Status(userId, pair.Key),
+                executionEnabled = pair.Key == StrategyProfiles.Btc || set.PaperTrade,
                 @params = pair.Value.Select(s => new
                 {
                     key = s.Key, label = s.Label, min = s.Min, max = s.Max, value = item.Params[s.Key]
                 })
             };
         }),
-        decisions = decisions.Take(20)
+        decisions = coordinator.Decisions(userId).Take(20)
     };
 
     private static async Task<long> UserIdAsync(ClaimsPrincipal p, AppDbContext db, CancellationToken ct)

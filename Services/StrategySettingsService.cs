@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 namespace ApexFutures.Services;
 
 public sealed record StrategyChange(bool? Enabled, string? Preset, Dictionary<string, decimal>? Params, int? Priority, long? Revision);
-public sealed record RiskChange(bool? StopNewEntries, int? MaxOpenPositions, long? Revision);
+public sealed record RiskChange(bool? StopNewEntries, int? MaxOpenPositions, long? Revision, bool? PaperTrade = null);
 public sealed record StrategyUpdateResult(int Status, string? Error, UserStrategySet Set);
 
 /// <summary>Персональные настройки стратегий: БД — источник истины, кэш — для горячего пути.</summary>
@@ -125,13 +125,14 @@ public sealed class StrategySettingsService(IServiceScopeFactory scopeFactory, I
                 return new(400, "Лимит позиций: от 0 до 20", set);
 
             set.StopNewEntries = change.StopNewEntries ?? set.StopNewEntries;
+            set.PaperTrade = change.PaperTrade ?? set.PaperTrade;
             set.MaxOpenPositions = change.MaxOpenPositions ?? set.MaxOpenPositions;
             set.Revision++;
             row.StrategyJson = JsonSerializer.Serialize(set, Json);
             db.AuditLogs.Add(new AuditLog
             {
                 ActorUserId = userId, TargetUserId = userId, Action = "risk.update",
-                Details = $"stopNewEntries={set.StopNewEntries}, maxOpenPositions={set.MaxOpenPositions}"
+                Details = $"paperTrade={set.PaperTrade}, stopNewEntries={set.StopNewEntries}, maxOpenPositions={set.MaxOpenPositions}"
             });
             await db.SaveChangesAsync(ct);
             _cache[userId] = set;

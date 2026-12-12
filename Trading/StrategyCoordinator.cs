@@ -20,6 +20,7 @@ public sealed class StrategyCoordinator
     {
         public required Func<StrategyMarketTrade, StrategyTicker?, StrategySignal?> OnTrade { get; init; }
         public required Func<StrategyTicker, DateTime?, StrategySignal?> OnTicker { get; init; }
+        public required Func<string> Status { get; init; }
         public (long UserId, int Priority)[] Users { get; set; } = [];
     }
 
@@ -52,6 +53,13 @@ public sealed class StrategyCoordinator
 
     public IReadOnlyList<StrategyDecision> Decisions(long userId) =>
         _journal.TryGetValue(userId, out var queue) ? queue.Reverse().ToArray() : [];
+
+    public string? Status(long userId, string key)
+    {
+        lock (_rebuild)
+            return _runners.FirstOrDefault(r => r.Key.StartsWith(key + "|", StringComparison.Ordinal) &&
+                r.Value.Users.Any(u => u.UserId == userId)).Value?.Status();
+    }
 
     private void Rebuild()
     {
@@ -90,7 +98,11 @@ public sealed class StrategyCoordinator
                     Enabled = true, ImpulsePct = p["impulsePct"], VolumeMultiplier = p["volumeMultiplier"],
                     Max24hMovePct = p["max24hMovePct"], TakeProfitPct = p["takeProfitPct"], StopLossPct = p["stopLossPct"]
                 });
-                return new Runner { OnTrade = impulse.OnTrade, OnTicker = (_, _) => null };
+                return new Runner
+                {
+                    OnTrade = impulse.OnTrade, OnTicker = (_, _) => null,
+                    Status = () => $"Обработано сделок рынка: {impulse.TradesSeen}. Самый резкий рывок за 2 сек: {impulse.BestMovePct:F2}% (нужно {p["impulsePct"]}%). Сигналов: {impulse.Stats.Signals}."
+                };
             case StrategyProfiles.Range:
                 var range = new RangeExpansionStrategy(new RangeExpansionOptions
                 {
@@ -101,7 +113,11 @@ public sealed class StrategyCoordinator
                     StopLossPct = p["stopLossPct"], Max24hMovePct = p["max24hMovePct"],
                     CooldownMinutes = (int)p["cooldownMinutes"]
                 });
-                return new Runner { OnTrade = range.OnTrade, OnTicker = (_, _) => null };
+                return new Runner
+                {
+                    OnTrade = range.OnTrade, OnTicker = (_, _) => null,
+                    Status = () => $"Обработано сделок рынка: {range.TradesSeen}. Самый узкий коридор: {(range.NarrowestRangePct is { } w ? w.ToString("F2") + "%" : "ещё копится")} (нужно не шире {p["maxRangePct"]}%). Сигналов: {range.Stats.Signals}."
+                };
             case StrategyProfiles.Funding:
                 var funding = new PostFundingReactionStrategy(new PostFundingReactionOptions
                 {
@@ -110,6 +126,7 @@ public sealed class StrategyCoordinator
                 });
                 return new Runner
                 {
+                    Status = () => $"Самый большой фандинг сейчас: {funding.MaxFundingSeen():P3} (нужно {p["fundingThreshold"]:P3}). Проверяется только в момент расчёта фандинга. Сигналов: {funding.Stats.Signals}.",
                     OnTrade = (_, _) => null,
                     OnTicker = (ticker, serverUtc) =>
                     {
@@ -181,7 +198,11 @@ public sealed class StrategyCoordinator
                 else
                 {
                     allowed = _signalGate.TryAccept(signal, now, out var gateReason, $"{userId}:{mode}");
-                    reason = allowed ? "допущен; ордер не создан — исполнение не подключено" : gateReason;
+                    reason = gateReason;
+                    if (allowed && !set.PaperTrade)
+                        reason = "сигнал принят; учебные сделки выключены";
+                    else if (allowed)
+                        reason = await session.TakeStrategySignalAsync(signal, StrategyProfiles.Names[key], CancellationToken.None);
                 }
 
                 var queue = _journal.GetOrAdd(userId, _ => new ConcurrentQueue<StrategyDecision>());

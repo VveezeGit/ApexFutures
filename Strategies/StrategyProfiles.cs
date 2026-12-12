@@ -16,6 +16,8 @@ public sealed class UserStrategySet
     public int Version { get; set; } = 1;
     public long Revision { get; set; }
     public bool StopNewEntries { get; set; }
+    /// <summary>Открывать по сигналам новых стратегий учебные (PAPER) сделки.</summary>
+    public bool PaperTrade { get; set; } = true;
     /// <summary>0 — без дополнительного лимита.</summary>
     public int MaxOpenPositions { get; set; }
     public Dictionary<string, UserStrategy> Strategies { get; set; } = new();
@@ -91,6 +93,7 @@ public static class StrategyProfiles
         {
             Revision = set.Revision,
             StopNewEntries = set.StopNewEntries,
+            PaperTrade = set.PaperTrade,
             MaxOpenPositions = Math.Clamp(set.MaxOpenPositions, 0, 20)
         };
         foreach (var (key, specs) in Specs)

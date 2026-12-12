@@ -815,7 +815,7 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
 
           <div class="card">
             <div class="card-head" style="margin-bottom:8px"><h2>Модули стратегий</h2><span class="pill">4 МОДУЛЯ</span></div>
-            <div class="note" style="margin-bottom:10px">Настройки сохраняются для вашего аккаунта. Дополнительные стратегии только анализируют рынок и пишут решения в журнал: ордера они не создают.</div>
+            <div class="note" style="margin-bottom:10px">Настройки сохраняются для вашего аккаунта. Три дополнительные стратегии работают по живому рынку (в бэктест не входят) и открывают только учебные сделки PAPER.</div>
             <div id="strategyList" class="note">Загрузка…</div>
             <div class="note" id="strategyMsg" role="status" style="margin-top:8px"></div>
             <div id="strategyJournal" class="note" style="margin-top:8px"></div>
@@ -1213,6 +1213,14 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
           </div>
           <div class="note" style="margin-bottom:12px">Новые задачи и результаты по MEGA ROADMAP. Статус «готово» будет выставляться только после реализации и фактической проверки.</div>
           <div class="ver-card latest">
+            <div class="row between"><b>v26.0 — Три новые стратегии открывают учебные сделки</b><span class="pill gold">Ждёт проверки</span></div>
+            <ul class="ver-list">
+              <li>Сигналы новых стратегий открывают сделки на учебном счёте PAPER со своими стопом и целью.</li>
+              <li>У каждой стратегии видно, что она сейчас видит на рынке и сколько не хватает до сигнала.</li>
+              <li>DEMO и LIVE новые стратегии не используют. В бэктест они не входят.</li>
+            </ul>
+          </div>
+          <div class="ver-card latest">
             <div class="row between"><b>v25.0 — Защита входов, стоп-кнопка, выгрузка сделок</b><span class="pill gold">Ждёт сборки</span></div>
             <ul class="ver-list">
               <li>Кнопка «Остановить новые входы» и лимит открытых позиций.</li>
@@ -1447,7 +1455,7 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
 <script src="ui-kernel.js"></script>
 <script src="app.js"></script>
 <script src="ui-extra.js"></script>
-<script src="strategies-ui.js?v=25.0"></script>
+<script src="strategies-ui.js?v=26.0"></script>
 <script src="v3.js"></script>
 
 
