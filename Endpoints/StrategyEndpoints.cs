@@ -59,12 +59,14 @@ public static class StrategyEndpoints
         strategies = StrategyProfiles.Specs.Select(pair =>
         {
             var item = set.Strategies[pair.Key];
-            var execEnabled = pair.Key == StrategyProfiles.Btc || set.PaperTrade;
+            // Дополнительные singleton-детекторы пока не подключены к пользовательскому
+            // ордерному контуру. Не показываем PAPER как исполнение, которого нет.
+            var execEnabled = pair.Key == StrategyProfiles.Btc;
             var status = !item.Enabled
                 ? "Выключена"
                 : execEnabled
                     ? "Активна"
-                    : "Анализ · без ордеров";
+                    : "Сбор сигналов · без ордеров";
             return new
             {
                 key = pair.Key,

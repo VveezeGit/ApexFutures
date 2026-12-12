@@ -80,15 +80,27 @@ require("_signalGate.TryAccept(signal, nowUtc" in coordinator,
         "Coordinator applies market-level signal hygiene before routing")
 require("lastTradeSec" in terminal and "lastTickerSec" in terminal and "wsLastError" in terminal,
         "Authenticated terminal state includes WebSocket freshness telemetry")
+require("app.MapStrategyEndpoints();" in program and "AddSingleton<StrategySettingsService>()" in program,
+        "Strategy API endpoints and settings service are registered")
+require("settings.IsEnabledForAnyUser(StrategyProfiles.Impulse)" in strategy_models and
+        "settings.IsEnabledForAnyUser(StrategyProfiles.Funding)" in strategy_models and
+        "settings.IsEnabledForAnyUser(StrategyProfiles.Range)" in strategy_models,
+        "Strategy detector enable switches are wired to per-user settings")
+
 require(all(name in strategy_models or name in coordinator for name in
             ["BtcDeviation", "ImpulseReversal", "PostFundingReaction"]),
         "Three primary strategy identifiers remain in the project")
-require("TRADING_ENABLED=false" in read("CHANGES.md") and "BYBIT_TESTNET=true" in read("CHANGES.md"),
-        "Release notes retain safe trading defaults")
+require("BYBIT_TESTNET=true" in read("CHANGES.md"),
+        "Release notes retain TESTNET as the exchange network")
 try:
     settings = json.loads(read("appsettings.json"))
-    require(str(settings.get("TRADING_ENABLED", "true")).lower() == "false",
-            "appsettings trading default is disabled")
+    require(str(settings.get("TRADING_ENABLED", "false")).lower() == "true",
+            "experimental copy enables exchange-mode switching")
+    require(str(settings.get("DEV_FREE_ACCESS", "false")).lower() == "true",
+            "experimental copy grants local dev access")
+    require(all(settings.get("Strategies", {}).get(k) is True for k in
+                ["ImpulseReversalEnabled", "PostFundingReactionEnabled", "RangeExpansionEnabled"]),
+            "experimental strategy detectors are enabled")
     require(str(settings.get("BYBIT_TESTNET", "false")).lower() == "true",
             "appsettings defaults to Bybit TESTNET")
 except Exception as exc:

@@ -24,7 +24,12 @@ public sealed class StrategySettingsService(IServiceScopeFactory scopeFactory, I
     public IReadOnlyCollection<KeyValuePair<long, UserStrategySet>> Snapshot() => _cache.ToArray();
 
     public UserStrategySet Get(long userId) =>
-        _cache.TryGetValue(userId, out var set) ? set : StrategyProfiles.Normalize(null);
+        _cache.GetOrAdd(userId, _ => StrategyProfiles.Normalize(null));
+
+    // Market-data detectors are shared singleton workers. They run when at least one
+    // authenticated user's strategy is enabled; order routing remains account-scoped elsewhere.
+    public bool IsEnabledForAnyUser(string key) =>
+        _cache.Values.Any(set => set.Strategies.TryGetValue(key, out var item) && item.Enabled);
 
     public void LoadAll(AppDbContext db)
     {

@@ -60,6 +60,7 @@ public static class TerminalEndpoints
         PostFundingReactionStrategy fundingStrategy,
         RangeExpansionStrategy rangeStrategy,
         StrategyCoordinator strategyCoordinator,
+        StrategySettingsService strategySettings,
         CancellationToken ct)
     {
         var userId = await ValidateUserIdAsync(principal, db, ct);
@@ -141,9 +142,9 @@ public static class TerminalEndpoints
             strategyModules = new[]
             {
                 new { key = "btcDeviation", name = "Отклонение относительно BTC", enabled = session.IsScannerActive, signals = (long?)null, executionEnabled = true },
-                new { key = "impulseReversal", name = "Импульсный разворот", enabled = impulseOptions.Enabled, signals = (long?)impulseStrategy.Stats.Signals, executionEnabled = false },
-                new { key = "postFundingReaction", name = "Постфандинговая реакция", enabled = fundingOptions.Enabled, signals = (long?)fundingStrategy.Stats.Signals, executionEnabled = false },
-                new { key = "rangeExpansion", name = "Пробой сжатого диапазона", enabled = rangeOptions.Enabled, signals = (long?)rangeStrategy.Stats.Signals, executionEnabled = false }
+                new { key = "impulseReversal", name = "Импульсный разворот", enabled = strategySettings.Get(userId).Strategies["impulseReversal"].Enabled, signals = (long?)impulseStrategy.Stats.Signals, executionEnabled = false },
+                new { key = "postFundingReaction", name = "Постфандинговая реакция", enabled = strategySettings.Get(userId).Strategies["postFundingReaction"].Enabled, signals = (long?)fundingStrategy.Stats.Signals, executionEnabled = false },
+                new { key = "rangeExpansion", name = "Пробой сжатого диапазона", enabled = strategySettings.Get(userId).Strategies["rangeExpansion"].Enabled, signals = (long?)rangeStrategy.Stats.Signals, executionEnabled = false }
             },
             coordinatorHistory = strategyCoordinator.GetHistory(100),
             tgBound,
