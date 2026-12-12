@@ -59,6 +59,12 @@ public static class StrategyEndpoints
         strategies = StrategyProfiles.Specs.Select(pair =>
         {
             var item = set.Strategies[pair.Key];
+            var execEnabled = pair.Key == StrategyProfiles.Btc || set.PaperTrade;
+            var status = !item.Enabled
+                ? "Выключена"
+                : execEnabled
+                    ? "Активна"
+                    : "Анализ · без ордеров";
             return new
             {
                 key = pair.Key,
@@ -66,15 +72,15 @@ public static class StrategyEndpoints
                 enabled = item.Enabled,
                 preset = item.Preset,
                 priority = item.Priority,
-                status = coordinator.Status(userId, pair.Key),
-                executionEnabled = pair.Key == StrategyProfiles.Btc || set.PaperTrade,
+                status,
+                executionEnabled = execEnabled,
                 @params = pair.Value.Select(s => new
                 {
                     key = s.Key, label = s.Label, min = s.Min, max = s.Max, value = item.Params[s.Key]
                 })
             };
         }),
-        decisions = coordinator.Decisions(userId).Take(20)
+        decisions = coordinator.GetHistory(20)
     };
 
     private static async Task<long> UserIdAsync(ClaimsPrincipal p, AppDbContext db, CancellationToken ct)

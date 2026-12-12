@@ -238,6 +238,14 @@ using (var scope = app.Services.CreateScope())
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     db.Database.EnsureCreated();
     SchemaPatcher.Apply(db);
+    try
+    {
+        if (db.Database.IsSqlite())
+            db.Database.ExecuteSqlRaw("ALTER TABLE UserSettings ADD COLUMN StrategyJson TEXT;");
+        else if (db.Database.IsNpgsql())
+            db.Database.ExecuteSqlRaw("ALTER TABLE \"UserSettings\" ADD COLUMN IF NOT EXISTS \"StrategyJson\" text;");
+    }
+    catch { /* колонка уже существует */ }
     if (db.Database.IsSqlite())
     {
         db.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
