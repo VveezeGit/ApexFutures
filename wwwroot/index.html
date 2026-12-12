@@ -687,6 +687,7 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
         <button class="chip" data-m="PAPER" type="button">Paper</button>
         <button class="chip" data-m="DEMO" type="button">Demo</button>
         <button class="chip" data-m="LIVE" type="button">Live</button>
+        <button class="chip" id="csvExport" type="button">⬇ Скачать CSV</button>
       </div>
       <div class="grid g4 mb">
         <div class="card kpi">
@@ -814,12 +815,10 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
 
           <div class="card">
             <div class="card-head" style="margin-bottom:8px"><h2>Модули стратегий</h2><span class="pill">4 МОДУЛЯ</span></div>
-            <div class="note" style="margin-bottom:10px">Три основных алгоритма и дополнительная стратегия расширения диапазона. Все сигналы должны проходить единый контроль риска и проверку исполнения.</div>
-            <div class="t-row" style="grid-template-columns:1fr auto"><span><b>Отклонение относительно BTC</b><small class="note" style="display:block">Возврат относительной цены к среднему</small></span><span class="pill green" id="moduleBtcStatus">ОСНОВНАЯ</span></div>
-            <div class="t-row" style="grid-template-columns:1fr auto"><span><b>Импульсный разворот</b><small class="note" style="display:block">Разворот после экстремального потока сделок · <span id="moduleImpulseCount">0 сигналов</span></small></span><span class="pill" id="moduleImpulseStatus">ВЫКЛЮЧЕН</span></div>
-            <div class="t-row" style="grid-template-columns:1fr auto"><span><b>Постфандинговая реакция</b><small class="note" style="display:block">Реакция цены после расчёта финансирования · <span id="moduleFundingCount">0 сигналов</span></small></span><span class="pill" id="moduleFundingStatus">ВЫКЛЮЧЕН</span></div>
-            <div class="t-row" style="grid-template-columns:1fr auto"><span><b>Пробой сжатого диапазона</b><small class="note" style="display:block">Пробой консолидации при подтверждении объёмом · <span id="moduleRangeCount">0 сигналов</span></small></span><span class="pill" id="moduleRangeStatus">ВЫКЛЮЧЕН</span></div>
-            <div class="note" style="margin-top:8px">Дополнительные модули управляются конфигурацией сервера и по умолчанию выключены. Они формируют и регистрируют сигналы, но не размещают ордера. Исполнение будет подключено после общей блокировки позиций, ордерного цикла и проверки на Bybit Demo.</div>
+            <div class="note" style="margin-bottom:10px">Настройки сохраняются для вашего аккаунта. Три дополнительные стратегии работают по живому рынку (в бэктест не входят) и открывают только учебные сделки PAPER.</div>
+            <div id="strategyList" class="note">Загрузка…</div>
+            <div class="note" id="strategyMsg" role="status" style="margin-top:8px"></div>
+            <div id="strategyJournal" class="note" style="margin-top:8px"></div>
           </div>
 
           <div class="card">
@@ -1214,6 +1213,33 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
           </div>
           <div class="note" style="margin-bottom:12px">Новые задачи и результаты по MEGA ROADMAP. Статус «готово» будет выставляться только после реализации и фактической проверки.</div>
           <div class="ver-card latest">
+            <div class="row between"><b>v26.0 — Три новые стратегии открывают учебные сделки</b><span class="pill gold">Ждёт проверки</span></div>
+            <ul class="ver-list">
+              <li>Сигналы новых стратегий открывают сделки на учебном счёте PAPER со своими стопом и целью.</li>
+              <li>У каждой стратегии видно, что она сейчас видит на рынке и сколько не хватает до сигнала.</li>
+              <li>DEMO и LIVE новые стратегии не используют. В бэктест они не входят.</li>
+            </ul>
+          </div>
+          <div class="ver-card latest">
+            <div class="row between"><b>v25.0 — Защита входов, стоп-кнопка, выгрузка сделок</b><span class="pill gold">Ждёт сборки</span></div>
+            <ul class="ver-list">
+              <li>Кнопка «Остановить новые входы» и лимит открытых позиций.</li>
+              <li>Защита от повторного ордера, пока предыдущий не подтверждён биржей.</li>
+              <li>Выгрузка сделок в CSV на странице аналитики.</li>
+              <li>Пресеты и параметры новых стратегий доступны с ApexFutures+.</li>
+              <li>Этапы v19–v21 закрыты частично. Сборка и Bybit Demo не проверены.</li>
+            </ul>
+          </div>
+          <div class="ver-card latest">
+            <div class="row between"><b>v24.0 — Стратегии: переключатели, пресеты, координатор</b><span class="pill gold">Ждёт сборки</span></div>
+            <ul class="ver-list">
+              <li>Переключатели четырёх стратегий: у каждого пользователя свои, сохраняются на сервере.</li>
+              <li>Пресеты и свои параметры для трёх дополнительных стратегий; BTC настраивается профилями сканера.</li>
+              <li>Координатор: приоритеты, отсев дублей и встречных сигналов, журнал решений.</li>
+              <li>Ордера дополнительными стратегиями не создаются. Сборка .NET и Bybit Demo ещё не проверены.</li>
+            </ul>
+          </div>
+          <div class="ver-card latest">
             <div class="row between"><b>v15 — Темы и визуальная система</b><span class="pill gold">Частично</span></div>
             <ul class="ver-list">
               <li>Устранение конфликта CSS-переменных, из-за которого выбранная тема перезаписывалась стилями.</li>
@@ -1223,15 +1249,15 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
             </ul>
           </div>
           <div class="ver-card">
-            <div class="row between"><b>v16 — Серверное управление четырьмя стратегиями</b><span class="pill">Не готово</span></div>
+            <div class="row between"><b>v16 — Серверное управление четырьмя стратегиями</b><span class="pill gold">Реализовано, не проверено</span></div>
             <ul class="ver-list"><li>Персональные серверные переключатели, подтверждение состояния сервером, изоляция пользователей и торговых контекстов.</li></ul>
           </div>
           <div class="ver-card">
-            <div class="row between"><b>v17 — Пресеты и параметры стратегий</b><span class="pill">Не готово</span></div>
+            <div class="row between"><b>v17 — Пресеты и параметры стратегий</b><span class="pill gold">Реализовано, не проверено</span></div>
             <ul class="ver-list"><li>Реальные параметры алгоритмов, пользовательские настройки, серверная валидация и журнал изменений.</li></ul>
           </div>
           <div class="ver-card">
-            <div class="row between"><b>v18 — Signal Coordinator и арбитраж</b><span class="pill">Не готово</span></div>
+            <div class="row between"><b>v18 — Signal Coordinator и арбитраж</b><span class="pill gold">Реализовано, не проверено</span></div>
             <ul class="ver-list"><li>Единый контракт сигналов, дедупликация, прозрачное разрешение конфликтов и блокировки по аккаунту, режиму и символу.</li></ul>
           </div>
           <div class="ver-card">
@@ -1429,6 +1455,7 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
 <script src="ui-kernel.js"></script>
 <script src="app.js"></script>
 <script src="ui-extra.js"></script>
+<script src="strategies-ui.js?v=26.0"></script>
 <script src="v3.js"></script>
 
 
