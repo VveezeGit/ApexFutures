@@ -60,6 +60,7 @@ public static class TerminalEndpoints
         PostFundingReactionStrategy fundingStrategy,
         RangeExpansionStrategy rangeStrategy,
         StrategyCoordinator strategyCoordinator,
+        StrategySettingsService strategySettings,
         CancellationToken ct)
     {
         var userId = await ValidateUserIdAsync(principal, db, ct);
@@ -141,9 +142,9 @@ public static class TerminalEndpoints
             strategyModules = new[]
             {
                 new { key = "btcDeviation", name = "Отклонение относительно BTC", enabled = session.IsScannerActive, signals = (long?)null, executionEnabled = true },
-                new { key = "impulseReversal", name = "Импульсный разворот", enabled = impulseOptions.Enabled, signals = (long?)impulseStrategy.Stats.Signals, executionEnabled = false },
-                new { key = "postFundingReaction", name = "Постфандинговая реакция", enabled = fundingOptions.Enabled, signals = (long?)fundingStrategy.Stats.Signals, executionEnabled = false },
-                new { key = "rangeExpansion", name = "Пробой сжатого диапазона", enabled = rangeOptions.Enabled, signals = (long?)rangeStrategy.Stats.Signals, executionEnabled = false }
+                new { key = "impulseReversal", name = "Импульсный разворот", enabled = strategySettings.Get(userId).Strategies["impulseReversal"].Enabled, signals = (long?)impulseStrategy.Stats.Signals, executionEnabled = false },
+                new { key = "postFundingReaction", name = "Постфандинговая реакция", enabled = strategySettings.Get(userId).Strategies["postFundingReaction"].Enabled, signals = (long?)fundingStrategy.Stats.Signals, executionEnabled = false },
+                new { key = "rangeExpansion", name = "Пробой сжатого диапазона", enabled = strategySettings.Get(userId).Strategies["rangeExpansion"].Enabled, signals = (long?)rangeStrategy.Stats.Signals, executionEnabled = false }
             },
             coordinatorHistory = strategyCoordinator.GetHistory(100),
             tgBound,
@@ -703,39 +704,58 @@ private static readonly System.Collections.Concurrent.ConcurrentDictionary<long,
 
 // Бэктест идёт в фоне на сервере: если экран выключили или Mini App свернули, результат не теряется (клиент забирает его через /backtest/result).
 private static async Task<IResult> RunBacktestAsync(
-ClaimsPrincipal principal,
-AppDbContext db,
-BacktestEngine engine,
-TraderRegistry registry,
-SubscriptionService subs,
-CancellationToken ct)
+    ClaimsPrincipal principal,
+    AppDbContext db,
+    BacktestEngine engine,
+    TraderRegistry registry,
+    SubscriptionService subs,
+    ILoggerFactory loggerFactory,
+    CancellationToken ct)
 {
-var userId = await ValidateUserIdAsync(principal, db, ct);
-if (userId <= 0) return Results.Unauthorized();
-if (!await subs.HasAccessAsync(userId, ct))
-return Results.Json(new { error = "Бэктест доступен по активной подписке" }, statusCode: StatusCodes.Status403Forbidden);
-if (BtJobs.TryGetValue(userId, out var cur) && cur.Status == "running" && DateTime.UtcNow - cur.At < TimeSpan.FromMinutes(10))
-return Results.Ok(new { started = true, already = true });
-var session = await registry.GetAsync(userId, ct);
-var job = new BtJob();
-BtJobs[userId] = job;
-var pair = session.TimeframePair; var filters = session.Filters; var maker = session.UseMakerEntry;
-job.Used = new { pair, zEntry = filters.ZEntry, zMax = filters.ZMax, zWindow = filters.ZWindow, btcMoveMax = filters.BtcMoveMax, regimeMaxPhi = filters.RegimeMaxPhi, btcTrendMax = filters.BtcTrendMax, minRank = filters.MinRank, shortOnly = filters.ShortOnly };
-_ = Task.Run(async () =>
-{
-try
-{
-job.Report = await engine.RunAsync(pair, filters, job.Cts.Token, useMakerEntry: maker);
-job.Status = "done";
-}
-catch (Exception ex)
-{
-job.Error = "Не удалось загрузить свечи Bybit: " + ex.Message;
-job.Status = "error";
-}
-job.At = DateTime.UtcNow;
-});
-return Results.Ok(new { started = true });
+    var logger = loggerFactory.CreateLogger(nameof(TerminalEndpoints));
+    var userId = await ValidateUserIdAsync(principal, db, ct);
+    if (userId <= 0) return Results.Unauthorized();
+    try
+    {
+        if (!await subs.HasAccessAsync(userId, ct))
+            return Results.Json(new { error = "Бэктест доступен по активной подписке" }, statusCode: StatusCodes.Status403Forbidden);
+        if (BtJobs.TryGetValue(userId, out var cur) && cur.Status == "running" && DateTime.UtcNow - cur.At < TimeSpan.FromMinutes(10))
+            return Results.Ok(new { started = true, already = true });
+
+        var session = await registry.GetAsync(userId, ct);
+        var pair = Timeframes.IsAllowed(session.TimeframePair) ? session.TimeframePair : Timeframes.DefaultPair;
+        var filters = session.Filters;
+        var maker = session.UseMakerEntry;
+        var job = new BtJob();
+        job.Used = new { pair, zEntry = filters.ZEntry, zMax = filters.ZMax, zWindow = filters.ZWindow, btcMoveMax = filters.BtcMoveMax, regimeMaxPhi = filters.RegimeMaxPhi, btcTrendMax = filters.BtcTrendMax, minRank = filters.MinRank, shortOnly = filters.ShortOnly };
+        BtJobs[userId] = job;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                job.Report = await engine.RunAsync(pair, filters, job.Cts.Token, useMakerEntry: maker);
+                job.Status = "done";
+            }
+            catch (OperationCanceledException)
+            {
+                job.Error = "Бэктест отменён или превышено время ожидания.";
+                job.Status = "error";
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Backtest failed for user {UserId} / {Pair}", userId, pair);
+                job.Error = "Не удалось выполнить бэктест. Проверьте доступность Bybit и повторите запуск.";
+                job.Status = "error";
+            }
+            finally { job.At = DateTime.UtcNow; }
+        });
+        return Results.Ok(new { started = true });
+    }
+    catch (Exception ex) when (ex is not OperationCanceledException)
+    {
+        logger.LogError(ex, "Could not start backtest for user {UserId}", userId);
+        return Results.Json(new { error = "Не удалось запустить бэктест. Проверьте настройки торговой сессии и повторите попытку." }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
 }
 private static async Task<IResult> GetBacktestResultAsync(ClaimsPrincipal principal, AppDbContext db, CancellationToken ct)
 {

@@ -8,6 +8,7 @@ using ApexFutures.Exchange;
 using ApexFutures.Models;
 using ApexFutures.Quant;
 using ApexFutures.Services;
+using ApexFutures.Strategies;
 using Microsoft.EntityFrameworkCore;
 
 namespace ApexFutures.Trading;
@@ -83,6 +84,7 @@ public sealed class TraderService
     private int _needsLiveSync;
     private int _riskRestored;
     private readonly SemaphoreSlim _restoreLock = new(1, 1);
+    private readonly SemaphoreSlim _strategyEntryGate = new(1, 1);
 
     /// <summary>Индекс «символ → пользователи с открытой позицией» ведёт реестр: вызывается при добавлении/удалении позиции.</summary>
     public Action<long, string, bool>? OnPositionIndexChanged { get; set; }
@@ -454,6 +456,64 @@ public sealed class TraderService
         _pendingSignals[item.Id] = item;
         OnSignalQueued?.Invoke(UserId, item);
         return (true, $"Тестовый сигнал {symbol} (ранг {rank}) отправлен в очередь");
+    }
+
+    /// <summary>Executes a market strategy signal through this user's normal order, risk, and position lifecycle.</summary>
+    public async Task<(bool Ok, string Message)> ExecuteStrategySignalAsync(
+        StrategySignal signal, UserStrategySet strategySet, string strategyKey, CancellationToken ct)
+    {
+        await _strategyEntryGate.WaitAsync(ct);
+        try
+        {
+            return await ExecuteStrategySignalCoreAsync(signal, strategySet, strategyKey, ct);
+        }
+        finally
+        {
+            _strategyEntryGate.Release();
+        }
+    }
+
+    private async Task<(bool Ok, string Message)> ExecuteStrategySignalCoreAsync(
+        StrategySignal signal, UserStrategySet strategySet, string strategyKey, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(signal);
+        await EnsureStateRestoredAsync(ct);
+
+        if (!strategySet.Strategies.TryGetValue(strategyKey, out var strategy) || !strategy.Enabled)
+            return (false, "Стратегия отключена для пользователя");
+        if (strategySet.StopNewEntries)
+            return (false, "Включён аварийный стоп новых входов");
+        if (Mode == TradingMode.Paper && !strategySet.PaperTrade)
+            return (false, "Автоматические PAPER-сделки отключены");
+        if (Mode != TradingMode.Paper && _tradeClient is null)
+            return (false, $"Нет API-клиента для режима {Mode}");
+        if (_positions.ContainsKey(signal.Symbol))
+            return (false, "По символу уже есть открытая позиция в этом аккаунте/режиме");
+        if (strategySet.MaxOpenPositions > 0 && _positions.Count >= strategySet.MaxOpenPositions)
+            return (false, $"Достигнут лимит открытых позиций: {strategySet.MaxOpenPositions}");
+        if (signal.ReferencePrice <= 0 || signal.TakeProfitPct <= 0 || signal.StopLossPct <= 0)
+            return (false, "Некорректные цена или уровни риска сигнала");
+
+        var buy = signal.Side.Equals("Buy", StringComparison.OrdinalIgnoreCase);
+        if (!buy && !signal.Side.Equals("Sell", StringComparison.OrdinalIgnoreCase))
+            return (false, "Неизвестное направление сигнала");
+
+        var entry = signal.ReferencePrice;
+        var stopDistance = entry * signal.StopLossPct / 100m;
+        var targetDistance = entry * signal.TakeProfitPct / 100m;
+        var tradingSignal = new TradingSignal(
+            signal.Symbol.Trim().ToUpperInvariant(), signal.Side, entry,
+            buy ? entry - stopDistance : entry + stopDistance,
+            buy ? entry + targetDistance : entry - targetDistance,
+            75, "A", $"{signal.Strategy} · {signal.Reason}", signal.CreatedUtc);
+
+        var opened = await OpenPositionFromSignalAsync(tradingSignal, ct);
+        if (!opened)
+            return (false, "Ордер не открыт: проверьте дневной лимит, маржу, размер лота и ограничения биржи");
+
+        ScanLogAdd($"🤖 {signal.Strategy}: автоматическая позиция {signal.Side} {signal.Symbol} открыта ({Mode})",
+            ScannerLogCategory.Action, signal.Symbol);
+        return (true, $"Позиция открыта: {signal.Symbol} {signal.Side} ({Mode})");
     }
 
     public IReadOnlyDictionary<string, Position> GetOpenPositions() => _positions;
@@ -1051,9 +1111,14 @@ public sealed class TraderService
                     orderId = await _tradeClient!.PlaceMarketOrderAsync(
                         signal.Symbol, signal.Side, qty, sl, tp, ct, pendingLinkId);
                     var status = await FetchOrderFillWithRetryAsync(signal.Symbol, orderId, ct);
-                    if (status.CumQty > 0) actualQty = status.CumQty;
-                    if (status.AvgPrice > 0) actualEntry = status.AvgPrice;
                     await UpdatePendingOrderAsync(pendingOrderRowId, orderId, status.Status, status.CumQty, status.AvgPrice, ct);
+                    if (status.CumQty <= 0m)
+                    {
+                        ScanLogAdd($"❌ {signal.Symbol}: биржа не подтвердила исполнение рыночного ордера ({status.Status}) — позиция не создаётся", ScannerLogCategory.Error, signal.Symbol);
+                        return false;
+                    }
+                    actualQty = status.CumQty;
+                    if (status.AvgPrice > 0) actualEntry = status.AvgPrice;
                 }
             }
 
