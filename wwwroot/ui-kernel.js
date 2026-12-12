@@ -3,6 +3,21 @@
 
   /* ================= ТЕМЫ ================= */
   var THEMES = {
+    strict: {
+      label: 'Строгая', desc: 'Графит и спокойная сталь, без неона',
+      vars: {
+        '--bg': '#0f1115', '--bg2': '#15181d',
+        '--card': 'rgba(255,255,255,.03)',
+        '--line': 'rgba(255,255,255,.09)', '--line-hi': 'rgba(255,255,255,.17)',
+        '--acc': '#8fabc9', '--acc-soft': 'rgba(143,171,201,.11)', '--acc-line': 'rgba(143,171,201,.38)',
+        '--acc2': '#b9a580', '--acc2-soft': 'rgba(185,165,128,.11)',
+        '--text': '#e4e6ea', '--mut': '#8b919c',
+        '--glass': 'rgba(15,17,21,.7)'
+      },
+      bgRgb: '15,17,21', accRgb: '143,171,201',
+      lines: ['143,171,201', '185,165,128', '120,128,145'],
+      orbs: ['143,171,201', '185,165,128']
+    },
     dark: {
       label: 'Тёмная', desc: 'Классическая тьма и зелёный неон',
       vars: {
@@ -79,9 +94,9 @@
       orbs: ['255,93,115', '255,176,32']
     }
   };
-  var ORDER = ['dark', 'orange', 'violet', 'ice', 'crimson'];
+  var ORDER = ['strict', 'dark', 'orange', 'violet', 'ice', 'crimson'];
   var root = document.documentElement;
-  var cur = 'dark';
+  var cur = 'strict';
 
   function curTheme() { return THEMES[cur]; }
 
@@ -356,6 +371,9 @@
   /* стартовая тема (без анимации) */
   try {
     var saved = localStorage.getItem('apex-theme');
+    // один раз переводим со старой темы по умолчанию на «Строгую»
+    if (!localStorage.getItem('apex-strict')) { localStorage.setItem('apex-strict', '1'); if (!saved || saved === 'dark') saved = 'strict'; }
+    applyVars(THEMES[cur]); markActiveTheme(cur);
     if (saved && THEMES[saved]) { cur = saved; applyVars(THEMES[cur]); markActiveTheme(cur); }
   } catch (e) { }
 

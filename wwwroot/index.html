@@ -8,13 +8,13 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📈</text></svg>">
 <style>
   :root{
-    --bg:#070a10; --bg2:#0c1119;
-    --card:rgba(255,255,255,.035);
+    --bg:#0f1115; --bg2:#15181d;
+    --card:rgba(255,255,255,.03);
     --line:rgba(255,255,255,.08); --line-hi:rgba(255,255,255,.16);
-    --acc:#00f5a0; --acc-soft:rgba(0,245,160,.10); --acc-line:rgba(0,245,160,.35);
-    --acc2:#ffb020; --acc2-soft:rgba(255,176,32,.10);
+    --acc:#8fabc9; --acc-soft:rgba(143,171,201,.11); --acc-line:rgba(143,171,201,.38);
+    --acc2:#b9a580; --acc2-soft:rgba(185,165,128,.11);
     --text:#e8ecf4; --mut:#8a93a6; --glass:rgba(8,10,16,.55);
-    --pos:#00f5a0; --neg:#ff5d73;
+    --pos:#6fae8f; --neg:#cf6f78;
     --mono:ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace;
     --sidebar-w:236px;
   }
@@ -509,6 +509,7 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
 .tbl:has(#journalBody td[colspan]) thead{display:none}
 .tbl #journalBody td[colspan]{white-space:normal}
 </style>
+<link rel="stylesheet" href="v3.css">
 </head>
 <body>
 
@@ -577,12 +578,14 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
 <div class="main-area">
   <div class="topbar">
     <div class="tb-left">
+      <button class="tb-rainbow" id="styleBtn" type="button" aria-label="Оформление" title="Оформление"><i></i></button>
       <button class="tb-ico" id="menuAnalytics" type="button" aria-label="Аналитика и бэктест" title="Аналитика и бэктест">☰</button>
       <span class="pill gold tb-pick" id="modePill">PAPER</span>
       <span class="pill tb-pick" id="tfPill">ТФ: <b class="mono" id="tfBadge">1h + 15m</b></span>
       <span class="pill tb-pick" id="rrPill">R:R <b class="mono pos" id="rrBadge">1:2.0</b></span>
       <span class="pill tb-pick" id="autoPill" style="color:var(--acc);border-color:var(--acc-line)"><i class="dot"></i>AUTO</span>
     </div>
+    <div class="tb-title" id="brandTitle">ApexFutures</div>
     <div class="row" style="gap:12px;flex-wrap:nowrap">
       <span class="mono mut" id="clock" style="font-size:12px">--:--:--</span>
       <span class="pill ok" id="connPill"><i class="dot"></i><span id="connText">ONLINE</span></span>
@@ -660,15 +663,10 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
         <div class="term-col">
           <div class="card" id="presetCard">
             <div class="label">Стратегии и пресеты</div>
-            <div class="note" style="margin-bottom:8px">Один тап переключает целую стратегию: таймфрейм, пороги Z, фильтры и мин. ранг. «Эксперимент» — не проверено бэктестом.</div>
+            <div class="note" style="margin-bottom:8px"><b>🏆 Ядро</b>: |Z| 3.5–4.5. Сделок меньше, результат в бэктесте надёжнее.<br><b>🏅 Ядро+</b>: |Z| 3.5–5.5. Сделок больше, статистика слабее.</div>
             <div class="chips">
-              <button class="chip" data-preset="core" type="button">🏆 Ядро 1h</button>
-              <button class="chip" data-preset="core2" type="button">🏅 Ядро+ 1h</button>
-              <button class="chip" data-preset="m15" type="button">🧪 15m+5m</button>
-              <button class="chip" data-preset="m5" type="button">🧪 5m+1m</button>
-              <button class="chip" data-preset="safe" type="button">🛡 Осторожно</button>
-              <button class="chip" data-preset="bal" type="button">⚖ Баланс</button>
-              <button class="chip" data-preset="more" type="button">🎯 Больше сигналов</button>
+              <button class="chip" data-preset="core" type="button">🏆 Ядро · кубок</button>
+              <button class="chip" data-preset="core2" type="button">🏅 Ядро+ · медаль</button>
             </div>
             <div id="presetNote" class="note" style="margin-top:8px"></div>
           </div>
@@ -1074,7 +1072,25 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
         </div>
 
         <div class="ver-card latest">
-          <div class="row between"><b>1.1 ЗБТ — Ранги с реальным смыслом, справка и пресеты</b><span class="pill green">Актуально</span></div>
+          <div class="row between"><b>Новый интерфейс и регистрация</b><span class="pill green">Актуально</span></div>
+          <ul class="ver-list">
+            <li><b>Строгая тема.</b> Новая тема по умолчанию без неона и свечений; прежние темы остались в «Оформлении».</li>
+            <li><b>Регистрация.</b> Никнейм, юзернейм Telegram, пароль, согласия и 6-значный код от бота.</li>
+            <li><b>Первый вход.</b> Приветствие, выбор уровня знаний и обучение под него.</li>
+            <li><b>Навигация.</b> Кнопка меню убрана. Внизу «Главная», «Аналитика», «Стратегия»; слева сверху оформление, справа профиль.</li>
+            <li><b>Главный экран.</b> Режим, две стратегии («Ядро» и «Ядро+») и запуск сканера.</li>
+            <li><b>Профиль.</b> Статистика за неделю и за всё время, остальные разделы внизу.</li>
+          </ul>
+        </div>
+        <div class="ver-card">
+          <div class="row between"><b>Первое ЗБТ завершено — 12.12.2026</b><span class="pill">Пройдено</span></div>
+          <ul class="ver-list">
+            <li><b>Итог.</b> Первое закрытое бета-тестирование (версия 1.1) закрыто. Спасибо всем тестировщикам!</li>
+            <li><b>Что дальше.</b> Перерабатываем интерфейс: соцсеть и биржа в одном приложении, без кнопки меню ☰.</li>
+          </ul>
+        </div>
+        <div class="ver-card">
+          <div class="row between"><b>1.1 ЗБТ — Ранги с реальным смыслом, справка и пресеты</b><span class="pill">Пройдено</span></div>
           <ul class="ver-list">
             <li><b>Кнопки.</b> Снова работают меню ☰, профиль, плашки сверху, подсказки «?» и нижнее меню: их код вынесен в отдельные файлы, потому что защита сервера блокировала скрипты внутри страницы.</li>
             <li><b>Интерфейс на телефоне.</b> Верхняя панель стала компактнее (две строки вместо трёх). В журнале фильтры в две колонки, надпись «Закрытых сделок пока нет» больше не обрезается.</li>
@@ -1340,6 +1356,7 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
 <script src="ui-kernel.js"></script>
 <script src="app.js"></script>
 <script src="ui-extra.js"></script>
+<script src="v3.js"></script>
 
 
 

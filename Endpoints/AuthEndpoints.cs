@@ -6,6 +6,7 @@ using ApexFutures.Data;
 using ApexFutures.Data.Models;
 using ApexFutures.Services;
 using Microsoft.EntityFrameworkCore;
+using Telegram.Bot;
 
 namespace ApexFutures.Endpoints;
 
@@ -36,6 +37,7 @@ public static class AuthEndpoints
     public static RouteGroupBuilder MapAuthEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/auth");
+        group.MapPost("/register/code", RequestCode).RequireRateLimiting("recover");
         group.MapPost("/register", RegisterUser);
         group.MapPost("/login", Login);
         group.MapPost("/telegram", LoginTelegram);
@@ -43,43 +45,132 @@ public static class AuthEndpoints
         return group;
     }
 
-    private static async Task<IResult> RegisterUser(AppDbContext db, JwtTokenService jwt, RegistrationRequest request, CancellationToken ct)
+    // Регистрация в два шага: бот отправляет 6-значный код на указанный @username, аккаунт создаётся после ввода кода.
+    private sealed class PendingReg
     {
-        var username = request.Username?.Trim() ?? string.Empty;
-        if (username.Length is < 3 or > 50)
-            return Results.BadRequest(new { error = "Имя пользователя: от 3 до 50 символов" });
-        if (string.IsNullOrEmpty(request.Password) || request.Password.Length is < 8 or > 128)
-            return Results.BadRequest(new { error = "Пароль: от 8 до 128 символов" });
+        public required string Nickname { get; init; }
+        public required string TgUsername { get; init; }
+        public required long ChatId { get; init; }
+        public required byte[] Salt { get; init; }
+        public required byte[] PasswordHash { get; init; }
+        public required string Code { get; init; }
+        public DateTime ExpiresAt { get; init; }
+        public int Attempts;
+    }
 
-        var lower = username.ToLower();
-        if (await db.Users.AnyAsync(u => u.Username.ToLower() == lower, ct))
-            return Results.Conflict(new { error = $"Имя '{username}' уже занято" });
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, PendingReg> Pending = new();
+    private static readonly System.Text.RegularExpressions.Regex PasswordRule =
+        new(@"^(?=.*[A-Z])(?=.*[0-9])[!-~]{8,128}\z");
+
+    private static async Task<IResult> RequestCode(AppDbContext db, IConfiguration config, RegistrationRequest request, CancellationToken ct)
+    {
+        var nick = request.Nickname?.Trim() ?? string.Empty;
+        var tg = request.TgUsername?.Trim().TrimStart('@') ?? string.Empty;
+        if (nick.Length is < 3 or > 50)
+            return Results.BadRequest(new { error = "Никнейм: от 3 до 50 символов" });
+        if (tg.Length is < 4 or > 32)
+            return Results.BadRequest(new { error = "Укажите юзернейм Telegram" });
+        if (!PasswordRule.IsMatch(request.Password ?? string.Empty))
+            return Results.BadRequest(new { error = "Пароль: от 8 символов, латиница, минимум одна заглавная буква и одна цифра" });
+        if (request.Password != request.PasswordRepeat)
+            return Results.BadRequest(new { error = "Пароли не совпадают" });
+        if (!request.AcceptData || !request.AcceptRules)
+            return Results.BadRequest(new { error = "Нужно принять оба согласия" });
+
+        var botToken = config["TG_BOT_TOKEN"];
+        if (string.IsNullOrWhiteSpace(botToken))
+            return Results.BadRequest(new { error = "Бот не настроен на сервере" });
+        var bot = new TelegramBotClient(botToken);
+        var botName = (await bot.GetMe(ct)).Username;
+
+        var lowerTg = tg.ToLower();
+        long chatId;
+        if (!TelegramChats.TryGet(tg, out chatId))
+        {
+            var known = await db.Users.AsNoTracking()
+                .Where(u => u.TelegramId != null && u.TelegramUsername != null && u.TelegramUsername.ToLower() == lowerTg)
+                .Select(u => u.TelegramId)
+                .FirstOrDefaultAsync(ct);
+            if (known is null)
+                return Results.BadRequest(new { error = $"Откройте бота @{botName}, нажмите «Старт» и повторите", bot = botName });
+            chatId = known.Value;
+        }
+
+        var lower = nick.ToLower();
+        if (await db.Users.AnyAsync(u => u.Username.ToLower() == lower && u.TelegramId != chatId, ct))
+            return Results.Conflict(new { error = $"Никнейм '{nick}' уже занят" });
+
+        foreach (var kv in Pending)
+            if (kv.Value.ExpiresAt < DateTime.UtcNow || kv.Value.ChatId == chatId) Pending.TryRemove(kv.Key, out _);
 
         var salt = RandomNumberGenerator.GetBytes(32);
+        var pending = new PendingReg
+        {
+            Nickname = nick,
+            TgUsername = tg,
+            ChatId = chatId,
+            Salt = salt,
+            PasswordHash = Hash(request.Password!, salt),
+            Code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6"),
+            ExpiresAt = DateTime.UtcNow.AddMinutes(10)
+        };
+
+        try
+        {
+            await bot.SendMessage(chatId, $"Код регистрации ApexFutures: {pending.Code}\nДействует 10 минут. Никому его не сообщайте.", cancellationToken: ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return Results.BadRequest(new { error = $"Не удалось отправить код. Откройте бота @{botName} и нажмите «Старт»", bot = botName });
+        }
+
+        var ticket = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+        Pending[ticket] = pending;
+        return Results.Ok(new { ticket });
+    }
+
+    private static async Task<IResult> RegisterUser(AppDbContext db, JwtTokenService jwt, ConfirmRegistrationRequest request, CancellationToken ct)
+    {
+        if (!Pending.TryGetValue(request.Ticket ?? string.Empty, out var p) || p.ExpiresAt < DateTime.UtcNow)
+            return Results.BadRequest(new { error = "Код истёк, запросите новый" });
+        if (Interlocked.Increment(ref p.Attempts) > 5)
+        {
+            Pending.TryRemove(request.Ticket!, out _);
+            return Results.BadRequest(new { error = "Слишком много попыток, запросите новый код" });
+        }
+        if (!CryptographicOperations.FixedTimeEquals(
+                Encoding.UTF8.GetBytes(request.Code?.Trim() ?? string.Empty), Encoding.UTF8.GetBytes(p.Code)))
+            return Results.BadRequest(new { error = "Неверный код" });
+        if (!Pending.TryRemove(request.Ticket!, out _))
+            return Results.BadRequest(new { error = "Код уже использован" });
+
         var rawHex = Convert.ToHexString(RandomNumberGenerator.GetBytes(8));
         var recoveryKey = $"APEX-{rawHex[..4]}-{rawHex[4..8]}-{rawHex[8..12]}-{rawHex[12..16]}";
         var recoverySalt = RandomNumberGenerator.GetBytes(32);
 
-        var user = new User
+        // Аккаунт с этим Telegram уже есть (например, создан авто-входом): владение доказано кодом, обновляем его.
+        var user = await db.Users.Include(u => u.Settings).FirstOrDefaultAsync(u => u.TelegramId == p.ChatId, ct);
+        if (user is null)
         {
-            Username = username,
-            Salt = salt,
-            PasswordHash = Hash(request.Password, salt),
-            Email = string.IsNullOrWhiteSpace(request.Email) ? null : request.Email.Trim()[..Math.Min(request.Email.Trim().Length, 100)],
-            CreatedAt = DateTime.UtcNow,
-            RecoveryKey = Hash(recoveryKey, recoverySalt),
-            RecoveryKeySalt = recoverySalt,
-            Settings = new UserSettings()
-        };
+            user = new User { TelegramId = p.ChatId, CreatedAt = DateTime.UtcNow, Settings = new UserSettings() };
+            db.Users.Add(user);
+        }
+        user.Username = p.Nickname;
+        user.TelegramUsername = p.TgUsername;
+        user.Salt = p.Salt;
+        user.PasswordHash = p.PasswordHash;
+        user.RecoveryKey = Hash(recoveryKey, recoverySalt);
+        user.RecoveryKeySalt = recoverySalt;
+        user.UpdatedAt = DateTime.UtcNow;
+        if (user.Settings is not null) user.Settings.TelegramChatId = p.ChatId.ToString();
 
-        db.Users.Add(user);
         try
         {
             await db.SaveChangesAsync(ct);
         }
         catch (DbUpdateException)
         {
-            return Results.Conflict(new { error = $"Имя '{username}' уже занято" });
+            return Results.Conflict(new { error = $"Никнейм '{p.Nickname}' уже занят" });
         }
 
         var token = jwt.Create(user, TimeSpan.FromDays(7));
@@ -123,8 +214,8 @@ public static class AuthEndpoints
         if (!valid)
             return Results.Json(new { error = "Неверное имя или ключ восстановления" }, statusCode: StatusCodes.Status401Unauthorized);
 
-        if (string.IsNullOrEmpty(request.NewPassword) || request.NewPassword.Length is < 8 or > 128)
-            return Results.BadRequest(new { error = "Новый пароль: от 8 до 128 символов" });
+        if (string.IsNullOrEmpty(request.NewPassword) || !PasswordRule.IsMatch(request.NewPassword))
+            return Results.BadRequest(new { error = "Новый пароль: от 8 символов, латиница, заглавная буква и цифра" });
 
         var newSalt = RandomNumberGenerator.GetBytes(32);
         user!.Salt = newSalt;
@@ -161,37 +252,7 @@ public static class AuthEndpoints
             .FirstOrDefaultAsync(u => u.TelegramId == tgId, ct);
 
         if (user is null)
-        {
-            var baseName = !string.IsNullOrWhiteSpace(tgUsername)
-                ? tgUsername.Trim().TrimStart('@')
-                : $"tg_{tgId}";
-            if (baseName.Length < 3) baseName = $"tg_{tgId}";
-            if (baseName.Length > 42) baseName = baseName[..42];
-
-            var candidateName = baseName;
-            var suffix = 1;
-            while (await db.Users.AnyAsync(u => u.Username.ToLower() == candidateName.ToLower(), ct))
-            {
-                candidateName = $"{baseName}_{suffix++}";
-            }
-
-            var salt = RandomNumberGenerator.GetBytes(32);
-            var randomPass = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
-
-            user = new User
-            {
-                Username = candidateName,
-                Salt = salt,
-                PasswordHash = Hash(randomPass, salt),
-                TelegramId = tgId,
-                TelegramUsername = tgUsername,
-                CreatedAt = DateTime.UtcNow,
-                Settings = new UserSettings { TelegramChatId = tgId.ToString() }
-            };
-
-            db.Users.Add(user);
-            await db.SaveChangesAsync(ct);
-        }
+            return Results.Unauthorized();
         else
         {
             var changed = false;
@@ -278,7 +339,8 @@ public static class AuthEndpoints
         Rfc2898DeriveBytes.Pbkdf2(secret, salt, Iterations, HashAlgorithmName.SHA256, HashSize);
 }
 
-public record RegistrationRequest(string Username, string Password, string? Email);
+public record RegistrationRequest(string Nickname, string TgUsername, string Password, string PasswordRepeat, bool AcceptData, bool AcceptRules);
+public record ConfirmRegistrationRequest(string Ticket, string Code);
 public record LoginRequest(string Username, string Password);
 public record TelegramAuthRequest(string InitData);
 public record RecoverRequest(string Username, string RecoveryKey, string NewPassword);

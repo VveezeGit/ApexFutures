@@ -7,6 +7,7 @@ using Telegram.Bot;
 using Telegram.Bot.Polling;
 using Telegram.Bot.Types;
 using Telegram.Bot.Types.Enums;
+using Telegram.Bot.Types.ReplyMarkups;
 
 namespace ApexFutures.Services;
 
@@ -24,11 +25,11 @@ public sealed class TelegramBotService(
         void HandleOpened(long userId, Position pos) => _ = NotifyOpenedAsync(userId, pos, stoppingToken);
         void HandleClosed(long userId, Position pos) => _ = NotifyClosedAsync(userId, pos, stoppingToken);
         void HandleQueued(long userId, PendingSignalItem item) => _ = NotifyQueuedAsync(userId, item, stoppingToken);
+        void HandleNotice(long userId, string text) => _ = SendToUserAsync(userId, text, stoppingToken, executions: true);
 
         registry.OnPositionOpened += HandleOpened;
         registry.OnPositionClosed += HandleClosed;
         registry.OnSignalQueued += HandleQueued;
-        void HandleNotice(long userId, string text) => _ = SendToUserAsync(userId, text, stoppingToken, executions: true);
         registry.OnNotice += HandleNotice;
 
         var receiverOptions = new ReceiverOptions
@@ -54,9 +55,23 @@ public sealed class TelegramBotService(
         }
     }
 
+    private static ReplyKeyboardMarkup BuildMenuKeyboard(bool isSuper)
+    {
+        var rows = new List<KeyboardButton[]>
+        {
+            new KeyboardButton[] { "📊 Открытые позиции", "📈 Статистика за день" },
+            new KeyboardButton[] { "ℹ️ Статус", "🛑 Паника" }
+        };
+        if (isSuper)
+        {
+            rows.Add(new KeyboardButton[] { "👑 Статистика", "🎟 Создать промокод" });
+        }
+        return new ReplyKeyboardMarkup(rows) { ResizeKeyboard = true };
+    }
+
     private async Task HandleCallbackAsync(ITelegramBotClient client, CallbackQuery cq, CancellationToken ct)
     {
-        var data = cq.Data ?? "";
+        var data = cq.Data ?? string.Empty;
         if (!data.StartsWith("acc:", StringComparison.Ordinal)) return;
         var userId = await subscriptions.FindUserIdByTelegramAsync(cq.From.Id, ct);
         if (userId is null)
@@ -66,7 +81,7 @@ public sealed class TelegramBotService(
         }
         var session = await registry.GetAsync(userId.Value, ct);
         var (ok, message) = await session.AcceptPendingSignalAsync(data[4..], ct);
-        await client.AnswerCallbackQuery(cq.Id, ok ? "⚡ Вход выполнен" : message, showAlert: !ok, cancellationToken: ct);
+        await client.AnswerCallbackQuery(cq.Id, ok ? "Вход выполнен" : message, showAlert: !ok, cancellationToken: ct);
     }
 
     private async Task HandleUpdateAsync(ITelegramBotClient client, Update update, CancellationToken ct)
@@ -82,32 +97,51 @@ public sealed class TelegramBotService(
         if (msg.Chat.Type != ChatType.Private)
             return;
 
-        var parts = text.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        TelegramChats.Remember(from.Username, msg.Chat.Id);
+
+        var trimmed = text.Trim();
+        var parts = trimmed.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length == 0) return;
 
         var cmd = parts[0].ToLowerInvariant();
         var linkedUserId = await subscriptions.FindUserIdByTelegramAsync(from.Id, ct);
-        var isAdmin = subscriptions.IsAdmin(from.Id, from.Username)
-                      || (linkedUserId is { } lu && await subscriptions.IsAdminUserAsync(lu, ct));
+        var isSuper = subscriptions.IsAdmin(from.Id, from.Username)
+                      || (linkedUserId is { } lu && await subscriptions.IsSuperAdminUserAsync(lu, ct));
+        var kb = BuildMenuKeyboard(isSuper);
 
         if (cmd == "/start" && parts.Length >= 2 && parts[1].StartsWith("link_", StringComparison.OrdinalIgnoreCase))
         {
             var (_, linkMessage) = await subscriptions.LinkTelegramByCodeAsync(parts[1][5..], from.Id, from.Username, ct);
-            await client.SendMessage(msg.Chat.Id, linkMessage, cancellationToken: ct);
+            await client.SendMessage(msg.Chat.Id, linkMessage, replyMarkup: kb, cancellationToken: ct);
             return;
         }
 
         if (cmd == "/start" || cmd == "/help")
         {
-            var help = "🤖 ApexFutures Bot\n\n" +
-                       "/link КОД — привязать Telegram (код: терминал → Профиль → Привязать TG)\n" +
-                       "/status — моё состояние и позиции\n" +
-                       "/stop — остановить мой сканер\n" +
-                       "/panic — закрыть мои позиции и остановить сканер";
-            if (isAdmin)
-                help += "\n\n👑 Админ:\n/grant логин|tg_id тариф — выдать подписку\n/promo тариф скидка% кол-во — промокод\n/stats — статистика";
+            var help = "ApexFutures Bot
 
-            await client.SendMessage(msg.Chat.Id, help, cancellationToken: ct);
+" +
+                       "/link КОД — привязать Telegram к аккаунту
+" +
+                       "Открытые позиции — список активных позиций
+" +
+                       "Статистика за день — итоги сделок за сегодня (UTC)
+" +
+                       "/stop — остановить сканер
+" +
+                       "/panic — закрыть позиции и остановить сканер";
+            if (isSuper)
+                help += "
+
+Суперпользователь:
+" +
+                        "Статистика — общая статистика системы
+" +
+                        "Создать промокод [скидка%] [активаций] — создать промокод на ApexFutures+
+" +
+                        "/grant логин|tg_id [1|7|30] — выдать ApexFutures+";
+
+            await client.SendMessage(msg.Chat.Id, help, replyMarkup: kb, cancellationToken: ct);
             return;
         }
 
@@ -115,78 +149,164 @@ public sealed class TelegramBotService(
         {
             if (parts.Length < 2)
             {
-                await client.SendMessage(msg.Chat.Id, "Формат: /link КОД", cancellationToken: ct);
+                await client.SendMessage(msg.Chat.Id, "Формат: /link КОД", replyMarkup: kb, cancellationToken: ct);
                 return;
             }
             var (_, message) = await subscriptions.LinkTelegramByCodeAsync(parts[1], from.Id, from.Username, ct);
-            await client.SendMessage(msg.Chat.Id, message, cancellationToken: ct);
+            await client.SendMessage(msg.Chat.Id, message, replyMarkup: kb, cancellationToken: ct);
             return;
         }
 
-        if (cmd is "/status" or "/stop" or "/panic")
+        var isOpenPositions = cmd is "/positions" or "/pos"
+                              || trimmed.Equals("📊 Открытые позиции", StringComparison.OrdinalIgnoreCase)
+                              || trimmed.Equals("открытые позиции", StringComparison.OrdinalIgnoreCase);
+        var isDayStats = cmd is "/day" or "/today"
+                         || trimmed.Equals("📈 Статистика за день", StringComparison.OrdinalIgnoreCase)
+                         || trimmed.Equals("статистика за день", StringComparison.OrdinalIgnoreCase);
+        var isStatus = cmd == "/status" || trimmed.Equals("ℹ️ Статус", StringComparison.OrdinalIgnoreCase);
+        var isPanic = cmd == "/panic" || trimmed.Equals("🛑 Паника", StringComparison.OrdinalIgnoreCase);
+
+        if (isOpenPositions || isDayStats || isStatus || isPanic || cmd == "/stop")
         {
-            var userId = await subscriptions.FindUserIdByTelegramAsync(from.Id, ct);
-            if (userId is null)
+            if (linkedUserId is null)
             {
-                await client.SendMessage(msg.Chat.Id, "Аккаунт не привязан. Используйте /link КОД.", cancellationToken: ct);
+                await client.SendMessage(msg.Chat.Id, "Аккаунт не привязан. Используйте /link КОД.", replyMarkup: kb, cancellationToken: ct);
                 return;
             }
 
-            var session = await registry.GetAsync(userId.Value, ct);
+            var session = await registry.GetAsync(linkedUserId.Value, ct);
             if (cmd == "/stop")
             {
                 session.IsScannerActive = false;
                 await session.PersistScannerStateAsync(false, ct);
-                await client.SendMessage(msg.Chat.Id, "⏸ Сканер остановлен.", cancellationToken: ct);
+                await client.SendMessage(msg.Chat.Id, "Сканер остановлен.", replyMarkup: kb, cancellationToken: ct);
             }
-            else if (cmd == "/panic")
+            else if (isPanic)
             {
                 session.IsScannerActive = false;
                 await session.PersistScannerStateAsync(false, ct);
                 var symbols = session.GetOpenPositions().Keys.ToList();
                 await Task.WhenAll(symbols.Select(symbol => session.ClosePositionAsync(symbol, "Panic", ct)));
-                await client.SendMessage(msg.Chat.Id, $"🛑 Сканер остановлен, закрыто позиций: {symbols.Count}", cancellationToken: ct);
+                await client.SendMessage(msg.Chat.Id, $"Сканер остановлен, закрыто позиций: {symbols.Count}", replyMarkup: kb, cancellationToken: ct);
+            }
+            else if (isOpenPositions)
+            {
+                var positions = session.GetOpenPositions().Values.ToList();
+                if (positions.Count == 0)
+                {
+                    await client.SendMessage(msg.Chat.Id, "Открытых позиций сейчас нет.", replyMarkup: kb, cancellationToken: ct);
+                }
+                else
+                {
+                    var lines = positions.Select(p => string.Format(CultureInfo.InvariantCulture,
+                        "{0} {1} | Вход: {2} | SL: {3} | TP: {4}",
+                        p.Side == "Buy" ? "LONG" : "SHORT", p.Symbol, p.EntryPrice, p.StopLoss, p.TakeProfit));
+                    await client.SendMessage(msg.Chat.Id, "Открытые позиции:
+" + string.Join("
+", lines), replyMarkup: kb, cancellationToken: ct);
+                }
+            }
+            else if (isDayStats)
+            {
+                using var scope = scopeFactory.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                var dayStart = DateTime.UtcNow.Date;
+                var dayEnd = dayStart.AddDays(1);
+                var dayTrades = await db.Trades.AsNoTracking()
+                    .Where(t => t.UserId == linkedUserId.Value && t.OpenedAt >= dayStart && t.OpenedAt < dayEnd)
+                    .ToListAsync(ct);
+
+                var closed = dayTrades.Where(t => t.ClosedAt != null && t.Pnl != null).ToList();
+                var pnl = closed.Sum(t => t.Pnl!.Value);
+                var wins = closed.Count(t => t.Pnl!.Value > 0);
+                var winrate = closed.Count > 0 ? Math.Round(wins * 100.0 / closed.Count, 1) : 0.0;
+
+                var report = string.Format(CultureInfo.InvariantCulture,
+                    "Статистика за день ({0:dd.MM.yyyy} UTC):
+Всего сделок: {1}
+Закрыто: {2}
+Винрейт: {3}%
+PnL: {4:+0.00;-0.00;0.00} USDT",
+                    dayStart, dayTrades.Count, closed.Count, winrate, pnl);
+                await client.SendMessage(msg.Chat.Id, report, replyMarkup: kb, cancellationToken: ct);
             }
             else
             {
                 var positions = session.GetOpenPositions().Values.ToList();
-                var lines = positions.Select(p => string.Format(CultureInfo.InvariantCulture,
-                    "{0} {1} вход {2} SL {3} TP {4}", p.Side == "Buy" ? "🟢" : "🔴", p.Symbol, p.EntryPrice, p.StopLoss, p.TakeProfit));
-                var status = $"Режим: {(session.IsLive ? "LIVE" : "PAPER")}\n" +
-                             $"Сканер: {(session.IsScannerActive ? "работает" : "остановлен")}\n" +
-                             $"Позиций: {positions.Count}" +
-                             (positions.Count > 0 ? "\n" + string.Join("\n", lines) : "");
-                await client.SendMessage(msg.Chat.Id, status, cancellationToken: ct);
+                var hasPlus = await subscriptions.HasPlusAsync(linkedUserId.Value, ct);
+                var (_, usedToday, _) = await subscriptions.CheckDailyTradeLimitAsync(linkedUserId.Value, ct);
+                var limitLine = hasPlus
+                    ? "Лимит сделок: безлимит (ApexFutures+)"
+                    : $"Лимит сделок сегодня: {usedToday}/{SubscriptionService.FreeDailyTradeLimit}";
+                var status = $"Режим: {(session.IsLive ? "LIVE" : "PAPER")}
+" +
+                             $"Сканер: {(session.IsScannerActive ? "работает" : "остановлен")}
+" +
+                             $"Открытых позиций: {positions.Count}
+" +
+                             limitLine;
+                await client.SendMessage(msg.Chat.Id, status, replyMarkup: kb, cancellationToken: ct);
             }
             return;
         }
 
-        if (!isAdmin)
+        if (!isSuper)
             return;
 
-        if (cmd == "/grant" && parts.Length >= 3)
+        var isSuperStats = cmd == "/stats"
+                             || trimmed.Equals("👑 Статистика", StringComparison.OrdinalIgnoreCase)
+                             || trimmed.Equals("статистика", StringComparison.OrdinalIgnoreCase);
+        var isCreatePromo = cmd is "/promo" or "/createpromo"
+                              || trimmed.StartsWith("🎟 Создать промокод", StringComparison.OrdinalIgnoreCase)
+                              || trimmed.StartsWith("создать промокод", StringComparison.OrdinalIgnoreCase);
+
+        if (cmd == "/grant" && parts.Length >= 2)
         {
             var target = parts[1];
-            var planName = string.Join(' ', parts.Skip(2));
-            var (_, message) = await subscriptions.GrantPlanAsync(linkedUserId ?? 0, target, planName, ct);
-            await client.SendMessage(msg.Chat.Id, message, cancellationToken: ct);
+            var days = parts.Length >= 3 && int.TryParse(parts[2], out var d) ? d : 30;
+            var (_, message) = await subscriptions.GrantPlanAsync(linkedUserId ?? 0, target, days, ct);
+            await client.SendMessage(msg.Chat.Id, message, replyMarkup: kb, cancellationToken: ct);
         }
-        else if (cmd == "/promo" && parts.Length >= 2)
+        else if (isCreatePromo)
         {
-            var discount = parts.Length >= 3 && decimal.TryParse(parts[2], NumberStyles.Number, CultureInfo.InvariantCulture, out var d) ? d : 20m;
-            var uses = parts.Length >= 4 && int.TryParse(parts[3], out var u) ? u : 1;
-            var (_, message) = await subscriptions.CreatePromoAsync(parts[1], discount, uses, 30, ct);
-            await client.SendMessage(msg.Chat.Id, message, cancellationToken: ct);
+            var numericTokens = parts
+                .Select(p => p.Trim().TrimEnd('%'))
+                .Select(p => decimal.TryParse(p, NumberStyles.Number, CultureInfo.InvariantCulture, out var val) ? (decimal?)val : null)
+                .Where(v => v.HasValue)
+                .Select(v => v!.Value)
+                .ToList();
+
+            var discount = numericTokens.Count >= 1 ? numericTokens[0] : 20m;
+            var uses = numericTokens.Count >= 2 ? Math.Max(1, (int)Math.Round(numericTokens[1])) : 1;
+
+            var (_, message, _) = await subscriptions.CreateGeneratedPromoAsync(discount, uses, 30, ct);
+            await client.SendMessage(msg.Chat.Id, message, replyMarkup: kb, cancellationToken: ct);
         }
-        else if (cmd == "/stats")
+        else if (isSuperStats)
         {
             using var scope = scopeFactory.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             var users = await db.Users.AsNoTracking().ToListAsync(ct);
-            var active = users.Count(u => u.HasActiveSubscription);
+            var activePlus = users.Count(u => u.HasActiveSubscription);
+            var dayStart = DateTime.UtcNow.Date;
+            var dayTradesCount = await db.Trades.AsNoTracking().CountAsync(t => t.OpenedAt >= dayStart, ct);
+            var (wipeUsed, wipeRemaining, wipeLocked) = await ResetDataHelper.GetStatusAsync(db, ct);
+
             await client.SendMessage(msg.Chat.Id,
-                $"📊 ApexFutures\nПользователей: {users.Count}\nАктивных подписок: {active}\nРаботающих сканеров: {registry.ActiveScanners}\nОткрытых позиций: {registry.OpenPositionsTotal}",
-                cancellationToken: ct);
+                $"Статистика суперпользователя:
+" +
+                $"Пользователей: {users.Count}
+" +
+                $"Активных ApexFutures+: {activePlus}
+" +
+                $"Сделок за сегодня: {dayTradesCount}
+" +
+                $"Активных сканеров: {registry.ActiveScanners}
+" +
+                $"Открытых позиций: {registry.OpenPositionsTotal}
+" +
+                $"Стирание данных: {wipeUsed}/{ResetDataHelper.MaxResetUses} (осталось: {wipeRemaining}, {(wipeLocked ? "заблокировано" : "доступно")})",
+                replyMarkup: kb, cancellationToken: ct);
         }
     }
 
@@ -198,9 +318,11 @@ public sealed class TelegramBotService(
 
     private Task NotifyOpenedAsync(long userId, Position pos, CancellationToken ct)
     {
-        var side = pos.Side == "Buy" ? "🟢 LONG" : "🔴 SHORT";
+        var side = pos.Side == "Buy" ? "LONG" : "SHORT";
         var text = string.Format(CultureInfo.InvariantCulture,
-            "[{0}] {1} {2} · РАНГ {3}\nВход: {4} | SL: {5} | TP: {6}\n{7}",
+            "[{0}] {1} {2} | Ранг {3}
+Вход: {4} | SL: {5} | TP: {6}
+{7}",
             pos.IsPaper ? "PAPER" : "LIVE", side, pos.Symbol, pos.Rank, pos.EntryPrice, pos.StopLoss, pos.TakeProfit, pos.Reason);
         return SendToUserAsync(userId, text, ct, executions: true);
     }
@@ -208,7 +330,7 @@ public sealed class TelegramBotService(
     private Task NotifyClosedAsync(long userId, Position pos, CancellationToken ct)
     {
         var text = string.Format(CultureInfo.InvariantCulture,
-            "[{0}] ⚪ ЗАКРЫТА {1} ({2}) · РАНГ {3}",
+            "[{0}] ЗАКРЫТА {1} ({2}) | Ранг {3}",
             pos.IsPaper ? "PAPER" : "LIVE", pos.Symbol, pos.Side, pos.Rank);
         return SendToUserAsync(userId, text, ct, executions: true);
     }
@@ -216,19 +338,21 @@ public sealed class TelegramBotService(
     private async Task NotifyQueuedAsync(long userId, PendingSignalItem item, CancellationToken ct)
     {
         var s = item.Signal;
-        var side = s.Side == "Buy" ? "🟢 LONG" : "🔴 SHORT";
+        var side = s.Side == "Buy" ? "LONG" : "SHORT";
         var text = string.Format(CultureInfo.InvariantCulture,
-            "🎯 НОВЫЙ СЕТАП · РАНГ {0}\n{1} {2}\nВход: {3} | SL: {4} | TP: {5}\n{6}\nПодтвердите в терминале или кнопкой ниже.",
+            "Новый сетап | Ранг {0}
+{1} {2}
+Вход: {3} | SL: {4} | TP: {5}
+{6}",
             s.Rank, side, s.Symbol, s.EntryPrice, s.StopLoss, s.TakeProfit, s.Reason);
         decimal risk = 0m;
         try { risk = (await registry.GetAsync(userId, ct)).PreviewRiskUsdt(s.Side, s.Rank); } catch { }
-        var label = string.Format(CultureInfo.InvariantCulture, "⚡ Войти ({0:F2}$)", risk);
-        var markup = new Telegram.Bot.Types.ReplyMarkups.InlineKeyboardMarkup(
-            Telegram.Bot.Types.ReplyMarkups.InlineKeyboardButton.WithCallbackData(label, "acc:" + item.Id));
+        var label = string.Format(CultureInfo.InvariantCulture, "Войти ({0:F2}$)", risk);
+        var markup = new InlineKeyboardMarkup(InlineKeyboardButton.WithCallbackData(label, "acc:" + item.Id));
         await SendToUserAsync(userId, text, ct, executions: false, markup);
     }
 
-    private async Task SendToUserAsync(long userId, string text, CancellationToken ct, bool executions, Telegram.Bot.Types.ReplyMarkups.InlineKeyboardMarkup? markup = null)
+    private async Task SendToUserAsync(long userId, string text, CancellationToken ct, bool executions, InlineKeyboardMarkup? markup = null)
     {
         try
         {
