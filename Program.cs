@@ -155,6 +155,7 @@ builder.Services.AddSingleton<MarketDataCache>();
 builder.Services.AddSingleton(new QuantScalpStrategy(bybitOptions.MaxTradesPerDay));
 builder.Services.AddSingleton<BacktestEngine>();
 builder.Services.AddSingleton<SubscriptionService>();
+builder.Services.AddSingleton<LeadLagService>();
 builder.Services.AddSingleton<ScannerLogService>();
 builder.Services.AddSingleton<TraderRegistry>();
 builder.Services.AddHostedService<TradingEngine>();

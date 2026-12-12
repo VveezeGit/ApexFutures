@@ -35,7 +35,8 @@ public sealed record SessionPrefs(
     decimal RiskBudgetUsdt = 20m,
     decimal BaseRiskPct = 5m,
     DateTime? BudgetStartUtc = null,
-    bool DailyLossLimitOn = false);
+    bool DailyLossLimitOn = false,
+    bool ShortOnly = false);
 
 public sealed record ZCandidate(string Symbol, double ZScore, double AbsZ, double ProgressPct);
 
@@ -197,6 +198,26 @@ public sealed class TraderService
     }
     public ScalpFilterSettings Filters { get; set; }
 
+    /// <summary>Лимит сделок в день по тарифу (null — подписка активна).</summary>
+    public int? PlanDailyCap { get; set; }
+    private int DayCap => PlanDailyCap is { } c ? Math.Min(c, _options.MaxTradesPerDay) : _options.MaxTradesPerDay;
+
+    /// <summary>Бесплатный доступ (в т.ч. после окончания подписки): PAPER, только «Осторожная», лимит сделок в день.</summary>
+    public void ApplyPlan(bool hasPlus)
+    {
+        PlanDailyCap = hasPlus ? null : SubscriptionService.FreeDailyTradeLimit;
+        if (hasPlus) return;
+        if (Mode != TradingMode.Paper) SetTradingMode(TradingMode.Paper);
+        TimeframePair = "1h + 15m";
+        MinRank = "S+";
+        DailyLossLimitOn = false;
+        Filters = Filters with
+        {
+            Mode = "ZScore", ZEntry = 3.5m, ZMax = 4.5m, ZWindow = 36, BtcMoveMax = 0.015m, RegimeMaxPhi = 0.70m,
+            BtcTrendMax = 0.04m, UseOrderBook = true, UseRsi = true, MinRank = "S+", ShortOnly = false
+        };
+    }
+
     public event Action<long, Position>? OnPositionOpened;
     public event Action<long, Position>? OnPositionClosed;
     public event Action<long, PendingSignalItem>? OnSignalQueued;
@@ -341,7 +362,8 @@ public sealed class TraderService
         RiskBudgetUsdt: RiskBudgetUsdt,
         BaseRiskPct: BaseRiskPct,
         BudgetStartUtc: BudgetStartUtc,
-        DailyLossLimitOn: DailyLossLimitOn));
+        DailyLossLimitOn: DailyLossLimitOn,
+        ShortOnly: Filters.ShortOnly));
 
     public void ApplyPrefsJson(string? json)
     {
@@ -378,6 +400,7 @@ public sealed class TraderService
                 RegimeMaxPhi = p.RegimeMaxPhi is >= 0m and <= 0.99m ? p.RegimeMaxPhi : Filters.RegimeMaxPhi,
                 BtcTrendMax = p.BtcTrendMax is >= 0m and <= 0.2m ? p.BtcTrendMax : Filters.BtcTrendMax,
                 BetaAdjust = p.BetaAdjust,
+                ShortOnly = p.ShortOnly,
                 PartialCloseFraction = p.PartialCloseFraction is >= 0m and <= 0.9m ? p.PartialCloseFraction : Filters.PartialCloseFraction,
                 PartialTakeProfitR = p.PartialTakeProfitR is >= 0.5m and <= 5m ? p.PartialTakeProfitR : Filters.PartialTakeProfitR,
                 MoveStopToBeAfterPartial = p.MoveStopToBeAfterPartial,
@@ -554,7 +577,7 @@ public sealed class TraderService
             // Не выключаем сканер насовсем: лимиты сбрасываются в 00:00 UTC, и сканирование продолжится само.
             if (pauseReason is not null && PauseNote != pauseReason)
                 _logger.LogWarning("User {UserId}: новые входы на паузе до следующего дня — {Reason}", UserId, pauseReason);
-            PauseNote = pauseReason ?? $"Лимит сделок в день ({_options.MaxTradesPerDay}) исчерпан — пауза до 00:00 UTC";
+            PauseNote = pauseReason ?? $"Лимит сделок в день ({DayCap}) исчерпан — пауза до 00:00 UTC";
             ScanLogAdd("⏸ Пауза входов: " + PauseNote);
             if (_pauseNotified != PauseNote)
             {
@@ -1485,7 +1508,7 @@ public sealed class TraderService
                 stopReason = $"Достигнут дневной лимит убытка ({_dailyPnlR:F1}R <= {DailyMaxLossR:F1}R)";
                 return false;
             }
-            if (_tradesToday >= _options.MaxTradesPerDay)
+            if (_tradesToday >= DayCap)
             {
                 stopReason = null;
                 return false;
@@ -1500,7 +1523,7 @@ public sealed class TraderService
         lock (_riskLock)
         {
             RollDayIfNeeded();
-            if ((DailyLossLimitOn && _dailyPnlR <= DailyMaxLossR) || _tradesToday >= _options.MaxTradesPerDay)
+            if ((DailyLossLimitOn && _dailyPnlR <= DailyMaxLossR) || _tradesToday >= DayCap)
                 return false;
             _tradesToday++;
             return true;

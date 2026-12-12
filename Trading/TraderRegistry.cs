@@ -210,11 +210,8 @@ public sealed class TraderRegistry(
                 // Без доступа новые входы запрещены, но уже открытые позиции продолжаем сопровождать.
                 if (session.IsScannerActive && !await subscriptions.HasAccessAsync(session.UserId, ct))
                     session.IsScannerActive = false;
-                // Тариф понизился/истёк: LIVE/DEMO принудительно возвращаем в PAPER
-                var tierNow = await subscriptions.GetTierAsync(session.UserId, ct);
-                if ((session.Mode == TradingMode.Live && tierNow < SubscriptionService.TierPro) ||
-                    (session.Mode == TradingMode.Demo && tierNow < SubscriptionService.TierStart))
-                    session.SetTradingMode(TradingMode.Paper);
+                // Тариф истёк: возвращаем бесплатные ограничения
+                session.ApplyPlan(await subscriptions.HasPlusAsync(session.UserId, ct));
                 await session.ScanAllSymbolsAsync(ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { }

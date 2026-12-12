@@ -10,10 +10,10 @@ public sealed record ScalpFilterSettings(
     string MinRank = "A",
     string Mode = "ZScore",
     bool UseSessionFilter = false,
-    decimal PartialTakeProfitR = 0.75m,
+    decimal PartialTakeProfitR = 0.9m,
     decimal PartialCloseFraction = 0.5m,
     bool MoveStopToBeAfterPartial = true,
-    int TimeStopBars = 15,
+    int TimeStopBars = 20,
     decimal TimeStopMinProgressR = 0.25m,
     decimal BookBonusRatio = 1.25m,
     decimal Session1From = 8.0m, decimal Session1To = 13.0m,
@@ -25,7 +25,11 @@ public sealed record ScalpFilterSettings(
     decimal RegimeMaxPhi = 0m,
     decimal BtcTrendMax = 0m,
     bool BetaAdjust = false,
-    decimal MinReversionToRisk = 0.8m);
+    decimal MinReversionToRisk = 0.8m,
+    decimal MinAtrPct = 0.006m,
+    decimal LongZExtra = 0.25m,
+    decimal ZRrCap = 1.5m,
+    bool ShortOnly = false);
 
 public sealed record DetailedSignal(
     TradingSignal Signal,
