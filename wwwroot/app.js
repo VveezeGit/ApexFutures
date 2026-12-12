@@ -693,24 +693,6 @@ function tryExchangeMode(mode) {
   }
 }
 
-function exportTradesCsv() {
-  const list = trades.filter((t) => t.closedAt && !isAborted(t) && (analyticsModeFilter === 'all' ||
-    (t.tradingMode || (t.isPaper ? 'PAPER' : 'LIVE')).toUpperCase() === analyticsModeFilter));
-  if (!list.length) return;
-  const cell = (v) => {
-    let s = String(v ?? '');
-    if (/^[=+@\t\r]|^-(?!\d)/.test(s)) s = "'" + s;
-    return '"' + s.replace(/"/g, '""') + '"';
-  };
-  const cols = ['closedAt', 'openedAt', 'tradingMode', 'symbol', 'side', 'qty', 'entry', 'exit', 'pnl', 'reason'];
-  const csv = '\ufeff' + [cols.join(';'), ...list.map((t) => cols.map((c) => cell(t[c])).join(';'))].join('\r\n');
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-  a.download = 'apexfutures-trades-' + analyticsModeFilter + '.csv';
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-}
-
 function renderAnalytics() {
   let list = trades.filter((t) => t.closedAt && !isAborted(t));
   if (analyticsModeFilter !== 'all') {
@@ -1030,8 +1012,18 @@ async function runBt(resume) {
       sec.buckets.map(bucket).join('') + (sec.hint ? '<div class="note">' + esc(sec.hint) + '</div>' : '') + '</div></details>').join('');
     const killers = (bd.killers || []).map((k) => line(k.dimension + ': ' + k.bucket.key, signed(k.bucket.totalR, 1) + ' R')).join('');
     const ranks = d.ranks || [];
+    const strategyRows = (d.strategyBreakdown || []).map(x =>
+      '<div class="lock-row" style="align-items:flex-start"><div style="min-width:0"><b>' + esc(x.strategy) + '</b><div class="note">' +
+      (x.included ? (x.trades + ' сд. · WR ' + x.winRate + '% · среднее ' + signed(x.avgR, 3) + ' R') : 'НЕ СИМУЛИРУЕТСЯ') +
+      '<div class="note">' + esc(x.note || '') + '</div></div></div><b class="mono">' + (x.included ? signed(x.totalR, 2) + ' R' : '—') + '</b></div>').join('');
+    const tradeRows = (d.tradeDetails || []).map((t, i) =>
+      '<div class="lock-row"><div style="min-width:0"><b>' + (i + 1) + '. ' + esc(t.symbol) + ' · ' + esc(t.side === 'Buy' ? 'LONG' : 'SHORT') + '</b>' +
+      '<div class="note">' + esc(t.strategy) + ' · вход ' + esc(new Date(t.entryUtc).toLocaleString('ru-RU')) + ' · выход ' + esc(new Date(t.exitUtc).toLocaleString('ru-RU')) +
+      '<br>' + esc(t.exit || '—') + ' · ' + esc(t.holdBars) + ' свеч.</div></div><b class="mono ' + (t.r >= 0 ? 'pos' : 'negc') + '">' + signed(t.r, 2) + ' R</b></div>').join('');
     el('btRanks').innerHTML =
       '<div class="note" style="margin-bottom:8px">R — ваш риск на одну сделку. Рискуете 1$, тогда +2 R = +2$.</div>' +
+      (strategyRows ? '<details open style="margin:10px 0"><summary style="cursor:pointer;font-weight:700">Результаты по стратегиям</summary>' + strategyRows + '</details>' : '') +
+      (tradeRows ? '<details style="margin:10px 0"><summary style="cursor:pointer;font-weight:700">Все сделки (' + (d.tradeDetails || []).length + ')</summary>' + tradeRows + '</details>' : '') +
       extra.map(([k, v]) => line(k, v)).join('') +
       warn.map((w) => '<div class="note" style="color:var(--acc2)">' + esc(w) + '</div>').join('') +
       (ranks.length ? '<div class="note" style="margin-top:10px">По силе сигнала (ZN — самый сильный), без лимитов</div>' : '') +
@@ -1567,8 +1559,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const t = trades.find((x) => String(x.id) === row.dataset.trade); if (t) openTradeModal(t);
   });
 
-  if (el('csvExport')) el('csvExport').onclick = exportTradesCsv;
-  document.querySelectorAll('#anModeChips .chip[data-m]').forEach((c) => c.onclick = () => { analyticsModeFilter = c.dataset.m; renderAnalytics(); });
+  document.querySelectorAll('#anModeChips .chip').forEach((c) => c.onclick = () => { analyticsModeFilter = c.dataset.m; renderAnalytics(); });
   el('jSearch').oninput = (e) => { journal.q = e.target.value; renderJournal(); };
   el('jSide').onchange = (e) => { journal.side = e.target.value; renderJournal(); };
   el('jMode').onchange = (e) => { journal.mode = e.target.value; renderJournal(); };

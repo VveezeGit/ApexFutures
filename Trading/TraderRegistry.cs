@@ -15,11 +15,8 @@ public sealed class TraderRegistry(
     SubscriptionService subscriptions,
     ScannerLogService scannerLog,
     IServiceScopeFactory scopeFactory,
-    ILoggerFactory loggerFactory,
-    StrategySettingsService strategySettings)
+    ILoggerFactory loggerFactory)
 {
-    private int _btcHooked;
-
     private readonly ConcurrentDictionary<long, TraderService> _sessions = new();
     private readonly SemaphoreSlim _gate = new(1, 1);
 
@@ -71,19 +68,7 @@ public sealed class TraderRegistry(
             session.OnNotice += (u, t) => OnNotice?.Invoke(u, t);
 
             await ApplyCredentialsAsync(session, ct);
-            session.RiskGate = () =>
-            {
-                var set = strategySettings.Get(userId);
-                return (set.StopNewEntries, set.MaxOpenPositions);
-            };
-            if (Interlocked.Exchange(ref _btcHooked, 1) == 0)
-                strategySettings.BtcToggled += (id, on) =>
-                {
-                    if (_sessions.TryGetValue(id, out var target)) target.BtcStrategyEnabled = on;
-                };
             _sessions[userId] = session;
-            // Читаем после публикации сессии, чтобы не потерять параллельное переключение.
-            session.BtcStrategyEnabled = strategySettings.Get(userId).Strategies[ApexFutures.Strategies.StrategyProfiles.Btc].Enabled;
             return session;
         }
         finally

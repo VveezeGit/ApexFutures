@@ -554,39 +554,6 @@ public sealed class TraderService
         }
     }
 
-    private volatile bool _btcStrategyEnabled = true;
-    public bool BtcStrategyEnabled { get => _btcStrategyEnabled; set => _btcStrategyEnabled = value; }
-
-    /// <summary>Сигнал дополнительной стратегии: только PAPER, через те же лимиты, что и основной сканер.</summary>
-    public async Task<string> TakeStrategySignalAsync(ApexFutures.Strategies.StrategySignal source, string name, CancellationToken ct)
-    {
-        await EnsureStateRestoredAsync(ct);
-        if (Mode != TradingMode.Paper) return "сигнал принят; сделки новых стратегий — только в PAPER";
-        if (!IsScannerActive) return "сигнал принят; сканер остановлен, сделка не открыта";
-
-        var buy = string.Equals(source.Side, "Buy", StringComparison.OrdinalIgnoreCase);
-        var dir = buy ? 1m : -1m;
-        if (_options.UseCorrelationGuard && _positions.Values.Count(p =>
-                string.Equals(p.Side, source.Side, StringComparison.OrdinalIgnoreCase)) >= MaxSameDirectionPositions)
-            return "слишком много позиций в одну сторону";
-
-        var signal = new TradingSignal(source.Symbol, source.Side, source.ReferencePrice,
-            source.ReferencePrice * (1m - dir * source.StopLossPct / 100m),
-            source.ReferencePrice * (1m + dir * source.TakeProfitPct / 100m),
-            60, "A", $"{name} · {source.Reason}", DateTime.UtcNow) { PaperOnly = true };
-
-        if (!IsAutoMode)
-        {
-            var item = new PendingSignalItem(Guid.NewGuid().ToString("N")[..12], signal, DateTime.UtcNow);
-            _pendingSignals[item.Id] = item;
-            OnSignalQueued?.Invoke(UserId, item);
-            return "сигнал ждёт вашего подтверждения";
-        }
-        return await OpenPositionFromSignalAsync(signal, ct)
-            ? "открыта учебная сделка"
-            : "учебная сделка не открыта (причина — в журнале сканера)";
-    }
-
     public async Task ScanAllSymbolsAsync(CancellationToken ct)
     {
         await EnsureStateRestoredAsync(ct);
@@ -603,8 +570,7 @@ public sealed class TraderService
 
         await ManageOpenPositionsAsync(ct);
 
-        // Выключение стратегии прекращает новые сигналы, но не трогает открытые позиции.
-        if (!IsScannerActive || !BtcStrategyEnabled) return;
+        if (!IsScannerActive) return;
 
         RollDayIfNeeded();
         if (!CanOpenNewTrade(out var pauseReason))
@@ -727,8 +693,6 @@ public sealed class TraderService
 
                 var sideName = string.Equals(signal.Side, "Buy", StringComparison.OrdinalIgnoreCase) ? "Long" : "Short";
                 ScanLogAdd($"🎯 Сигнал {symbol} {sideName}, ранг {signal.Rank} (score {signal.Confidence})", ScannerLogCategory.Action, symbol);
-
-                if (!BtcStrategyEnabled) break;
 
                 if (_options.UseCorrelationGuard)
                 {
@@ -995,47 +959,7 @@ public sealed class TraderService
         }
         await FinalizeCloseAsync(pos, exitPrice, reason, sendExchangeOrder: !pos.IsPaper, ct);
     }
-    public Func<(bool StopNewEntries, int MaxOpenPositions)> RiskGate { get; set; } = () => (false, 0);
-    private readonly SemaphoreSlim _openGate = new(1, 1);
-
-    /// <summary>Единый допуск к новому входу: входы одного пользователя идут строго по очереди.</summary>
     private async Task<bool> OpenPositionFromSignalAsync(TradingSignal signal, CancellationToken ct)
-    {
-        await _openGate.WaitAsync(ct);
-        try
-        {
-            var (stop, maxOpen) = RiskGate();
-            var refusal = stop ? "включён стоп новых входов"
-                : _positions.ContainsKey(signal.Symbol) ? "по символу уже есть позиция"
-                : maxOpen > 0 && _positions.Count >= maxOpen ? $"лимит открытых позиций ({maxOpen})"
-                : await HasUnconfirmedOrderAsync(signal.Symbol, ct) ? "предыдущий ордер ещё не подтверждён биржей"
-                : null;
-            if (refusal is not null)
-            {
-                ScanLogAdd($"🛑 {signal.Symbol}: вход отклонён — {refusal}", ScannerLogCategory.Scanner, signal.Symbol);
-                return false;
-            }
-            return await OpenPositionCoreAsync(signal, ct);
-        }
-        finally
-        {
-            _openGate.Release();
-        }
-    }
-
-    // После обрыва связи ордер мог дойти до биржи: 10 минут не отправляем по символу новый.
-    private async Task<bool> HasUnconfirmedOrderAsync(string symbol, CancellationToken ct)
-    {
-        var mode = Mode;
-        if (mode == TradingMode.Paper) return false;
-        using var scope = _scopeFactory.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<ApexFutures.Data.AppDbContext>();
-        var since = DateTime.UtcNow.AddMinutes(-10);
-        return await db.PendingOrders.AsNoTracking().AnyAsync(x => x.UserId == UserId && x.TradingMode == mode &&
-            x.Symbol == symbol && x.Status == "Submitting" && x.CreatedAt >= since, ct);
-    }
-
-    private async Task<bool> OpenPositionCoreAsync(TradingSignal signal, CancellationToken ct)
     {
         if (!TryReserveTradeSlot())
         {
@@ -1069,8 +993,6 @@ public sealed class TraderService
 
             var tradeMode = Mode;
             var isPaper = tradeMode == TradingMode.Paper || _tradeClient is null;
-            // Повторная проверка в точке отправки: режим мог смениться, пока сигнал ждал.
-            if (signal.PaperOnly && tradeMode != TradingMode.Paper) return false;
             if (!isPaper)
             {
                 try

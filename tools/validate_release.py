@@ -72,10 +72,12 @@ require("MaxSignalAge" in signal_gate and "MaxFutureSkew" in signal_gate,
 require("DuplicateWindow" in signal_gate and "opposite-side signal conflict" in signal_gate,
         "Strategy signal gate deduplicates and blocks short-window direction conflicts")
 coordinator = read("Trading/StrategyCoordinator.cs")
-require("$\"{userId}:{mode}\"" in coordinator and "OpenPosition" not in coordinator.replace("GetOpenPositions", ""),
-        "Coordinator decides per user and trading mode and places no orders")
-require("_signalGate.TryAccept(signal, now" in coordinator,
-        "Coordinator applies signal hygiene before allowing")
+require("var handler = OnSignal;" in coordinator and
+        "Refusing to dispatch strategy signal without account context" in coordinator and
+        "handler.Invoke(signal, token)" not in coordinator,
+        "Coordinator fails closed instead of dispatching without user/account/trading-mode context")
+require("_signalGate.TryAccept(signal, nowUtc" in coordinator,
+        "Coordinator applies market-level signal hygiene before routing")
 require("lastTradeSec" in terminal and "lastTickerSec" in terminal and "wsLastError" in terminal,
         "Authenticated terminal state includes WebSocket freshness telemetry")
 require(all(name in strategy_models or name in coordinator for name in

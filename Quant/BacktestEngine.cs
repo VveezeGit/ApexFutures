@@ -27,6 +27,8 @@ public sealed record BacktestStats(
     double McDrawdownP50, double McDrawdownP95, double ProbProfit);
 
 public sealed record BacktestBaseline(int Trades, double WinRate, double ExpectancyR, double ProfitFactor, double EdgeR);
+public sealed record BacktestStrategySummary(string Strategy, bool Included, int Trades, int Wins, double WinRate, double TotalR, double AvgR, string Note);
+public sealed record BacktestTradeRow(string Strategy, string Symbol, string Side, string Rank, DateTime SignalUtc, DateTime EntryUtc, DateTime ExitUtc, double R, string Exit, int HoldBars);
 
 public sealed record BacktestReport(
     decimal TargetRr,
@@ -49,7 +51,9 @@ public sealed record BacktestReport(
     int RawSignals = 0,
     BacktestBreakdown? Breakdown = null,
     BacktestBaseline? Baseline = null,
-    BacktestStats? Stats = null);
+    BacktestStats? Stats = null,
+    IReadOnlyList<BacktestStrategySummary>? StrategyBreakdown = null,
+    IReadOnlyList<BacktestTradeRow>? TradeDetails = null);
 
 public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy strategy, BybitOptions options)
 {
@@ -71,7 +75,7 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
         DateTime SignalUtc, DateTime EntryUtc, DateTime ExitUtc,
         string Pattern, bool HasFvg, bool HasSweep, int HourUtc,
         double AbsZ = double.NaN, double Phi = double.NaN, double BtcTrend = double.NaN, double AtrPct = double.NaN, double RevToRisk = double.NaN,
-        string Exit = "", int HoldBars = 0);
+        string Exit = "", int HoldBars = 0, string Strategy = "BTC Deviation / Z-Score");
 
     /// <summary>Состояние рынка на момент сигнала (считается один раз на сделку, не на каждую свечу).</summary>
     private sealed record SignalCtx(double AbsZ, double Phi, double BtcTrend, double AtrPct, double RevToRisk);
@@ -245,11 +249,31 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
         }
 
         var stats = ComputeStats(accepted);
+        var strategyBreakdown = new List<BacktestStrategySummary>();
+        var included = accepted.GroupBy(t => t.Strategy, StringComparer.OrdinalIgnoreCase);
+        foreach (var group in included)
+        {
+            var g = group.ToList(); var winsForStrategy = g.Count(t => t.R > 0); var sum = g.Sum(t => t.R);
+            strategyBreakdown.Add(new BacktestStrategySummary(group.Key, true, g.Count(), winsForStrategy,
+                Math.Round(100.0 * winsForStrategy / g.Count(), 1), Math.Round(sum, 2), Math.Round(sum / g.Count(), 3),
+                "Смоделирована на исторических свечах этим бэктестером."));
+        }
+        if (!strategyBreakdown.Any(x => x.Strategy == "BTC Deviation / Z-Score"))
+            strategyBreakdown.Add(new BacktestStrategySummary("BTC Deviation / Z-Score", true, 0, 0, 0, 0, 0,
+                "Стратегия проверялась, но после фильтров/лимитов закрытых сделок не осталось."));
+        strategyBreakdown.AddRange(new[]
+        {
+            new BacktestStrategySummary("Impulse Reversal", false, 0, 0, 0, 0, 0, "Не включена в расчёт: генератор требует исторические сделки (tick/trade stream), OHLCV-свечи не воспроизводят его условия."),
+            new BacktestStrategySummary("Post-Funding Reaction", false, 0, 0, 0, 0, 0, "Не включена в расчёт: нужны исторические funding rates и снимки рынка около settlement."),
+            new BacktestStrategySummary("Range Expansion", false, 0, 0, 0, 0, 0, "Не включена в расчёт: генератор использует поток сделок и короткие окна объёма/сжатия."),
+        });
+        var tradeDetails = accepted.OrderBy(t => t.SignalUtc).Select(t => new BacktestTradeRow(t.Strategy, t.Symbol, t.Side, t.Rank,
+            t.SignalUtc, t.EntryUtc, t.ExitUtc, Math.Round(t.R, 3), t.Exit, t.HoldBars)).ToList();
 
         return new BacktestReport(
             cfg.RiskRewardRatio, timeframePair, n, totalR, winRate, avgR, Math.Round(maxDd, 1), pf, expectancy,
             maxLoss, openAtEnd, fromUtc, toUtc, WithOrderBook: false, rows,
-            MinRank: userCfg.MinRank, SkippedByRules: skipped, RawSignals: rawTrades.Count, Breakdown: breakdown, Baseline: baseline, Stats: stats);
+            MinRank: userCfg.MinRank, SkippedByRules: skipped, RawSignals: rawTrades.Count, Breakdown: breakdown, Baseline: baseline, Stats: stats, StrategyBreakdown: strategyBreakdown, TradeDetails: tradeDetails);
     }
 
     /// <summary>
@@ -709,7 +733,7 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
             symbol, sig.Side, sig.Rank, r, ltfClose, entryTime, exitTime,
             pattern, hasFvg, hasSweep, ltf[i].Timestamp.Hour,
             ctx?.AbsZ ?? double.NaN, ctx?.Phi ?? double.NaN, ctx?.BtcTrend ?? double.NaN, ctx?.AtrPct ?? double.NaN, ctx?.RevToRisk ?? double.NaN,
-            exitWhy, Math.Max(0, exitIdx - fillBar));
+            exitWhy, Math.Max(0, exitIdx - fillBar), "BTC Deviation / Z-Score");
         return (stat, exitIdx, openAtEnd);
     }
 

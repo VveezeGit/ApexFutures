@@ -16,7 +16,7 @@ public sealed class StrategySignalGate
     private readonly object _sync = new();
     private readonly Dictionary<string, AcceptedSignal> _lastBySymbol = new(StringComparer.OrdinalIgnoreCase);
 
-    public bool TryAccept(StrategySignal signal, DateTime nowUtc, out string reason, string scope = "")
+    public bool TryAccept(StrategySignal signal, DateTime nowUtc, out string reason)
     {
         reason = string.Empty;
         if (string.IsNullOrWhiteSpace(signal.Symbol) || signal.ReferencePrice <= 0)
@@ -36,7 +36,7 @@ public sealed class StrategySignalGate
             return false;
         }
 
-        var symbol = scope + "|" + signal.Symbol.Trim().ToUpperInvariant();
+        var symbol = signal.Symbol.Trim().ToUpperInvariant();
         lock (_sync)
         {
             if (_lastBySymbol.TryGetValue(symbol, out var previous))
