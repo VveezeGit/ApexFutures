@@ -442,12 +442,6 @@ async function refreshTrades() {
 function updateScanBtn() {
   const b = el('scanBtn');
   if (!b) return;
-  if (state.tier === 0) {
-    b.disabled = true;
-    b.textContent = '🔒 НУЖНА ПОДПИСКА';
-    b.className = 'btn big';
-    return;
-  }
   b.disabled = scannerReqInFlight;
   b.textContent = state.isRunning ? '⏸ ОСТАНОВИТЬ СКАНЕР' : '▶ ЗАПУСТИТЬ СКАНЕР';
   b.className = 'btn big ' + (state.isRunning ? 'btn-danger' : 'btn-acc');
@@ -678,13 +672,7 @@ function renderTradesBody() {
 function applyTierUi() {
   const tier = state.tier;
   if (tier === null || tier === undefined) return;
-  const noSub = tier === 0;
-  document.querySelectorAll('.nav-btn:not(.nav-hidden)').forEach((b) => {
-    const t = b.dataset.tab;
-    const allowed = !noSub || t === 'profile';
-    b.classList.toggle('hidden', !allowed);
-  });
-  if (noSub && activeTab !== 'profile' && activeTab !== 'changelog' && activeTab !== 'help' && activeTab !== 'app') goTab('profile');
+  document.querySelectorAll('.nav-btn').forEach((b) => b.classList.remove('hidden'));
   updateScanBtn();
   const defaultCaps = {
     live: tier >= 2, demo: tier >= 1, settings: tier >= 2, deep: tier >= 5, fullTheme: tier === 3 || tier >= 5,
@@ -695,27 +683,27 @@ function applyTierUi() {
   const lockEl = (node, on, why) => { if (!node) return; node.classList.toggle('tier-locked', !!on); if (on) node.title = why; else node.removeAttribute('title'); };
   document.querySelectorAll('#segMode button').forEach((btn) => {
     const m = btn.dataset.mode;
-    if (m === 'DEMO') lockEl(btn, !c.demo, 'Нужна подписка');
-    if (m === 'LIVE') lockEl(btn, !c.live, 'Реальный счёт — с тарифа BEGINNER');
+    if (m === 'DEMO') lockEl(btn, !c.demo, 'Нужен ApexFutures+');
+    if (m === 'LIVE') lockEl(btn, !c.live, 'Реальный счёт — с ApexFutures+');
   });
   if (!c.live) show('modeLockPlate'); else hide('modeLockPlate');
-  ['rankChips', 'filterChips', 'segRisk'].forEach((id) => lockEl(el(id) && el(id).closest('.card'), !c.settings, 'Настройки — с тарифа BEGINNER'));
+  ['rankChips', 'filterChips', 'segRisk'].forEach((id) => lockEl(el(id) && el(id).closest('.card'), !c.settings, 'Настройки — с ApexFutures+'));
   document.querySelectorAll('[data-preset]').forEach((b) => lockEl(b, !(c.presets || []).includes(b.dataset.preset), 'Стратегия недоступна на вашем тарифе'));
-  ['zEntrySel', 'zMaxSel', 'zWindowSel'].forEach((id) => lockEl(el(id) && el(id).closest('label'), !c.deep, 'Глубокие настройки — с тарифа EXPERT'));
-  ['btcMoveSel', 'regimeSel', 'btcTrendSel', 'betaSel'].forEach((id) => lockEl(el(id) && el(id).closest('label'), !c.reversal, 'Фильтры разворота — с тарифа STARTUP+'));
-  lockEl(el('segDll') && el('segDll').closest('.card'), !c.dailyLimit, 'Защита от слива за день — с тарифа STARTUP+');
-  lockEl(el('calcFrac') && el('calcFrac').closest('.card'), !c.deep, 'Калькулятор частичного фикса — с тарифа EXPERT');
+  ['zEntrySel', 'zMaxSel', 'zWindowSel'].forEach((id) => lockEl(el(id) && el(id).closest('label'), !c.deep, 'Глубокие настройки — с ApexFutures+'));
+  ['btcMoveSel', 'regimeSel', 'btcTrendSel', 'betaSel'].forEach((id) => lockEl(el(id) && el(id).closest('label'), !c.reversal, 'Фильтры разворота — с ApexFutures+'));
+  lockEl(el('segDll') && el('segDll').closest('.card'), !c.dailyLimit, 'Защита от слива за день — с ApexFutures+');
+  lockEl(el('calcFrac') && el('calcFrac').closest('.card'), !c.deep, 'Калькулятор частичного фикса — с ApexFutures+');
   const fullBtn = document.querySelector('#perfSeg [data-perf="full"]');
-  lockEl(fullBtn, !c.fullTheme, 'Полная тема — с тарифа STARTUP (кроме STARTUP+)');
+  lockEl(fullBtn, !c.fullTheme, 'Полная тема — с ApexFutures+');
   if (!c.fullTheme && !window.__lite) { const lb = document.querySelector('#perfSeg [data-perf="lite"]'); if (lb) lb.click(); }
 }
 
 function tryExchangeMode(mode) {
-  const need = mode === 'LIVE' ? 2 : 1;
-  if (state.tier !== null && state.tier !== undefined && state.tier < need) {
+  const caps = state.caps || {};
+  if (state.tier !== null && state.tier !== undefined && !(mode === 'LIVE' ? caps.live : caps.demo)) {
     renderState();
     show('modeLockPlate');
-    toast(mode === 'LIVE' ? '🔒 Реальный счёт — с тарифа BEGINNER' : '🔒 Нужна подписка');
+    toast(mode === 'LIVE' ? '🔒 Реальный счёт — с ApexFutures+' : '🔒 Нужен ApexFutures+');
     haptic('error');
     return;
   }
@@ -1217,7 +1205,7 @@ async function loadProfile() {
   el('profName').textContent = p.username;
   el('profTier').textContent = p.plan;
   if (p.tier !== undefined && p.tier !== null) { state.tier = p.tier; if (p.caps) state.caps = p.caps; applyTierUi(); }
-  el('profSub').textContent = p.tier >= 1 ? 'Тариф ' + (p.tierName || '') + (p.tier >= 6 ? ': всё без ограничений' : '') : 'Требуется подписка — выберите тариф ниже';
+  el('profSub').textContent = p.tier >= 1 ? 'ApexFutures+: без ограничений' : 'Бесплатный тариф: до 5 сделок в день';
   el('profWr').textContent = p.winRate + '%';
   el('profTrades').textContent = p.tradesCount;
   el('profRr').textContent = (p.netRr >= 0 ? '+' : '') + p.netRr + ' R';

@@ -115,7 +115,7 @@ public sealed class SubscriptionService
                 ? new[] { "core", "core2", "m15", "m5", "safe", "bal", "more" }
                 : new[] { "core" },
             fullTheme = hasPlus,
-            dailyLimit = !hasPlus,
+            dailyLimit = hasPlus,
             reversal = hasPlus
         };
     }
@@ -344,6 +344,98 @@ public sealed class SubscriptionService
         return (true, $"Пользователю {user.Username} выдан ApexFutures+ на {validDays}д (до {user.PlanExpiresAt:dd.MM.yyyy HH:mm} UTC)");
     }
 
+    // ---------- Совместимость: выдача и промокоды по НАЗВАНИЮ тарифа (админка и биллинг передают planName) ----------
+
+    private async Task<(bool Ok, string Message)> GrantByPlanNameCoreAsync(
+        AppDbContext db, long actorId, User user, string planName, CancellationToken ct)
+    {
+        var name = (planName ?? string.Empty).Trim().ToLower();
+        var plan = await db.SubscriptionPlans.FirstOrDefaultAsync(p => p.PlanName.ToLower() == name, ct);
+        if (plan is null)
+            return (false, $"Тариф '{planName}' не найден");
+
+        if (plan.DurationDays is { } d && d > 0)
+            return await GrantPlusByDaysCoreAsync(db, actorId, user, d, ct);
+
+        // Бессрочный тариф может выдать только суперпользователь
+        if (actorId != 0)
+        {
+            var actor = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == actorId, ct);
+            if (actor is null || EffectiveRole(actor) != UserRole.SuperAdmin)
+                return (false, "Бессрочный тариф может выдать только суперпользователь");
+        }
+
+        user.PlanId = plan.Id;
+        user.IsLifetime = true;
+        user.PlanExpiresAt = null;
+        user.UpdatedAt = DateTime.UtcNow;
+        db.AuditLogs.Add(new AuditLog
+        {
+            ActorUserId = actorId,
+            Action = "grant",
+            TargetUserId = user.Id,
+            Details = $"{plan.PlanName} (БЕЗЛИМИТ)",
+            CreatedAt = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync(ct);
+        InvalidateTier(user.Id);
+        return (true, $"Пользователю {user.Username} выдан тариф {plan.PlanName} (БЕЗЛИМИТ)");
+    }
+
+    public async Task<(bool Ok, string Message)> GrantPlanByIdAsync(long actorId, long userId, string planName, CancellationToken ct = default)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var user = await db.Users.FirstOrDefaultAsync(u => u.Id == userId, ct);
+        if (user is null)
+            return (false, "Пользователь не найден");
+        return await GrantByPlanNameCoreAsync(db, actorId, user, planName, ct);
+    }
+
+    public async Task<(bool Ok, string Message)> GrantPlanAsync(long actorId, string target, string planName, CancellationToken ct = default)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var t = (target ?? string.Empty).Trim().TrimStart('@');
+        var tl = t.ToLower();
+        long.TryParse(t, out var asNumber);
+
+        var matches = await db.Users
+            .Where(u => u.Username.ToLower() == tl
+                        || (asNumber > 0 && u.TelegramId == asNumber)
+                        || (u.TelegramUsername != null && u.TelegramUsername.ToLower() == tl))
+            .Take(2)
+            .ToListAsync(ct);
+
+        if (matches.Count == 0)
+            return (false, $"Пользователь '{target}' не найден");
+        if (matches.Count > 1)
+            return (false, $"'{target}' подходит нескольким пользователям, выдайте по ID");
+
+        return await GrantByPlanNameCoreAsync(db, actorId, matches[0], planName, ct);
+    }
+
+    public async Task<(bool Ok, string Message, string? Code)> CreateGeneratedPromoAsync(
+        string planName, decimal discountPct, int maxUses, int validDays, CancellationToken ct = default)
+    {
+        PlanInfo? info;
+        using (var scope = _scopeFactory.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var name = (planName ?? string.Empty).Trim().ToLower();
+            info = await db.SubscriptionPlans.AsNoTracking()
+                .Where(p => p.PlanName.ToLower() == name)
+                .Select(p => new PlanInfo(p.Id, p.DurationDays))
+                .FirstOrDefaultAsync(ct);
+        }
+        if (info is null)
+            return (false, $"Тариф '{planName}' не найден", null);
+
+        return await CreateGeneratedPromoAsync(discountPct, maxUses, validDays, info.DurationDays, ct, info.Id);
+    }
+
+    private sealed record PlanInfo(long Id, int? DurationDays);
+
     public async Task<(bool Ok, string Message)> RevokePlanAsync(long actorId, long userId, CancellationToken ct = default)
     {
         using var scope = _scopeFactory.CreateScope();
@@ -421,7 +513,7 @@ public sealed class SubscriptionService
     }
 
     public async Task<(bool Ok, string Message, string? Code)> CreateGeneratedPromoAsync(
-        decimal discountPct, int maxUses = 1, int validDays = 30, int? durationDays = null, CancellationToken ct = default)
+        decimal discountPct, int maxUses = 1, int validDays = 30, int? durationDays = null, CancellationToken ct = default, long? parentPlanId = null)
     {
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -442,7 +534,7 @@ public sealed class SubscriptionService
         db.PromoCodes.Add(new PromoCode
         {
             Code = code,
-            ParentPlanId = plan.Id,
+            ParentPlanId = parentPlanId ?? plan.Id,
             DiscountPercent = Math.Round(discountPct, 2),
             MaxUses = Math.Clamp(maxUses, 1, 100000),
             ExpiresAt = DateTime.UtcNow.AddDays(Math.Clamp(validDays, 1, 3650))

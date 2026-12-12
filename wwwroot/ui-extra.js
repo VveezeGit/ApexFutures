@@ -39,7 +39,7 @@ if(window.visualViewport){visualViewport.addEventListener('resize',function(){do
   if(p)p.addEventListener('click',function(){go('profile',false);});
 })();
 ;
-window.addEventListener('error',function(e){var d=document.getElementById('apxErr')||document.body.appendChild(Object.assign(document.createElement('div'),{id:'apxErr',style:'position:fixed;top:0;left:0;right:0;z-index:999;background:#7a1020;color:#fff;font:11px monospace;padding:4px 8px'}));d.textContent='JS: '+e.message+' @'+(e.filename||'').split('/').pop()+':'+e.lineno;});
+window.addEventListener('error',function(e){try{console.error('JS: '+e.message+' @'+(e.filename||'').split('/').pop()+':'+e.lineno);}catch(_){}});
 try{(function(){
   var $=function(s,r){return (r||document).querySelector(s);}, $$=function(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s));};
   var HELP={};

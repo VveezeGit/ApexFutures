@@ -58,7 +58,7 @@ public static class TerminalEndpoints
 
         var session = await registry.GetAsync(userId, ct);
         var tier = await subs.GetTierAsync(userId, ct);
-        var hasAccess = tier >= SubscriptionService.TierStart;
+        var hasAccess = true;
         var isAdmin = await subs.IsAdminUserAsync(userId, ct);
         var tgBound = await db.UserSettings.AsNoTracking()
             .AnyAsync(s => s.UserId == userId && s.TelegramChatId != null && s.TelegramChatId != "", ct);
@@ -183,9 +183,6 @@ public static class TerminalEndpoints
         var session = await registry.GetAsync(userId, ct);
         var tier = await subs.GetTierAsync(userId, ct);
 
-        if (req.IsRunning == true && tier < SubscriptionService.TierStart)
-            return Results.Json(new { error = "Сканер и paper-симуляция доступны с тарифа START (вкладка «Профиль»)" }, statusCode: StatusCodes.Status403Forbidden);
-
         var settings = await db.UserSettings.FirstOrDefaultAsync(s => s.UserId == userId, ct);
         var needSave = false;
 
@@ -269,29 +266,8 @@ public static class TerminalEndpoints
 
         var session = await registry.GetAsync(userId, ct);
         var tier = await subs.GetTierAsync(userId, ct);
-        if (tier == SubscriptionService.TierNone)
-            return Results.Json(new { error = "Нужна подписка" }, statusCode: StatusCodes.Status403Forbidden);
-        if (tier == SubscriptionService.TierStart)
-        {
-            // START: настройки закрыты, жёстко «Ядро 1h»
-            req = new SettingsRequest("1h + 15m", "S+", null, null, true, true, "ZScore", 3.5m, 4.5m, 36, 0.015m, 0.82m, 0.04m)
-                { RiskUsdt = req.RiskUsdt, DailyLossLimitOn = false };
-        }
-        if (tier == SubscriptionService.TierPro)
-        {
-            // BEGINNER: только семейство «Ядро» (1h+15m, окно 36, |Z| ≥ 3.5, ранг не ниже S+)
-            req = req with
-            {
-                TimeframePair = req.TimeframePair is null ? null : "1h + 15m",
-                ZWindow = req.ZWindow is null ? null : 36,
-                ZEntry = req.ZEntry is { } ze && ze < 3.5m ? 3.5m : req.ZEntry,
-                MinRank = req.MinRank is "S" or "A" ? "S+" : req.MinRank
-            };
-        }
-        if (tier < SubscriptionService.TierExpert)
-            req = req with { PartialCloseFraction = null, PartialTakeProfitR = null, MoveStopToBeAfterPartial = null };
-        if (tier < SubscriptionService.TierStartupPlus)
-            req = req with { DailyLossLimitOn = false };
+        if (tier < SubscriptionService.TierPlus)
+            req = req with { PartialCloseFraction = null, PartialTakeProfitR = null, MoveStopToBeAfterPartial = null, DailyLossLimitOn = false };
 
         if (!string.IsNullOrWhiteSpace(req.TimeframePair) && Timeframes.AllowedPairs.Contains(req.TimeframePair))
             session.TimeframePair = req.TimeframePair;
@@ -379,9 +355,6 @@ public static class TerminalEndpoints
     {
         var userId = await ValidateUserIdAsync(principal, db, ct);
         if (userId <= 0) return Results.Unauthorized();
-
-        if (await subs.GetTierAsync(userId, ct) < SubscriptionService.TierStart)
-            return Results.Json(new { error = "Принятие сигналов доступно с тарифа START (вкладка «Профиль»)" }, statusCode: StatusCodes.Status403Forbidden);
 
         var session = await registry.GetAsync(userId, ct);
         var (ok, message) = await session.AcceptPendingSignalAsync(id, ct);
@@ -515,7 +488,7 @@ var session = await registry.GetAsync(userId, ct);
 var role = subs.EffectiveRole(user);
 var isAdmin = role >= UserRole.Admin;
 var tier = await subs.GetTierAsync(userId, ct);
-var hasAccess = tier >= SubscriptionService.TierStart;
+var hasAccess = true;
 var planTitle = isAdmin
 ? (role == UserRole.SuperAdmin ? "UNSTOPPABLE · SUPERADMIN" : "UNSTOPPABLE · ADMIN")
 : user.IsLifetime

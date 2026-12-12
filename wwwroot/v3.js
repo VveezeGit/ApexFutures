@@ -293,53 +293,10 @@ document.addEventListener('DOMContentLoaded', function () {
     window.__goTab = goTab;
   }
 
-  /* ---------- приветствие, уровень, обучение ---------- */
-  function screen(html) {
-    document.querySelectorAll('.ob').forEach((n) => n.remove());
-    const s = make('div', 'ob', '<div>' + html + '</div>');
-    document.body.append(s);
-    return s;
+  /* ---------- шапка: клик по названию открывает терминал (обучение и выбор уровня убраны) ---------- */
+  function closeOverlays() {
+    document.querySelectorAll('.ob,.tour-box,.tour-hl').forEach((n) => (n.classList.contains('tour-hl') ? n.classList.remove('tour-hl') : n.remove()));
   }
-
-  const STEPS = {
-    beginner: [
-      ['#segMode', 'Режим', 'PAPER: виртуальные деньги. DEMO: демо-счёт Bybit. LIVE: настоящие деньги.'],
-      ['#presetCard', 'Стратегия', 'Пресеты и параметры. Без ApexFutures+ действует лимит 5 сделок/день и ограничения ручной стратегии.'],
-      ['#scanBtn', 'Сканер', 'Ищет входы по выбранной стратегии. PANIC под ним закрывает всё.'],
-      ['#profileBtn', 'Профиль', 'Покупка ApexFutures+ (1д/7д/30д, промокод, перевод на +7 *** *** ** **), статистика и API-ключи.']
-    ],
-    advanced: [
-      ['#presetCard', 'Пресеты', 'С подпиской ApexFutures+ доступны все пресеты и полная настройка стратегии.'],
-      ['#scanBtn', 'Сканер', 'Z-Score пары Alt/BTC, вход на развороте.']
-    ]
-  };
-
-  function tour(steps, i) {
-    document.querySelectorAll('.tour-box').forEach((n) => n.remove());
-    document.querySelectorAll('.tour-hl').forEach((n) => n.classList.remove('tour-hl'));
-    if (i >= steps.length) return;
-    const [sel, title, text] = steps[i];
-    const target = document.querySelector(sel);
-    if (target) { target.classList.add('tour-hl'); target.scrollIntoView({ block: 'center' }); }
-    const box = make('div', 'tour-box', '<b>' + title + '</b><div class="note" style="margin:6px 0 10px">' + text + '</div><div style="display:flex;gap:8px"><button class="btn" type="button" style="flex:1">Пропустить</button><button class="btn btn-acc" type="button" style="flex:2">' + (i + 1 < steps.length ? 'Дальше' : 'Готово') + ' · ' + (i + 1) + '/' + steps.length + '</button></div>');
-    const [skip, next] = box.querySelectorAll('button');
-    const close = () => { box.remove(); if (target) target.classList.remove('tour-hl'); };
-    skip.onclick = () => { close(); window.scrollTo(0, 0); };
-    next.onclick = () => { close(); if (i + 1 >= steps.length) window.scrollTo(0, 0); tour(steps, i + 1); };
-    document.body.append(box);
-  }
-
-  function chooseLevel() {
-    const s = screen('<h1>Ваш уровень знаний</h1><button class="btn" data-l="beginner" type="button">🌱 Новичок</button><button class="btn" data-l="advanced" type="button">📈 Продвинутый</button><button class="btn" data-l="expert" type="button">🧠 Эксперт</button>');
-    s.querySelectorAll('[data-l]').forEach((b) => b.onclick = () => {
-      const level = b.dataset.l;
-      save('apx-level', level); save('apx-new', '');
-      document.body.classList.toggle('lvl-expert', level === 'expert');
-      s.remove(); if (typeof goTab === 'function') goTab('terminal'); tour(STEPS[level] || [], 0);
-    });
-  }
-
-  let greeted = false;
   async function welcome() {
     let role = '';
     try { const r = await apiJson('/api/profile'); if (r.ok) role = r.data?.role || ''; } catch {}
@@ -347,12 +304,19 @@ document.addEventListener('DOMContentLoaded', function () {
     const name = role === 'SuperAdmin' ? 'ApexFutures+' : 'ApexFutures';
     if ($('brandTitle')) $('brandTitle').textContent = name;
     document.title = name;
-    const level = load('apx-level');
-    document.body.classList.toggle('lvl-expert', level === 'expert');
-    if (greeted) return;
-    greeted = true;
-    const s = screen('<h1>Добро пожаловать в ' + name + '</h1><button class="btn btn-acc" type="button">Продолжить</button>');
-    s.querySelector('button').onclick = () => { s.remove(); if (!level || load('apx-new')) chooseLevel(); };
+    closeOverlays();
+  }
+  const brand = $('brandTitle');
+  if (brand) {
+    brand.style.cursor = 'pointer';
+    brand.setAttribute('role', 'button');
+    brand.onclick = () => {
+      closeOverlays();
+      document.body.classList.remove('pop-open', 'nav-open');
+      const go = window.__goTab || (typeof goTab === 'function' ? goTab : null);
+      if (go) go('terminal');
+      window.scrollTo(0, 0);
+    };
   }
 
   if (typeof showTerminal === 'function') {
@@ -361,7 +325,7 @@ document.addEventListener('DOMContentLoaded', function () {
   }
   if (typeof logout === 'function') {
     const baseLogout = logout;
-    logout = function () { greeted = false; if ($('brandTitle')) $('brandTitle').textContent = 'ApexFutures'; document.querySelectorAll('.ob,.tour-box').forEach((n) => n.remove()); baseLogout(); };
+    logout = function () { if ($('brandTitle')) $('brandTitle').textContent = 'ApexFutures'; document.querySelectorAll('.ob,.tour-box').forEach((n) => n.remove()); baseLogout(); };
   }
   if (typeof token !== 'undefined' && token) welcome();
 });

@@ -28,12 +28,14 @@ public static class ResetDataHelper
             );
         }
 
+        // Порядок важен для Postgres: сначала зависимые таблицы, затем пользователи, в конце тарифы.
+        await db.PaymentRequests.ExecuteDeleteAsync(ct);
         await db.AuditLogs.ExecuteDeleteAsync(ct);
         await db.Trades.ExecuteDeleteAsync(ct);
         await db.UserSettings.ExecuteDeleteAsync(ct);
         await db.PromoCodes.ExecuteDeleteAsync(ct);
-        await db.SubscriptionPlans.ExecuteDeleteAsync(ct);
         await db.Users.ExecuteDeleteAsync(ct);
+        await db.SubscriptionPlans.ExecuteDeleteAsync(ct);
 
         db.AuditLogs.Add(new AuditLog
         {
