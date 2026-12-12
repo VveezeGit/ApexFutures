@@ -89,7 +89,7 @@ public sealed partial class QuantScalpStrategy
         if (!FillSpread(ltf, btcLtf, zw, betaAdjust, spread)) return false;
         z = ZScoreOf(spread);
         phi = Ar1(spread);
-        revPct = (Math.Abs(z) - ZExitBand) * SdOf(spread[..(zw - 1)]); // σ без текущей свечи, как в Z
+        revPct = (Math.Abs(z) - ZExitBand) * SdOf(spread[..(zw - 1)]);
         return !double.IsNaN(z);
     }
 
@@ -140,9 +140,10 @@ public sealed partial class QuantScalpStrategy
         var deepPrev = Math.Abs(zPrev) >= zEntry + 0.3;
         var bullBounce = zDelta >= 0.08 || (deepPrev && zNow > zPrev && zDelta >= 0.05);
         var bearBounce = zDelta >= 0.08 || (deepPrev && zNow < zPrev && zDelta >= 0.05);
-        var bull = zNow <= -zEntry && zNow > zPrev && bullBounce;
+        var bull = zNow <= -(zEntry + (double)cfg.LongZExtra) && zNow > zPrev && bullBounce;
         var bear = zNow >= zEntry && zNow < zPrev && bearBounce;
         if (bull == bear) return null;
+        if (cfg.ShortOnly && bull) return null;
 
         // Защита от импульса BTC за последние 3 свечи — теперь НАПРАВЛЕННАЯ. Mean reversion торгует против
         // момента BTC: лонг альта (низкий Z) возникает, когда BTC резко растёт — если импульс продолжится,
@@ -162,11 +163,15 @@ public sealed partial class QuantScalpStrategy
 
         var atr = Indicators.Atr(hist, 14);
         if (atr <= 0 || curr.Close <= 0) return null;
+        // Отсечение мёртвого флэта (только 15m и старше): иначе комиссии съедают профит.
+        if (cfg.MinAtrPct > 0m && hist.Length >= 2 && hist[^1].Timestamp - hist[^2].Timestamp >= TimeSpan.FromMinutes(15)
+            && atr / curr.Close < cfg.MinAtrPct) return null;
         // Ожидаемый ход к среднему (в долях цены): (|Z| − порог выхода) × σ спреда. Сравнивается со стопом ниже.
+        // σ — та же, что в знаменателе Z (окно без текущей свечи), иначе ход к среднему завышается ≈ на 14%.
         var revPct = (Math.Abs(zNow) - ZExitBand) * SdOf(ratio.Slice(1, zw - 1));
 
         // Для Mean Reversion ограничиваем RR до 1.2 (возврат к среднему), чтобы тейк был достижимым
-        var zCfg = cfg with { RiskRewardRatio = Math.Min(cfg.RiskRewardRatio, 1.2m) };
+        var zCfg = cfg with { RiskRewardRatio = Math.Min(cfg.RiskRewardRatio, cfg.ZRrCap > 0m ? cfg.ZRrCap : 1.2m) };
 
         var roundTripFeePct = useMakerEntry
             ? (TradingCosts.MakerFee + TradingCosts.TakerFee)
@@ -186,7 +191,7 @@ public sealed partial class QuantScalpStrategy
         // Фактический стоп (структурный, не уже минимального) считаем ДО проверки MinReversionToRisk.
         var structSl = bull ? curr.Low - atr * 0.6m : curr.High + atr * 0.6m;
         var actualStopDist = Math.Max(minStopDist, Math.Abs(curr.Close - structSl));
-        if (cfg.MinReversionToRisk > 0m && cfg.ZEntry >= 3.5m && (hist.Length < 2 || hist[^1].Timestamp - hist[^2].Timestamp >= TimeSpan.FromMinutes(15)) && revPct / (double)(actualStopDist / curr.Close) < (double)cfg.MinReversionToRisk) return null;
+        if (cfg.MinReversionToRisk > 0m && revPct / (double)(actualStopDist / curr.Close) < (double)cfg.MinReversionToRisk) return null;
 
         var reasons = new List<string> { bull ? "Z-Score Long" : "Z-Score Short", $"Z={zNow:F2}" };
         // Скоринг (диапазон 60..87): без стакана (бэктест) максимум 82 — ранги A и S+ достижимы, SS только вживую при сильном стакане.
@@ -203,11 +208,9 @@ public sealed partial class QuantScalpStrategy
         var absZ = Math.Abs(zNow);
         // По бэктестам (94 дня) единственный устойчивый фактор — абсолютная глубина |Z|: <3.0 = -34.7R (t=-2.6),
         // 3.0–3.5 = +5.1R, >3.5 почти нулевой. Ранг на это опирается, а не на «глубину относительно порога».
-        // Баллы глубины считаем по «смещённому эквиваленту» |Z| (с текущей свечью в σ): так прежняя калибровка
-        // рангов (3.0–3.5 → максимум) работает при любом окне и при любом пороге входа.
-        var nw = Math.Clamp(cfg.ZWindow, ZWindowMin, ZWindowMax);
-        var absZeq = absZ * Math.Sqrt((nw - 1.0) / nw) / Math.Sqrt(1.0 + absZ * absZ / nw);
-        var depth = absZeq >= 3.0 && absZeq <= 3.5 ? 12 : absZeq > 3.5 ? 6 : absZeq >= 2.6 ? 3 : 0;
+        // После перехода на несмещённый Z (σ без текущей свечи) величины |Z| выросли ≈ на 15%: прежняя зона 3.0–3.5 теперь 3.5–4.5,
+        // а прежняя убыточная <3.0 теперь <3.5. Полосы сдвинуты, иначе ранг поощрял убыточную зону.
+        var depth = absZ >= 3.5 && absZ <= 4.5 ? 12 : absZ > 4.5 ? 6 : absZ >= 3.1 ? 3 : 0;
         if (depth > 0) { score += depth; reasons.Add($"Глубина +{depth}"); }
         var bounceStrength = zDelta >= 0.30 ? 6 : zDelta >= 0.18 ? 4 : zDelta >= 0.10 ? 2 : 0;
         if (bounceStrength > 0) { score += bounceStrength; reasons.Add($"Разворот Z {zDelta:F2}"); }

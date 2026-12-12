@@ -227,7 +227,7 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
         var breakdown = ComputeBreakdown(accepted);
 
         // базовая линия: случайные входы за тот же период
-        var randTrades = rand.SelectMany(r => r.Trades).ToList();
+        var randTrades = rand.SelectMany(r => r.Trades).Where(x => !cfg.ShortOnly || x.Side == "Sell").ToList();
         if (periodFromUtc is { } rf) randTrades = randTrades.Where(x => x.SignalUtc >= rf).ToList();
         if (periodToUtc is { } rt) randTrades = randTrades.Where(x => x.SignalUtc < rt).ToList();
         BacktestBaseline? baseline = null;
@@ -653,6 +653,18 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
                     break;
                 }
 
+                // Свеча дошла до частичной фиксации, но закрылась по ту сторону безубытка: порядок внутри свечи неизвестен,
+                // в live стоп уже стоял бы в BE и сработал бы -> считаем выход по BE (консервативно).
+                if (partialDone && cfg.MoveStopToBeAfterPartial && curStop != stop0
+                    && (buy ? c.Close <= curStop : c.Close >= curStop))
+                {
+                    exitWhy = "BE";
+                    r = LegR(curStop);
+                    exitIdx = j;
+                    exitTime = c.Timestamp + ltfDur;
+                    break;
+                }
+
                 // Выходы как в live: возврат Z к нулю, срыв Z, стоп по времени (на закрытии свечи).
                 string? soft = null;
                 if (zExits && btcIndex!.TryGetValue(c.Timestamp, out var bj) && j + 1 >= zw && bj + 1 >= zw
@@ -724,7 +736,7 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
         if (count <= 0 || hi <= lo)
             return new SimResult(trades, 0, ltf[0].Timestamp, ltf[^1].Timestamp);
 
-        var rr = Math.Min(cfg.RiskRewardRatio > 0 ? cfg.RiskRewardRatio : 1.2m, 1.2m);
+        var rr = Math.Min(cfg.RiskRewardRatio > 0 ? cfg.RiskRewardRatio : 1.2m, cfg.ZRrCap > 0m ? cfg.ZRrCap : 1.2m);
         var attempts = 0;
         while (trades.Count < count && attempts++ < count * 30)
         {
