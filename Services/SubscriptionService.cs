@@ -15,6 +15,10 @@ public sealed class SubscriptionService
     public const int TierNone = 0;
     public const int TierPlus = 1;
     public const int TierSuper = 2;
+    public const int TierStart = TierPlus;
+    public const int TierPro = TierPlus;
+    public const int TierStartupPlus = TierSuper;
+    public const int TierExpert = TierSuper;
 
     private static readonly ConcurrentDictionary<long, (int Tier, DateTime At)> _tierCache = new();
 
@@ -441,8 +445,7 @@ public sealed class SubscriptionService
             ParentPlanId = plan.Id,
             DiscountPercent = Math.Round(discountPct, 2),
             MaxUses = Math.Clamp(maxUses, 1, 100000),
-            ExpiresAt = DateTime.UtcNow.AddDays(Math.Clamp(validDays, 1, 3650)),
-            IsActive = true
+            ExpiresAt = DateTime.UtcNow.AddDays(Math.Clamp(validDays, 1, 3650))
         });
 
         db.AuditLogs.Add(new AuditLog

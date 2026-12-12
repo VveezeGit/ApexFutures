@@ -160,7 +160,7 @@ public sealed class TraderService
         {
             using var scope = _scopeFactory.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-            var currentMode = Mode;
+            var paper = Mode == TradingMode.Paper;
             if (BudgetStartUtc is null)
             {
                 // Старая история сделок не должна съедать новый бюджет: отсчёт начинается с первого обращения.
@@ -175,7 +175,7 @@ public sealed class TraderService
             }
             var from = BudgetStartUtc.Value;
             var list = await db.Trades.AsNoTracking()
-                .Where(t => t.UserId == UserId && t.TradingMode == currentMode && t.ClosedAt != null && t.ClosedAt >= from && t.Pnl != null)
+                .Where(t => t.UserId == UserId && t.IsPaper == paper && t.ClosedAt != null && t.ClosedAt >= from && t.Pnl != null)
                 .Select(t => t.Pnl!.Value).ToListAsync(ct);
             return list.Sum();
         }
