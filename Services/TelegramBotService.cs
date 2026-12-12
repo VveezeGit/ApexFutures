@@ -38,6 +38,23 @@ public sealed class TelegramBotService(
             DropPendingUpdates = true
         };
 
+        try
+        {
+            // Если когда-то был включён webhook, polling молчит и кнопки не приходят.
+            await _bot.DeleteWebhook(dropPendingUpdates: true, cancellationToken: stoppingToken);
+            await _bot.SetMyCommands(new[]
+            {
+                new BotCommand { Command = "start", Description = "Меню и кнопки" },
+                new BotCommand { Command = "link", Description = "Привязать аккаунт: /link КОД" },
+                new BotCommand { Command = "stop", Description = "Остановить сканер" },
+                new BotCommand { Command = "panic", Description = "Закрыть позиции и остановить сканер" }
+            }, cancellationToken: stoppingToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Не удалось сбросить webhook / задать команды бота");
+        }
+
         _bot.StartReceiving(HandleUpdateAsync, HandleErrorAsync, receiverOptions, stoppingToken);
         logger.LogInformation("TelegramBotService запущен");
 

@@ -12,13 +12,6 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 
-using var instanceMutex = new Mutex(true, @"Global\ApexFutures_Instance_Lock", out var isNewInstance);
-if (!isNewInstance)
-{
-    Console.WriteLine("Экземпляр ApexFutures уже запущен. Завершение дубликата.");
-    return;
-}
-
 // EF Core SQLite сравнивает decimal-колонки через кастомную коллацию, которая парсит строки
 // текущей культурой. Под ru-RU (разделитель '.': ',') сортировка по цене в SubscriptionPlans
 // падает с FormatException на '1390.0' (эндпоинты /api/plans, /api/admin/plans).
@@ -30,11 +23,14 @@ System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureIn
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Падение фонового сервиса (например, гео-блок Bybit на Render) не должно останавливать веб-сервер.
+builder.Services.Configure<HostOptions>(o => o.BackgroundServiceExceptionBehavior = BackgroundServiceExceptionBehavior.Ignore);
+
 var port = builder.Configuration["PORT"];
 if (!string.IsNullOrEmpty(port))
     builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
 
-var dbConnection = builder.Configuration["DB_CONNECTION_STRING"];
+var dbConnection = NormalizePostgresConnection(builder.Configuration["DB_CONNECTION_STRING"]);
 if (string.IsNullOrEmpty(dbConnection))
     builder.Services.AddDbContext<AppDbContext>(o => o.UseSqlite("Data Source=apexfutures.db"));
 else
@@ -200,6 +196,8 @@ using (var scope = app.Services.CreateScope())
         db.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
         db.Database.ExecuteSqlRaw("PRAGMA busy_timeout=5000;");
     }
+    // Однократное полное стирание старых аккаунтов и подписок (повторно не выполняется).
+    await ResetDataHelper.TryResetOnceAsync(db);
     await DbSeeder.SeedAsync(db);
 }
 
@@ -230,3 +228,26 @@ app.MapAdminEndpoints();
 app.MapBillingEndpoints();
 
 app.Run();
+
+// Render отдаёт postgres://user:pass@host:port/db, а Npgsql понимает только формат «Host=...;Username=...».
+static string? NormalizePostgresConnection(string? raw)
+{
+    if (string.IsNullOrWhiteSpace(raw)) return null;
+    raw = raw.Trim();
+    if (!raw.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase) &&
+        !raw.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase))
+        return raw;
+
+    var uri = new Uri(raw);
+    var userInfo = uri.UserInfo.Split(':', 2);
+    var csb = new Npgsql.NpgsqlConnectionStringBuilder
+    {
+        Host = uri.Host,
+        Port = uri.Port > 0 ? uri.Port : 5432,
+        Username = Uri.UnescapeDataString(userInfo[0]),
+        Password = userInfo.Length > 1 ? Uri.UnescapeDataString(userInfo[1]) : null,
+        Database = uri.AbsolutePath.Trim('/'),
+        SslMode = Npgsql.SslMode.Prefer
+    };
+    return csb.ConnectionString;
+}

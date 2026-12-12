@@ -1,0 +1,9 @@
+.git
+.gitignore
+bin/
+obj/
+*.db
+*.db-shm
+*.db-wal
+CHANGES.md
+IMPROVEMENT-PLAN.md

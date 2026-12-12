@@ -271,27 +271,8 @@ public static class TerminalEndpoints
         var tier = await subs.GetTierAsync(userId, ct);
         if (tier == SubscriptionService.TierNone)
             return Results.Json(new { error = "Нужна подписка" }, statusCode: StatusCodes.Status403Forbidden);
-        if (tier == SubscriptionService.TierStart)
-        {
-            // START: настройки закрыты, жёстко «Ядро 1h»
-            req = new SettingsRequest("1h + 15m", "S+", null, null, true, true, "ZScore", 3.5m, 4.5m, 36, 0.015m, 0.82m, 0.04m)
-                { RiskUsdt = req.RiskUsdt, DailyLossLimitOn = false };
-        }
-        if (tier == SubscriptionService.TierPro)
-        {
-            // BEGINNER: только семейство «Ядро» (1h+15m, окно 36, |Z| ≥ 3.5, ранг не ниже S+)
-            req = req with
-            {
-                TimeframePair = req.TimeframePair is null ? null : "1h + 15m",
-                ZWindow = req.ZWindow is null ? null : 36,
-                ZEntry = req.ZEntry is { } ze && ze < 3.5m ? 3.5m : req.ZEntry,
-                MinRank = req.MinRank is "S" or "A" ? "S+" : req.MinRank
-            };
-        }
-        if (tier < SubscriptionService.TierExpert)
-            req = req with { PartialCloseFraction = null, PartialTakeProfitR = null, MoveStopToBeAfterPartial = null };
-        if (tier < SubscriptionService.TierStartupPlus)
-            req = req with { DailyLossLimitOn = false };
+        if (tier < SubscriptionService.TierPlus)
+            req = req with { PartialCloseFraction = null, PartialTakeProfitR = null, MoveStopToBeAfterPartial = null, DailyLossLimitOn = false };
 
         if (!string.IsNullOrWhiteSpace(req.TimeframePair) && Timeframes.AllowedPairs.Contains(req.TimeframePair))
             session.TimeframePair = req.TimeframePair;
