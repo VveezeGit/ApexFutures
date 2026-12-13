@@ -1063,9 +1063,19 @@ async function runBtSweep() {
   try {
     const maker = state?.useMakerEntry ? 'true' : 'false';
     const res = await apiFetch('/api/backtest/sweep?maker=' + maker, { method: 'POST', body: '{}', signal: ctl.signal });
-    const data = await res.json().catch(() => ({}));
+    let data = await res.json().catch(() => ({}));
+    let ok = res.ok;
+    // Сервер считает в фоне: опрашиваем готовность, обрывы связи не страшны.
+    for (let i = 0; ok && !Array.isArray(data) && i < 420; i++) {
+      await new Promise((done) => setTimeout(done, 3000));
+      if (ctl.signal.aborted) return;
+      const r = await apiJson('/api/backtest/sweep/result').catch(() => null);
+      if (!r || !r.ok) continue;
+      if (r.data.status === 'done') data = r.data.rows;
+      else if (r.data.status !== 'running') { ok = false; data = { error: r.data.error || 'Результат не найден, запустите заново' }; }
+    }
     if (ctl.signal.aborted) return;
-    if (res.ok && Array.isArray(data)) {
+    if (ok && Array.isArray(data)) {
       box.innerHTML =
         '<div class="note" style="margin-top:10px">Крупное число — итог за последние 30 дней. Подсвечены варианты с положительным средним R и на Train, и на Test.</div>' +
         data.map(r => {

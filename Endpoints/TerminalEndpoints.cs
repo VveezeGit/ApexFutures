@@ -45,6 +45,7 @@ public static class TerminalEndpoints
         api.MapDelete("/backtest", CancelBacktest);
         api.MapPost("/backtest/sweep", RunBacktestSweepAsync).RequireRateLimiting("backtest");
         api.MapPost("/backtest/export", ExportBacktestAsync);
+        api.MapGet("/backtest/sweep/result", GetSweepResultAsync);
 
         return api;
     }
@@ -781,6 +782,7 @@ BacktestEngine engine,
 TraderRegistry registry,
 SubscriptionService subs,
 StrategySettingsService strategySettings,
+ILoggerFactory loggerFactory,
 bool maker = false,
 CancellationToken ct = default)
 {
@@ -789,10 +791,11 @@ if (userId <= 0) return Results.Unauthorized();
 if (!await subs.HasAccessAsync(userId, ct))
 return Results.Json(new { error = "Бэктест доступен по активной подписке" }, statusCode: StatusCodes.Status403Forbidden);
 var session = await registry.GetAsync(userId, ct);
-// Один расчёт на пользователя: новый отменяет прежний.
-using var run = CancellationTokenSource.CreateLinkedTokenSource(ct);
-run.CancelAfter(TimeSpan.FromMinutes(10));
-SweepJobs.AddOrUpdate(userId, run, (_, old) => { try { old.Cancel(); } catch (ObjectDisposedException) { } return run; });
+// Расчёт идёт в фоне и не зависит от соединения с приложением; повторное нажатие подключается к нему.
+var run = new CancellationTokenSource(TimeSpan.FromMinutes(20));
+if (!SweepJobs.TryAdd(userId, run)) return Results.Ok(new { started = true, already = true });
+SweepErrors.TryRemove(userId, out _);
+LastSweeps.TryRemove(userId, out _);
 var rows = new List<SweepRow>();
 var split = DateTime.UtcNow.AddDays(-30); // train = всё до split, test = последние 30 дней
 var pair = "1h + 15m";
@@ -808,6 +811,8 @@ var variants = new (string Label, ScalpFilterSettings F)[]
     ("β + только выгодные входы", baseF with { BetaAdjust = true, MinReversionToRisk = 0.8m }),
     ("β + только сильные отклонения", baseF with { BetaAdjust = true, ZEntry = 3.5m, ZMax = Math.Max(baseF.ZMax, 4.5m) }),
 };
+_ = Task.Run(async () =>
+{
 try
 {
 foreach (var (label, vf) in variants)
@@ -838,21 +843,37 @@ AddCandleRow(rows, pair, name + " · подбор: " + tuned.Label, tuned.Rr, tu
 // Сортировка по худшему из двух периодов: ценится стабильность, а не лучший срез.
 var ordered = rows.OrderByDescending(x => Math.Min(x.TrainExpectancyR, x.TestExpectancyR)).ToList();
 LastSweeps[userId] = (DateTime.UtcNow, ordered);
-return Results.Ok(ordered);
 }
 catch (OperationCanceledException)
 {
-return Results.Json(new { error = "Расчёт остановлен" }, statusCode: StatusCodes.Status409Conflict);
+SweepErrors[userId] = "Расчёт остановлен или превышено 20 минут";
 }
 catch (Exception ex)
 {
-return Results.Json(new { error = "Ошибка проверки: " + ex.Message }, statusCode: StatusCodes.Status502BadGateway);
+loggerFactory.CreateLogger(nameof(TerminalEndpoints)).LogError(ex, "Train/Test failed for user {UserId}", userId);
+SweepErrors[userId] = "Ошибка проверки. Проверьте доступность Bybit и повторите запуск.";
 }
 finally
 {
 SweepJobs.TryRemove(new KeyValuePair<long, CancellationTokenSource>(userId, run));
 }
+});
+return Results.Ok(new { started = true });
 }
+
+private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, string> SweepErrors = new();
+
+private static async Task<IResult> GetSweepResultAsync(ClaimsPrincipal principal, AppDbContext db, CancellationToken ct)
+{
+var userId = await ValidateUserIdAsync(principal, db, ct);
+if (userId <= 0) return Results.Unauthorized();
+if (SweepJobs.ContainsKey(userId)) return Results.Ok(new { status = "running" });
+if (SweepErrors.TryGetValue(userId, out var error)) return Results.Ok(new { status = "error", error });
+return LastSweeps.TryGetValue(userId, out var sweep)
+? Results.Ok(new { status = "done", rows = sweep.Rows })
+: Results.Ok(new { status = "none" });
+}
+
 private static void AddCandleRow(List<SweepRow> rows, string pair, string label, decimal rr, List<CandleTrade> list, DateTime split)
 {
 var train = list.Where(x => x.Time < split).Select(x => x.R).ToList();
@@ -895,6 +916,8 @@ var chatId = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u =
 if (chatId is null)
 return Results.BadRequest(new { error = "Сначала привяжите Telegram к аккаунту" });
 
+if (SweepJobs.ContainsKey(userId))
+return Results.BadRequest(new { error = "Train/Test ещё считается. Дождитесь таблицы и нажмите снова." });
 BtJobs.TryGetValue(userId, out var job);
 var backtest = job is { Status: "done" } ? job : null;
 var hasSweep = LastSweeps.TryGetValue(userId, out var sweep);
