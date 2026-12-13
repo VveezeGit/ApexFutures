@@ -1071,7 +1071,7 @@ async function runBtSweep() {
       if (ctl.signal.aborted) return;
       const r = await apiJson('/api/backtest/sweep/result').catch(() => null);
       if (!r || !r.ok) continue;
-      if (r.data.status === 'done') data = r.data.rows;
+      if (r.data.status === 'done') { data = r.data.rows; if (r.data.warning) toast('Посчитано не всё. ' + r.data.warning); }
       else if (r.data.status !== 'running') { ok = false; data = { error: r.data.error || 'Результат не найден, запустите заново' }; }
     }
     if (ctl.signal.aborted) return;

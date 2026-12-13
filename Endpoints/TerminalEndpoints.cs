@@ -813,9 +813,18 @@ var variants = new (string Label, ScalpFilterSettings F)[]
 };
 _ = Task.Run(async () =>
 {
+var problems = new List<string>();
+void Fail(string part, Exception ex)
+{
+loggerFactory.CreateLogger(nameof(TerminalEndpoints)).LogError(ex, "Train/Test failed for user {UserId}: {Part}", userId, part);
+var cause = ex is AggregateException agg ? agg.GetBaseException() : ex;
+problems.Add($"{part}: {cause.GetType().Name}: {cause.Message}");
+}
 try
 {
 foreach (var (label, vf) in variants)
+{
+try
 {
 // Частичные фиксации и безубыток моделируются как в live; без сессионного фильтра, все ранги. Тайм-стоп и Z-выходы как в live.
 var cfg = vf with
@@ -827,6 +836,13 @@ var test = await engine.RunAsync(pair, cfg, run.Token, useMakerEntry: maker, per
 rows.Add(new SweepRow(pair, label, rr, train.TotalTrades, train.ExpectancyR, train.ProfitFactor,
 test.TotalTrades, test.ExpectancyR, test.ProfitFactor, test.TotalR, test.MaxDrawdownR));
 }
+catch (Exception ex) when (ex is not OperationCanceledException)
+{
+Fail(label, ex);
+}
+}
+try
+{
 // Три дополнительные стратегии: свои параметры пользователя, расчёт по свечам.
 var set = strategySettings.Get(userId);
 var (candleTrades, loaded, _) = await engine.CandleTradesAsync(set, run.Token);
@@ -840,21 +856,21 @@ var tuned = CandleHistory.Tune(kind, p, candleData, split, run.Token);
 if (tuned is not null)
 AddCandleRow(rows, pair, name + " · подбор: " + tuned.Label, tuned.Rr, tuned.Trades, split);
 }
-// Сортировка по худшему из двух периодов: ценится стабильность, а не лучший срез.
-var ordered = rows.OrderByDescending(x => Math.Min(x.TrainExpectancyR, x.TestExpectancyR)).ToList();
-LastSweeps[userId] = (DateTime.UtcNow, ordered);
 }
-catch (OperationCanceledException)
+catch (Exception ex) when (ex is not OperationCanceledException)
 {
-SweepErrors[userId] = "Расчёт остановлен или превышено 20 минут";
+Fail("Три стратегии", ex);
 }
-catch (Exception ex)
+}
+catch (OperationCanceledException ex)
 {
-loggerFactory.CreateLogger(nameof(TerminalEndpoints)).LogError(ex, "Train/Test failed for user {UserId}", userId);
-SweepErrors[userId] = "Ошибка проверки. Проверьте доступность Bybit и повторите запуск.";
+Fail("Расчёт остановлен или превышено 20 минут", ex);
 }
 finally
 {
+if (rows.Count > 0)
+LastSweeps[userId] = (DateTime.UtcNow, rows.OrderByDescending(x => Math.Min(x.TrainExpectancyR, x.TestExpectancyR)).ToList());
+if (problems.Count > 0) SweepErrors[userId] = string.Join("; ", problems.Distinct().Take(3));
 SweepJobs.TryRemove(new KeyValuePair<long, CancellationTokenSource>(userId, run));
 }
 });
@@ -868,10 +884,9 @@ private static async Task<IResult> GetSweepResultAsync(ClaimsPrincipal principal
 var userId = await ValidateUserIdAsync(principal, db, ct);
 if (userId <= 0) return Results.Unauthorized();
 if (SweepJobs.ContainsKey(userId)) return Results.Ok(new { status = "running" });
-if (SweepErrors.TryGetValue(userId, out var error)) return Results.Ok(new { status = "error", error });
-return LastSweeps.TryGetValue(userId, out var sweep)
-? Results.Ok(new { status = "done", rows = sweep.Rows })
-: Results.Ok(new { status = "none" });
+SweepErrors.TryGetValue(userId, out var error);
+if (LastSweeps.TryGetValue(userId, out var sweep)) return Results.Ok(new { status = "done", rows = sweep.Rows, warning = error });
+return Results.Ok(new { status = error is null ? "none" : "error", error });
 }
 
 private static void AddCandleRow(List<SweepRow> rows, string pair, string label, decimal rr, List<CandleTrade> list, DateTime split)
@@ -921,7 +936,8 @@ return Results.BadRequest(new { error = "Train/Test ещё считается. �
 BtJobs.TryGetValue(userId, out var job);
 var backtest = job is { Status: "done" } ? job : null;
 var hasSweep = LastSweeps.TryGetValue(userId, out var sweep);
-if (backtest is null && !hasSweep)
+SweepErrors.TryGetValue(userId, out var sweepError);
+if (backtest is null && !hasSweep && sweepError is null)
 return Results.BadRequest(new { error = "Сначала запустите бэктест или Train/Test" });
 
 var json = System.Text.Json.JsonSerializer.Serialize(new
@@ -931,7 +947,8 @@ backtestUtc = backtest?.At,
 settings = backtest?.Used,
 backtest = backtest?.Report,
 trainTestUtc = hasSweep ? sweep.At : (DateTime?)null,
-trainTest = hasSweep ? sweep.Rows : null
+trainTest = hasSweep ? sweep.Rows : null,
+trainTestError = sweepError
 }, new System.Text.Json.JsonSerializerOptions
 {
 WriteIndented = true,
