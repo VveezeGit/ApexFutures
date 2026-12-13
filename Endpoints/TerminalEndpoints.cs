@@ -823,22 +823,15 @@ test.TotalTrades, test.ExpectancyR, test.ProfitFactor, test.TotalR, test.MaxDraw
 // Три дополнительные стратегии: свои параметры пользователя, расчёт по свечам.
 var set = strategySettings.Get(userId);
 var (candleTrades, loaded, _) = await engine.CandleTradesAsync(set, run.Token);
+var candleData = await engine.LoadCandleDataAsync(run.Token);
 foreach (var (kind, name, _) in CandleHistory.Kinds)
 {
 if (loaded == 0 || !candleTrades.TryGetValue(kind, out var list)) continue;
-var train = list.Where(x => x.Time < split).Select(x => x.R).ToList();
-var test = list.Where(x => x.Time >= split).OrderBy(x => x.Time).Select(x => x.R).ToList();
 var p = set.Strategies[kind].Params;
-double equity = 0, peak = 0, drawdown = 0;
-foreach (var r in test)
-{
-equity += r;
-peak = Math.Max(peak, equity);
-drawdown = Math.Max(drawdown, peak - equity);
-}
-rows.Add(new SweepRow(pair, name + " (по свечам)", Math.Round(p["takeProfitPct"] / p["stopLossPct"], 1),
-train.Count, Expectancy(train), ProfitFactor(train),
-test.Count, Expectancy(test), ProfitFactor(test), Math.Round(test.Sum(), 1), Math.Round(drawdown, 1)));
+AddCandleRow(rows, pair, name + " (ваши настройки)", Math.Round(p["takeProfitPct"] / p["stopLossPct"], 1), list, split);
+var tuned = CandleHistory.Tune(kind, p, candleData, split, run.Token);
+if (tuned is not null)
+AddCandleRow(rows, pair, name + " · подбор: " + tuned.Label, tuned.Rr, tuned.Trades, split);
 }
 // Сортировка по худшему из двух периодов: ценится стабильность, а не лучший срез.
 return Results.Ok(rows.OrderByDescending(x => Math.Min(x.TrainExpectancyR, x.TestExpectancyR)).ToList());
@@ -856,6 +849,21 @@ finally
 SweepJobs.TryRemove(new KeyValuePair<long, CancellationTokenSource>(userId, run));
 }
 }
+private static void AddCandleRow(List<SweepRow> rows, string pair, string label, decimal rr, List<CandleTrade> list, DateTime split)
+{
+var train = list.Where(x => x.Time < split).Select(x => x.R).ToList();
+var test = list.Where(x => x.Time >= split).OrderBy(x => x.Time).Select(x => x.R).ToList();
+double equity = 0, peak = 0, drawdown = 0;
+foreach (var r in test)
+{
+equity += r;
+peak = Math.Max(peak, equity);
+drawdown = Math.Max(drawdown, peak - equity);
+}
+rows.Add(new SweepRow(pair, label, rr, train.Count, Expectancy(train), ProfitFactor(train),
+test.Count, Expectancy(test), ProfitFactor(test), Math.Round(test.Sum(), 1), Math.Round(drawdown, 1)));
+}
+
 private static double Expectancy(List<double> r) => r.Count == 0 ? 0 : Math.Round(r.Average(), 3);
 private static double ProfitFactor(List<double> r)
 {

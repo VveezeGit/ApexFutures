@@ -9,11 +9,15 @@ namespace ApexFutures.Quant;
 /// </summary>
 public sealed record CandleTrade(DateTime Time, double R, string Symbol, string Side, string Exit);
 
+public sealed record CandleData(string Symbol, Candle[] Candles, IReadOnlyDictionary<DateTime, decimal> Funding);
+public sealed record TunedVariant(string Label, decimal Rr, List<CandleTrade> Trades);
+
 public static class CandleHistory
 {
     private const int MaxHoldBars = 32;
     private const int RangeCandles = 4;
     private const decimal FundingMovePct = 0.2m;
+    private const int TrendBars = 96; // сутки на 15-минутных свечах
 
     public static readonly (string Kind, string Name, string Rule)[] Kinds =
     [
@@ -23,12 +27,52 @@ public static class CandleHistory
     ];
 
     public static List<CandleTrade> Run(string kind, IReadOnlyDictionary<string, decimal> p, Candle[] candles,
-        IReadOnlyDictionary<DateTime, decimal> funding, string symbol)
+        IReadOnlyDictionary<DateTime, decimal> funding, string symbol, int trend = 0)
     {
         var results = new List<CandleTrade>();
         // Последняя свеча ещё формируется.
-        Simulate(kind, p, candles, 22, candles.Length - 1, funding, symbol, results);
+        Simulate(kind, p, candles, 22, candles.Length - 1, funding, symbol, trend, results);
         return results;
+    }
+
+    /// <summary>
+    /// Перебирает стоп, тейк, порог входа и фильтр тренда. Лучший вариант выбирается только по сделкам до split,
+    /// чтобы период после него оставался честной проверкой.
+    /// </summary>
+    public static TunedVariant? Tune(string kind, IReadOnlyDictionary<string, decimal> baseParams,
+        IReadOnlyList<CandleData> data, DateTime split, CancellationToken ct)
+    {
+        var (key, title, values) = kind switch
+        {
+            StrategyProfiles.Impulse => ("impulsePct", "импульс %", new[] { 1.0m, 1.5m, 2.5m }),
+            StrategyProfiles.Range => ("maxRangePct", "ширина %", new[] { 0.65m, 1.2m, 2.0m }),
+            _ => ("fundingThreshold", "ставка", new[] { 0.0001m, 0.0005m, 0.001m })
+        };
+        var minTrades = kind == StrategyProfiles.Funding ? 15 : 30;
+        TunedVariant? best = null;
+        var bestScore = double.MinValue;
+        foreach (var threshold in values)
+        foreach (var stop in new[] { 0.6m, 1.0m, 1.5m })
+        foreach (var ratio in new[] { 1.0m, 1.5m, 2.0m })
+        foreach (var trend in new[] { 0, 1, -1 })
+        {
+            ct.ThrowIfCancellationRequested();
+            var p = new Dictionary<string, decimal>(baseParams)
+            {
+                [key] = threshold,
+                ["stopLossPct"] = stop,
+                ["takeProfitPct"] = stop * ratio
+            };
+            var trades = data.SelectMany(d => Run(kind, p, d.Candles, d.Funding, d.Symbol, trend)).ToList();
+            var train = trades.Where(x => x.Time < split).ToList();
+            if (train.Count < minTrades) continue;
+            var score = train.Average(x => x.R);
+            if (score <= bestScore) continue;
+            bestScore = score;
+            var filter = trend == 0 ? "без фильтра" : trend > 0 ? "по тренду" : "против тренда";
+            best = new TunedVariant($"{title} {threshold:0.####}, стоп {stop:0.#}%, тейк {stop * ratio:0.##}%, {filter}", ratio, trades);
+        }
+        return best;
     }
 
     private static string? Evaluate(string kind, IReadOnlyDictionary<string, decimal> p, Candle[] c, int i,
@@ -94,7 +138,7 @@ public static class CandleHistory
     }
 
     private static void Simulate(string kind, IReadOnlyDictionary<string, decimal> p, Candle[] c, int from, int closed,
-        IReadOnlyDictionary<DateTime, decimal> funding, string symbol, List<CandleTrade> results)
+        IReadOnlyDictionary<DateTime, decimal> funding, string symbol, int trend, List<CandleTrade> results)
     {
         var cost = 2m * (TradingCosts.TakerFee + TradingCosts.TakerSlippagePct);
         var stop = p["stopLossPct"] / 100m;
@@ -103,6 +147,14 @@ public static class CandleHistory
         {
             var side = Evaluate(kind, p, c, i, funding);
             if (side is null) continue;
+            if (trend != 0)
+            {
+                if (i < TrendBars) continue;
+                var sum = 0m;
+                for (var k = i - TrendBars; k < i; k++) sum += c[k].Close;
+                var withTrend = (side == "Buy") == (c[i].Close > sum / TrendBars);
+                if (withTrend != (trend > 0)) continue;
+            }
             var dir = side == "Buy" ? 1m : -1m;
             var entry = c[i + 1].Open;
             if (entry <= 0) continue;

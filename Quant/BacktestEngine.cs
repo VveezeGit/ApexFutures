@@ -309,6 +309,26 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
         return (trades, loaded, symbols.Length);
     }
 
+    /// <summary>История свечей и фандинга по монетам для подбора настроек (берётся из кэша, если уже загружена).</summary>
+    public async Task<List<CandleData>> LoadCandleDataAsync(CancellationToken ct)
+    {
+        var data = new List<CandleData>();
+        foreach (var symbol in options.Symbols.Take(MaxSymbols))
+        {
+            try
+            {
+                var candles = await GetHistoryAsync(symbol, "15", DaysBack * 96 + 100, ct);
+                var funding = await rest.GetFundingHistoryAsync(symbol, 200, ct);
+                data.Add(new CandleData(symbol, candles, funding));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Монета пропускается.
+            }
+        }
+        return data;
+    }
+
     private async Task<List<BacktestStrategySummary>> CandleBreakdownAsync(UserStrategySet set,
         DateTime? fromUtc, DateTime? toUtc, CancellationToken ct)
     {
