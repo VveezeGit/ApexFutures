@@ -1030,7 +1030,8 @@ async function runBt(resume) {
     const strategyRows = (d.strategyBreakdown || []).map(x =>
       '<div class="lock-row" style="align-items:flex-start"><div style="min-width:0"><b>' + esc(x.strategy) + '</b><div class="note">' +
       (x.included ? (x.trades + ' сд. · WR ' + x.winRate + '% · среднее ' + signed(x.avgR, 3) + ' R') : 'НЕ РАССЧИТАНА') +
-      '<div class="note">' + esc(x.note || '') + '</div></div></div><b class="mono">' + (x.included ? signed(x.totalR, 2) + ' R' : '—') + '</b></div>').join('');
+      '<div class="note">' + esc(x.note || '') + '</div>' +
+      ((x.details || []).length ? '<details><summary style="cursor:pointer">Подробнее</summary>' + x.details.map(l => '<div class="note">' + esc(l) + '</div>').join('') + '</details>' : '') + '</div></div><b class="mono">' + (x.included ? signed(x.totalR, 2) + ' R' : '—') + '</b></div>').join('');
     const tradeRows = (d.tradeDetails || []).map((t, i) =>
       '<div class="lock-row"><div style="min-width:0"><b>' + (i + 1) + '. ' + esc(t.symbol) + ' · ' + esc(t.side === 'Buy' ? 'LONG' : 'SHORT') + '</b>' +
       '<div class="note">' + esc(t.strategy) + ' · вход ' + esc(new Date(t.entryUtc).toLocaleString('ru-RU')) + ' · выход ' + esc(new Date(t.exitUtc).toLocaleString('ru-RU')) +

@@ -7,6 +7,8 @@ namespace ApexFutures.Quant;
 /// Приближённая проверка трёх дополнительных стратегий на закрытых 15-минутных свечах.
 /// Живая торговля использует поток сделок, поэтому результаты с ней не совпадают.
 /// </summary>
+public sealed record CandleTrade(DateTime Time, double R, string Symbol, string Side, string Exit);
+
 public static class CandleHistory
 {
     private const int MaxHoldBars = 32;
@@ -20,12 +22,12 @@ public static class CandleHistory
         (StrategyProfiles.Range, "Range Expansion", "выход из узкого часового коридора на объёме")
     ];
 
-    public static List<(DateTime Time, double R)> Run(string kind, IReadOnlyDictionary<string, decimal> p, Candle[] candles,
-        IReadOnlyDictionary<DateTime, decimal> funding)
+    public static List<CandleTrade> Run(string kind, IReadOnlyDictionary<string, decimal> p, Candle[] candles,
+        IReadOnlyDictionary<DateTime, decimal> funding, string symbol)
     {
-        var results = new List<(DateTime Time, double R)>();
+        var results = new List<CandleTrade>();
         // Последняя свеча ещё формируется.
-        Simulate(kind, p, candles, 22, candles.Length - 1, funding, results);
+        Simulate(kind, p, candles, 22, candles.Length - 1, funding, symbol, results);
         return results;
     }
 
@@ -92,7 +94,7 @@ public static class CandleHistory
     }
 
     private static void Simulate(string kind, IReadOnlyDictionary<string, decimal> p, Candle[] c, int from, int closed,
-        IReadOnlyDictionary<DateTime, decimal> funding, List<(DateTime Time, double R)> results)
+        IReadOnlyDictionary<DateTime, decimal> funding, string symbol, List<CandleTrade> results)
     {
         var cost = 2m * (TradingCosts.TakerFee + TradingCosts.TakerSlippagePct);
         var stop = p["stopLossPct"] / 100m;
@@ -108,14 +110,15 @@ public static class CandleHistory
             var tp = entry * (1m + dir * target);
             var last = Math.Min(closed - 1, i + MaxHoldBars);
             var exit = c[last].Close;
+            var reason = "по времени";
             var j = i + 1;
             for (; j <= last; j++)
             {
                 // Если свеча задела и стоп, и цель, считаем стоп.
-                if (dir > 0 ? c[j].Low <= sl : c[j].High >= sl) { exit = sl; break; }
-                if (dir > 0 ? c[j].High >= tp : c[j].Low <= tp) { exit = tp; break; }
+                if (dir > 0 ? c[j].Low <= sl : c[j].High >= sl) { exit = sl; reason = "стоп"; break; }
+                if (dir > 0 ? c[j].High >= tp : c[j].Low <= tp) { exit = tp; reason = "тейк"; break; }
             }
-            results.Add((c[i].Timestamp, (double)((dir * (exit - entry) / entry - cost) / stop)));
+            results.Add(new CandleTrade(c[i].Timestamp, (double)((dir * (exit - entry) / entry - cost) / stop), symbol, side, reason));
             i = Math.Min(j, last); // одна позиция по монете за раз
         }
     }

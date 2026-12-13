@@ -28,7 +28,7 @@ public sealed record BacktestStats(
     double McDrawdownP50, double McDrawdownP95, double ProbProfit);
 
 public sealed record BacktestBaseline(int Trades, double WinRate, double ExpectancyR, double ProfitFactor, double EdgeR);
-public sealed record BacktestStrategySummary(string Strategy, bool Included, int Trades, int Wins, double WinRate, double TotalR, double AvgR, string Note);
+public sealed record BacktestStrategySummary(string Strategy, bool Included, int Trades, int Wins, double WinRate, double TotalR, double AvgR, string Note, IReadOnlyList<string>? Details = null);
 public sealed record BacktestTradeRow(string Strategy, string Symbol, string Side, string Rank, DateTime SignalUtc, DateTime EntryUtc, DateTime ExitUtc, double R, string Exit, int HoldBars);
 
 public sealed record BacktestReport(
@@ -263,7 +263,17 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
             strategyBreakdown.Add(new BacktestStrategySummary("BTC Deviation / Z-Score", true, 0, 0, 0, 0, 0,
                 "Стратегия проверялась, но после фильтров/лимитов закрытых сделок не осталось."));
         if (strategies is not null)
+        {
             strategyBreakdown.AddRange(await CandleBreakdownAsync(strategies, periodFromUtc, periodToUtc, ct));
+            var all = strategyBreakdown.Where(x => x.Included).ToList();
+            var count = all.Sum(x => x.Trades);
+            var allWins = all.Sum(x => x.Wins);
+            var allR = all.Sum(x => x.TotalR);
+            strategyBreakdown.Add(new BacktestStrategySummary("Все включённые вместе", true, count, allWins,
+                count == 0 ? 0 : Math.Round(100.0 * allWins / count, 1), Math.Round(allR, 2),
+                count == 0 ? 0 : Math.Round(allR / count, 3),
+                "Простая сумма. Общие лимиты сделок применены только к отклонению от BTC."));
+        }
         var tradeDetails = accepted.OrderBy(t => t.SignalUtc).Select(t => new BacktestTradeRow(t.Strategy, t.Symbol, t.Side, t.Rank,
             t.SignalUtc, t.EntryUtc, t.ExitUtc, Math.Round(t.R, 3), t.Exit, t.HoldBars)).ToList();
 
@@ -273,11 +283,12 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
             MinRank: userCfg.MinRank, SkippedByRules: skipped, RawSignals: rawTrades.Count, Breakdown: breakdown, Baseline: baseline, Stats: stats, StrategyBreakdown: strategyBreakdown, TradeDetails: tradeDetails);
     }
 
-    private async Task<List<BacktestStrategySummary>> CandleBreakdownAsync(UserStrategySet set,
-        DateTime? fromUtc, DateTime? toUtc, CancellationToken ct)
+    /// <summary>Сделки трёх дополнительных стратегий по 15-минутным свечам (только включённые).</summary>
+    public async Task<(Dictionary<string, List<CandleTrade>> Trades, int Loaded, int Total)> CandleTradesAsync(
+        UserStrategySet set, CancellationToken ct)
     {
-        var results = CandleHistory.Kinds.ToDictionary(k => k.Kind, _ => new List<double>());
         var enabled = CandleHistory.Kinds.Where(k => set.Strategies[k.Kind].Enabled).ToArray();
+        var trades = enabled.ToDictionary(k => k.Kind, _ => new List<CandleTrade>());
         var symbols = options.Symbols.Take(MaxSymbols).ToArray();
         var loaded = 0;
         foreach (var symbol in enabled.Length > 0 ? symbols : [])
@@ -287,9 +298,7 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
                 var candles = await GetHistoryAsync(symbol, "15", DaysBack * 96 + 100, ct);
                 var funding = await rest.GetFundingHistoryAsync(symbol, 200, ct);
                 foreach (var k in enabled)
-                    results[k.Kind].AddRange(CandleHistory.Run(k.Kind, set.Strategies[k.Kind].Params, candles, funding)
-                        .Where(x => (fromUtc is null || x.Time >= fromUtc) && (toUtc is null || x.Time < toUtc))
-                        .Select(x => x.R));
+                    trades[k.Kind].AddRange(CandleHistory.Run(k.Kind, set.Strategies[k.Kind].Params, candles, funding, symbol));
                 loaded++;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -297,21 +306,49 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
                 // Монета пропускается, основной бэктест не прерывается.
             }
         }
+        return (trades, loaded, symbols.Length);
+    }
 
+    private async Task<List<BacktestStrategySummary>> CandleBreakdownAsync(UserStrategySet set,
+        DateTime? fromUtc, DateTime? toUtc, CancellationToken ct)
+    {
+        var (trades, loaded, total) = await CandleTradesAsync(set, ct);
         return CandleHistory.Kinds.Select(k =>
         {
             if (!set.Strategies[k.Kind].Enabled)
                 return new BacktestStrategySummary(k.Name, false, 0, 0, 0, 0, 0, "Выключена переключателем.");
             if (loaded == 0)
                 return new BacktestStrategySummary(k.Name, false, 0, 0, 0, 0, 0, "Не удалось загрузить историю Bybit.");
-            var r = results[k.Kind];
-            var wins = r.Count(x => x > 0);
-            return new BacktestStrategySummary(k.Name, true, r.Count, wins,
-                r.Count == 0 ? 0 : Math.Round(100.0 * wins / r.Count, 1), Math.Round(r.Sum(), 2),
-                r.Count == 0 ? 0 : Math.Round(r.Average(), 3),
-                $"Приближённо, по 15-минутным свечам: {k.Rule}. Монет: {loaded} из {symbols.Length}."
-                + (k.Kind == StrategyProfiles.Funding ? " История ставок — до 200 записей на монету." : ""));
+            var list = trades[k.Kind]
+                .Where(x => (fromUtc is null || x.Time >= fromUtc) && (toUtc is null || x.Time < toUtc))
+                .OrderBy(x => x.Time).ToList();
+            var wins = list.Count(x => x.R > 0);
+            return new BacktestStrategySummary(k.Name, true, list.Count, wins,
+                list.Count == 0 ? 0 : Math.Round(100.0 * wins / list.Count, 1), Math.Round(list.Sum(x => x.R), 2),
+                list.Count == 0 ? 0 : Math.Round(list.Average(x => x.R), 3),
+                $"Приближённо, по 15-минутным свечам: {k.Rule}. Монет: {loaded} из {total}."
+                + (k.Kind == StrategyProfiles.Funding ? " История ставок — до 200 записей на монету." : ""),
+                CandleDetails(list));
         }).ToList();
+    }
+
+    private static List<string> CandleDetails(List<CandleTrade> list)
+    {
+        var lines = new List<string>();
+        if (list.Count == 0) return lines;
+        var gain = list.Where(x => x.R > 0).Sum(x => x.R);
+        var loss = -list.Where(x => x.R < 0).Sum(x => x.R);
+        if (loss > 0) lines.Add($"Прибыль ÷ убыток: {gain / loss:0.00}");
+        foreach (var g in list.GroupBy(x => x.Exit))
+            lines.Add($"Выход «{g.Key}»: {g.Count()} сд. · {g.Sum(x => x.R):+0.0;-0.0;0.0} R");
+        foreach (var g in list.GroupBy(x => x.Side))
+            lines.Add($"{(g.Key == "Buy" ? "LONG" : "SHORT")}: {g.Count()} сд. · {g.Sum(x => x.R):+0.0;-0.0;0.0} R");
+        foreach (var g in list.GroupBy(x => x.Symbol).OrderByDescending(g => g.Sum(x => x.R)))
+            lines.Add($"{g.Key}: {g.Count()} сд. · {g.Sum(x => x.R):+0.0;-0.0;0.0} R");
+        lines.Add("Последние сделки (время UTC):");
+        foreach (var t in list.TakeLast(20).Reverse())
+            lines.Add($"{t.Time:dd.MM HH:mm} {t.Symbol} {(t.Side == "Buy" ? "LONG" : "SHORT")} · {t.Exit} · {t.R:+0.00;-0.00;0.00} R");
+        return lines;
     }
 
     /// <summary>
