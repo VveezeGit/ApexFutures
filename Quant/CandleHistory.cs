@@ -7,7 +7,14 @@ namespace ApexFutures.Quant;
 /// Приближённая проверка трёх дополнительных стратегий на закрытых 15-минутных свечах.
 /// Живая торговля использует поток сделок, поэтому результаты с ней не совпадают.
 /// </summary>
-public sealed record CandleTrade(DateTime Time, double R, string Symbol, string Side, string Exit);
+public sealed record CandleTrade(
+    DateTime Time, double R, string Symbol, string Side, string Exit,
+    DateTime EntryTime = default, DateTime ExitTime = default,
+    decimal EntryPrice = 0m, decimal ExitPrice = 0m, decimal StopPrice = 0m, decimal TargetPrice = 0m,
+    decimal GrossReturnPct = 0m, decimal CostReturnPct = 0m, decimal GrossR = 0m, decimal CostR = 0m,
+    decimal MfePct = 0m, decimal MaePct = 0m, decimal VolumeRatio = 0m, decimal SignalMovePct = 0m,
+    decimal RangePct = 0m, decimal TrendPct = 0m, decimal FundingRate = 0m, int HoldBars = 0,
+    bool TrendAligned = false);
 
 public sealed record CandleData(string Symbol, Candle[] Candles, IReadOnlyDictionary<DateTime, decimal> Funding);
 public sealed record TunedVariant(string Label, decimal Rr, List<CandleTrade> Trades);
@@ -204,7 +211,38 @@ public static class CandleHistory
                 if (dir > 0 ? c[j].Low <= sl : c[j].High >= sl) { exit = sl; reason = "стоп"; break; }
                 if (dir > 0 ? c[j].High >= tp : c[j].Low <= tp) { exit = tp; reason = "тейк"; break; }
             }
-            results.Add(new CandleTrade(c[i].Timestamp, (double)((dir * (exit - entry) / entry - cost) / stop), symbol, side, reason));
+            var grossReturn = dir * (exit - entry) / entry;
+            var costReturn = cost;
+            var grossR = grossReturn / stop;
+            var costR = costReturn / stop;
+            var signalMove = c[i].Open > 0 ? (c[i].Close / c[i].Open - 1m) * 100m : 0m;
+            var avgVolume = kind == StrategyProfiles.Range ? Average(c, Math.Max(0, i - RangeCandles), Math.Min(RangeCandles, i))
+                : Average(c, Math.Max(0, i - 21), Math.Min(20, i));
+            var volumeRatio = avgVolume > 0 ? c[i].Volume / avgVolume : 0m;
+            decimal rangePct = 0m;
+            if (i >= RangeCandles)
+            {
+                var rangeHigh = c.Skip(i - RangeCandles).Take(RangeCandles).Max(x => x.High);
+                var rangeLow = c.Skip(i - RangeCandles).Take(RangeCandles).Min(x => x.Low);
+                if (rangeLow > 0) rangePct = (rangeHigh / rangeLow - 1m) * 100m;
+            }
+            var trendMean = i >= TrendBars ? c.Skip(i - TrendBars).Take(TrendBars).Average(x => x.Close) : c[i].Close;
+            var trendPct = trendMean > 0 ? (c[i].Close / trendMean - 1m) * 100m : 0m;
+            var mfe = 0m; var mae = 0m;
+            for (var k = i + 1; k <= j; k++)
+            {
+                var favorable = dir > 0 ? (c[k].High - entry) / entry : (entry - c[k].Low) / entry;
+                var adverse = dir > 0 ? (entry - c[k].Low) / entry : (c[k].High - entry) / entry;
+                mfe = Math.Max(mfe, favorable);
+                mae = Math.Max(mae, adverse);
+            }
+            var fundingRate = funding.TryGetValue(c[i].Timestamp, out var fr) ? fr : 0m;
+            results.Add(new CandleTrade(
+                c[i].Timestamp, (double)((grossReturn - costReturn) / stop), symbol, side, reason,
+                c[i + 1].Timestamp, c[j].Timestamp, entry, exit, sl, tp,
+                grossReturn * 100m, costReturn * 100m, grossR, costR,
+                mfe * 100m, mae * 100m, volumeRatio, signalMove, rangePct, trendPct, fundingRate,
+                j - i, (side == "Buy") == (trendPct >= 0m)));
             i = Math.Min(j, last); // одна позиция по монете за раз
         }
     }

@@ -382,17 +382,45 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
         if (list.Count == 0) return lines;
         var gain = list.Where(x => x.R > 0).Sum(x => x.R);
         var loss = -list.Where(x => x.R < 0).Sum(x => x.R);
-        if (loss > 0) lines.Add($"Прибыль ÷ убыток: {gain / loss:0.00}");
-        foreach (var g in list.GroupBy(x => x.Exit))
-            lines.Add($"Выход «{g.Key}»: {g.Count()} сд. · {g.Sum(x => x.R):+0.0;-0.0;0.0} R");
-        foreach (var g in list.GroupBy(x => x.Side))
-            lines.Add($"{(g.Key == "Buy" ? "LONG" : "SHORT")}: {g.Count()} сд. · {g.Sum(x => x.R):+0.0;-0.0;0.0} R");
-        foreach (var g in list.GroupBy(x => x.Symbol).OrderByDescending(g => g.Sum(x => x.R)))
-            lines.Add($"{g.Key}: {g.Count()} сд. · {g.Sum(x => x.R):+0.0;-0.0;0.0} R");
-        lines.Add("Последние сделки (время UTC):");
-        foreach (var t in list.TakeLast(20).Reverse())
-            lines.Add($"{t.Time:dd.MM HH:mm} {t.Symbol} {(t.Side == "Buy" ? "LONG" : "SHORT")} · {t.Exit} · {t.R:+0.00;-0.00;0.00} R");
+        var gross = list.Sum(x => x.GrossR);
+        var costs = list.Sum(x => x.CostR);
+        var wins = list.Count(x => x.R > 0);
+        var avg = list.Average(x => x.R);
+        var variance = list.Count > 1 ? list.Sum(x => Math.Pow(x.R - avg, 2)) / (list.Count - 1) : 0;
+        var sd = Math.Sqrt(variance);
+        var expectancySe = list.Count > 1 ? sd / Math.Sqrt(list.Count) : 0;
+        lines.Add("=== ПОЛНАЯ ДИАГНОСТИКА СТРАТЕГИИ ===");
+        lines.Add($"Сделок: {list.Count}; wins/losses: {wins}/{list.Count - wins}; WR: {100.0 * wins / list.Count:0.0}%");
+        lines.Add($"Net: {list.Sum(x => x.R):+0.00;-0.00;0.00} R; gross до издержек: {gross:+0.00;-0.00;0.00} R; издержки: {costs:0.00} R");
+        lines.Add($"PF: {(loss > 0 ? gain / loss : gain > 0 ? 99 : 0):0.00}; expectancy: {avg:+0.000;-0.000;0.000} R; SD: {sd:0.000}; 95% CI expectancy: [{avg - 1.96 * expectancySe:0.000}; {avg + 1.96 * expectancySe:0.000}] R");
+        lines.Add($"Средняя прибыль: {(wins > 0 ? list.Where(x => x.R > 0).Average(x => x.R) : 0):0.000} R; средний убыток: {(list.Any(x => x.R < 0) ? list.Where(x => x.R < 0).Average(x => x.R) : 0):0.000} R");
+        lines.Add($"Gross return: {list.Sum(x => x.GrossReturnPct):+0.000;-0.000;0.000}%; costs: {list.Sum(x => x.CostReturnPct):0.000}%; max hold: {list.Max(x => x.HoldBars)} bars");
+        lines.Add($"MFE среднее/медиана: {list.Average(x => x.MfePct):0.000}% / {Median(list.Select(x => (double)x.MfePct)):0.000}%; MAE среднее/медиана: {list.Average(x => x.MaePct):0.000}% / {Median(list.Select(x => (double)x.MaePct)):0.000}%");
+        lines.Add($"Издержки съели {(gross != 0 ? 100 * costs / Math.Abs(gross) : 0):0.0}% абсолютного gross R (диагностическая оценка).");
+        foreach (var g in list.GroupBy(x => x.Exit).OrderBy(g => g.Key))
+            lines.Add($"ВЫХОД {g.Key}: {g.Count()} сделок; {g.Sum(x => x.R):+0.00;-0.00;0.00} R; WR {100.0 * g.Count(x => x.R > 0) / g.Count():0.0}%");
+        foreach (var g in list.GroupBy(x => x.Side).OrderBy(g => g.Key))
+            lines.Add($"НАПРАВЛЕНИЕ {(g.Key == "Buy" ? "LONG" : "SHORT")}: {g.Count()} сделок; {g.Sum(x => x.R):+0.00;-0.00;0.00} R; WR {100.0 * g.Count(x => x.R > 0) / g.Count():0.0}%; avg {g.Average(x => x.R):+0.000;-0.000;0.000} R");
+        foreach (var g in list.GroupBy(x => x.Symbol).OrderBy(g => g.Sum(x => x.R)))
+            lines.Add($"МОНЕТА {g.Key}: {g.Count()} сделок; {g.Sum(x => x.R):+0.00;-0.00;0.00} R; WR {100.0 * g.Count(x => x.R > 0) / g.Count():0.0}%; avg {g.Average(x => x.R):+0.000;-0.000;0.000} R");
+        foreach (var g in list.GroupBy(x => x.Time.Hour / 4).OrderBy(g => g.Key))
+            lines.Add($"UTC {g.Key * 4:00}–{g.Key * 4 + 3:00}: {g.Count()} сделок; {g.Sum(x => x.R):+0.00;-0.00;0.00} R; avg {g.Average(x => x.R):+0.000;-0.000;0.000} R");
+        lines.Add("РАЗБИВКА ПО КАЧЕСТВУ СИГНАЛА:");
+        foreach (var g in list.GroupBy(x => x.TrendAligned ? "Совпадает с трендом" : "Против/без тренда"))
+            lines.Add($"{g.Key}: {g.Count()} сделок; {g.Sum(x => x.R):+0.00;-0.00;0.00} R; avg {g.Average(x => x.R):+0.000;-0.000;0.000} R");
+        lines.Add($"Volume ratio среднее: {list.Average(x => x.VolumeRatio):0.00}x; signal move среднее: {list.Average(x => Math.Abs(x.SignalMovePct)):0.000}%; range width среднее: {list.Average(x => x.RangePct):0.000}%; trend deviation среднее: {list.Average(x => x.TrendPct):+0.000;-0.000;0.000}%");
+        lines.Add("=== КАЖДАЯ СДЕЛКА (все поля, UTC) ===");
+        foreach (var t in list.OrderBy(x => x.Time))
+            lines.Add($"{t.Time:yyyy-MM-dd HH:mm} UTC | {t.Symbol} | {(t.Side == "Buy" ? "LONG" : "SHORT")} | entry {t.EntryPrice:G} @ {t.EntryTime:HH:mm} | exit {t.ExitPrice:G} @ {t.ExitTime:HH:mm} | SL {t.StopPrice:G} | TP {t.TargetPrice:G} | {t.Exit} | net {t.R:+0.000;-0.000;0.000}R / gross {t.GrossR:+0.000;-0.000;0.000}R / cost {t.CostR:0.000}R | MFE {t.MfePct:0.000}% | MAE {t.MaePct:0.000}% | vol x{t.VolumeRatio:0.00} | signal {t.SignalMovePct:+0.000;-0.000;0.000}% | range {t.RangePct:0.000}% | trend {t.TrendPct:+0.000;-0.000;0.000}% | funding {t.FundingRate:0.000000} | hold {t.HoldBars} bars");
         return lines;
+    }
+
+    private static double Median(IEnumerable<double> values)
+    {
+        var a = values.OrderBy(x => x).ToArray();
+        if (a.Length == 0) return 0;
+        var m = a.Length / 2;
+        return a.Length % 2 == 0 ? (a[m - 1] + a[m]) / 2 : a[m];
     }
 
     /// <summary>
