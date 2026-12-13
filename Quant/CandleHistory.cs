@@ -18,6 +18,7 @@ public static class CandleHistory
     private const int RangeCandles = 4;
     private const decimal FundingMovePct = 0.2m;
     private const int TrendBars = 96; // сутки на 15-минутных свечах
+    private const int ClusterLimit = 3; // столько монет одновременно — это движение всего рынка
 
     public static readonly (string Kind, string Name, string Rule)[] Kinds =
     [
@@ -36,7 +37,7 @@ public static class CandleHistory
     }
 
     /// <summary>
-    /// Перебирает стоп, тейк, порог входа и фильтр тренда. Лучший вариант выбирается только по сделкам до split,
+    /// Перебирает стоп, тейк, порог входа, фильтр тренда и фильтр массовых сигналов. Лучший вариант выбирается только по сделкам до split,
     /// чтобы период после него оставался честной проверкой.
     /// </summary>
     public static TunedVariant? Tune(string kind, IReadOnlyDictionary<string, decimal> baseParams,
@@ -64,13 +65,17 @@ public static class CandleHistory
                 ["takeProfitPct"] = stop * ratio
             };
             var trades = data.SelectMany(d => Run(kind, p, d.Candles, d.Funding, d.Symbol, trend)).ToList();
-            var train = trades.Where(x => x.Time < split).ToList();
-            if (train.Count < minTrades) continue;
-            var score = train.Average(x => x.R);
-            if (score <= bestScore) continue;
-            bestScore = score;
-            var filter = trend == 0 ? "без фильтра" : trend > 0 ? "по тренду" : "против тренда";
-            best = new TunedVariant($"{title} {threshold:0.####}, стоп {stop:0.#}%, тейк {stop * ratio:0.##}%, {filter}", ratio, trades);
+            var filter = trend == 0 ? "без фильтра тренда" : trend > 0 ? "по тренду" : "против тренда";
+            var calm = trades.GroupBy(x => x.Time).Where(g => g.Count() < ClusterLimit).SelectMany(g => g).ToList();
+            foreach (var (set, extra) in new[] { (trades, ""), (calm, ", без массовых сигналов") })
+            {
+                var train = set.Where(x => x.Time < split).ToList();
+                if (train.Count < minTrades) continue;
+                var score = train.Average(x => x.R);
+                if (score <= bestScore) continue;
+                bestScore = score;
+                best = new TunedVariant($"{title} {threshold:0.####}, стоп {stop:0.#}%, тейк {stop * ratio:0.##}%, {filter}{extra}", ratio, set);
+            }
         }
         return best;
     }
