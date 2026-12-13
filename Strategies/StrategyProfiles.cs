@@ -57,7 +57,7 @@ public static class StrategyProfiles
         ],
         [Funding] =
         [
-            new("fundingThreshold", "Порог фандинга (доля)", 0.0005m, 0.02m, 0.005m, 0.003m, 0.0015m),
+            new("fundingThreshold", "Порог фандинга (доля)", 0.0001m, 0.02m, 0.005m, 0.003m, 0.0015m),
             new("minTurnover24h", "Мин. оборот 24ч, USDT", 100_000m, 1_000_000_000m, 15_000_000m, 5_000_000m, 2_000_000m),
             new("maxCandidates", "Кандидатов", 1m, 2m, 1m, 2m, 2m, true),
             new("takeProfitPct", "Тейк-профит, %", 0.2m, 3m, 0.7m, 0.8m, 1.1m),

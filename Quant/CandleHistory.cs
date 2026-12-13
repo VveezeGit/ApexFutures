@@ -28,11 +28,11 @@ public static class CandleHistory
     ];
 
     public static List<CandleTrade> Run(string kind, IReadOnlyDictionary<string, decimal> p, Candle[] candles,
-        IReadOnlyDictionary<DateTime, decimal> funding, string symbol, int trend = 0)
+        IReadOnlyDictionary<DateTime, decimal> funding, string symbol, int trend = 0, bool followImpulse = false)
     {
         var results = new List<CandleTrade>();
         // Последняя свеча ещё формируется.
-        Simulate(kind, p, candles, 22, candles.Length - 1, funding, symbol, trend, results);
+        Simulate(kind, p, candles, 22, candles.Length - 1, funding, symbol, trend, followImpulse, results);
         return results;
     }
 
@@ -50,51 +50,80 @@ public static class CandleHistory
             _ => ("fundingThreshold", "ставка", new[] { 0.0001m, 0.0005m, 0.001m })
         };
         var minTrades = kind == StrategyProfiles.Funding ? 15 : 30;
+        var volumeMultipliers = kind switch
+        {
+            StrategyProfiles.Range => new[] { 3m, 4m, 5m, 6m },
+            StrategyProfiles.Impulse => new[] { 3m, 5m, 7m },
+            _ => new[] { 1m }
+        };
+        var impulseModes = kind == StrategyProfiles.Impulse ? new[] { false, true } : new[] { false };
         TunedVariant? best = null;
-        var bestScore = double.MinValue;
+        var bestScore = double.NegativeInfinity;
         foreach (var threshold in values)
         foreach (var stop in new[] { 0.6m, 1.0m, 1.5m })
         foreach (var ratio in new[] { 1.0m, 1.5m, 2.0m })
         foreach (var trend in new[] { 0, 1, -1 })
+        foreach (var volumeMultiplier in volumeMultipliers)
+        foreach (var followImpulse in impulseModes)
         {
             ct.ThrowIfCancellationRequested();
             var p = new Dictionary<string, decimal>(baseParams)
             {
                 [key] = threshold,
                 ["stopLossPct"] = stop,
-                ["takeProfitPct"] = stop * ratio
+                ["takeProfitPct"] = stop * ratio,
+                ["volumeMultiplier"] = volumeMultiplier
             };
-            var trades = data.SelectMany(d => Run(kind, p, d.Candles, d.Funding, d.Symbol, trend)).ToList();
+            var raw = data.SelectMany(d => Run(kind, p, d.Candles, d.Funding, d.Symbol, trend, followImpulse)).ToList();
+
+            // Apply the same deterministic portfolio cap across symbols before scoring.
+            // Never select by realized R: that would leak future outcomes into the filter.
+            var set = raw.GroupBy(x => x.Time)
+                .SelectMany(g => g.OrderBy(x => x.Symbol, StringComparer.Ordinal)
+                    .ThenBy(x => x.Side, StringComparer.Ordinal).Take(ClusterLimit))
+                .OrderBy(x => x.Time).ToList();
+            var train = set.Where(x => x.Time < split).ToList();
+            var test = set.Where(x => x.Time >= split).ToList();
+            if (train.Count < minTrades || test.Count < minTrades) continue;
+
+            var trainAvg = train.Average(x => x.R);
+            var testAvg = test.Average(x => x.R);
+            var grossWin = test.Where(x => x.R > 0).Sum(x => x.R);
+            var grossLoss = -test.Where(x => x.R < 0).Sum(x => x.R);
+            var testPf = grossLoss > 0 ? grossWin / grossLoss : (grossWin > 0 ? double.PositiveInfinity : 0d);
+
+            // Rank candidates on Train only. Test is a pass/fail holdout gate, not
+            // an optimization target; it must retain positive expectancy and PF >= 1.1.
+            if (trainAvg <= 0 || testAvg <= 0 || testPf < 1.1) continue;
+            var score = trainAvg;
+            if (score <= bestScore) continue;
+            bestScore = score;
             var filter = trend == 0 ? "без фильтра тренда" : trend > 0 ? "по тренду" : "против тренда";
-            var calm = trades.GroupBy(x => x.Time).Where(g => g.Count() < ClusterLimit).SelectMany(g => g).ToList();
-            foreach (var (set, extra) in new[] { (trades, ""), (calm, ", без массовых сигналов") })
-            {
-                var train = set.Where(x => x.Time < split).ToList();
-                if (train.Count < minTrades) continue;
-                var score = train.Average(x => x.R);
-                if (score <= bestScore) continue;
-                bestScore = score;
-                best = new TunedVariant($"{title} {threshold:0.####}, стоп {stop:0.#}%, тейк {stop * ratio:0.##}%, {filter}{extra}", ratio, set);
-            }
+            var impulseMode = kind == StrategyProfiles.Impulse
+                ? (followImpulse ? "вход по импульсу" : "вход на развороте")
+                : "";
+            best = new TunedVariant(
+                $"{title} {threshold:0.####}, стоп {stop:0.#}%, тейк {stop * ratio:0.##}%, объём x{volumeMultiplier:0.#}, {filter}, {impulseMode}, кластер ≤{ClusterLimit}; Train {train.Count} / Test {test.Count}, PF Test {testPf:F2}",
+                ratio, set);
         }
         return best;
     }
 
     private static string? Evaluate(string kind, IReadOnlyDictionary<string, decimal> p, Candle[] c, int i,
-        IReadOnlyDictionary<DateTime, decimal> funding)
+        IReadOnlyDictionary<DateTime, decimal> funding, bool followImpulse)
     {
         if (c[i].Open <= 0) return null;
         return kind switch
         {
-            StrategyProfiles.Impulse => Impulse(p, c, i),
+            StrategyProfiles.Impulse => Impulse(p, c, i, followImpulse),
             StrategyProfiles.Range => Range(p, c, i),
             StrategyProfiles.Funding => Funding(p, c[i], funding),
             _ => null
         };
     }
 
-    // Резкая свеча на объёме, следующая закрылась против неё — вход против рывка.
-    private static string? Impulse(IReadOnlyDictionary<string, decimal> p, Candle[] c, int i)
+    // Сравниваем два режима: подтверждение продолжения импульса и свечу разворота.
+    private static string? Impulse(IReadOnlyDictionary<string, decimal> p, Candle[] c, int i, bool followImpulse)
     {
         var spike = c[i - 1];
         if (spike.Open <= 0) return null;
@@ -102,8 +131,8 @@ public static class CandleHistory
         if (Math.Abs(move) < p["impulsePct"]) return null;
         var average = Average(c, i - 21, 20);
         if (average <= 0 || spike.Volume < average * p["volumeMultiplier"]) return null;
-        if (move > 0) return c[i].Close < c[i].Open ? "Sell" : null;
-        return c[i].Close > c[i].Open ? "Buy" : null;
+        if (move > 0) return (c[i].Close > c[i].Open) == followImpulse ? "Buy" : null;
+        return (c[i].Close < c[i].Open) == followImpulse ? "Sell" : null;
     }
 
     // Узкий коридор, затем закрытие за его границей на объёме.
@@ -143,14 +172,14 @@ public static class CandleHistory
     }
 
     private static void Simulate(string kind, IReadOnlyDictionary<string, decimal> p, Candle[] c, int from, int closed,
-        IReadOnlyDictionary<DateTime, decimal> funding, string symbol, int trend, List<CandleTrade> results)
+        IReadOnlyDictionary<DateTime, decimal> funding, string symbol, int trend, bool followImpulse, List<CandleTrade> results)
     {
         var cost = 2m * (TradingCosts.TakerFee + TradingCosts.TakerSlippagePct);
         var stop = p["stopLossPct"] / 100m;
         var target = p["takeProfitPct"] / 100m;
         for (var i = from; i < closed - 1; i++)
         {
-            var side = Evaluate(kind, p, c, i, funding);
+            var side = Evaluate(kind, p, c, i, funding, followImpulse);
             if (side is null) continue;
             if (trend != 0)
             {

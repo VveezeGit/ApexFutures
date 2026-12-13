@@ -272,7 +272,7 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
             strategyBreakdown.Add(new BacktestStrategySummary("Все включённые вместе", true, count, allWins,
                 count == 0 ? 0 : Math.Round(100.0 * allWins / count, 1), Math.Round(allR, 2),
                 count == 0 ? 0 : Math.Round(allR / count, 3),
-                "Простая сумма. Общие лимиты сделок применены только к отклонению от BTC."));
+                "Приближённая сумма: для трёх свечных стратегий действует общий лимит до 3 разных монет на один 15-минутный сигнал; лимит BTC/Z-Score считается отдельно."));
         }
         var tradeDetails = accepted.OrderBy(t => t.SignalUtc).Select(t => new BacktestTradeRow(t.Strategy, t.Symbol, t.Side, t.Rank,
             t.SignalUtc, t.EntryUtc, t.ExitUtc, Math.Round(t.R, 3), t.Exit, t.HoldBars)).ToList();
@@ -291,6 +291,7 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
         var trades = enabled.ToDictionary(k => k.Kind, _ => new List<CandleTrade>());
         var symbols = options.Symbols.Take(MaxSymbols).ToArray();
         var loaded = 0;
+        var candidates = new List<(string Kind, CandleTrade Trade, int Priority)>();
         foreach (var symbol in enabled.Length > 0 ? symbols : [])
         {
             try
@@ -298,7 +299,11 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
                 var candles = await GetHistoryAsync(symbol, "15", DaysBack * 96 + 100, ct);
                 var funding = await rest.GetFundingHistoryAsync(symbol, 200, ct);
                 foreach (var k in enabled)
-                    trades[k.Kind].AddRange(CandleHistory.Run(k.Kind, set.Strategies[k.Kind].Params, candles, funding, symbol));
+                {
+                    var priority = set.Strategies[k.Kind].Priority;
+                    candidates.AddRange(CandleHistory.Run(k.Kind, set.Strategies[k.Kind].Params, candles, funding, symbol)
+                        .Select(t => (Kind: k.Kind, Trade: t, Priority: priority)));
+                }
                 loaded++;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -306,6 +311,25 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
                 // Монета пропускается, основной бэктест не прерывается.
             }
         }
+
+        // Portfolio-level cap: no more than three distinct symbols per 15m signal
+        // timestamp across the three candle-based strategies. Resolve collisions by
+        // configured strategy priority, then stable symbol/kind ordering (never by PnL).
+        var accepted = candidates
+            .GroupBy(x => x.Trade.Time)
+            .SelectMany(g => g
+                .GroupBy(x => x.Trade.Symbol, StringComparer.OrdinalIgnoreCase)
+                .Select(symbolGroup => symbolGroup
+                    .OrderByDescending(x => x.Priority)
+                    .ThenBy(x => x.Kind, StringComparer.Ordinal)
+                    .First())
+                .OrderByDescending(x => x.Priority)
+                .ThenBy(x => x.Trade.Symbol, StringComparer.Ordinal)
+                .Take(3))
+            .ToList();
+        foreach (var item in accepted)
+            trades[item.Kind].Add(item.Trade);
+
         return (trades, loaded, symbols.Length);
     }
 
