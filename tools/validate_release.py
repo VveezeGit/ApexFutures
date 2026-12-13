@@ -22,18 +22,16 @@ client = read("Exchange/BybitRestClient.cs")
 trader = read("Trading/TraderService.cs")
 context = read("Data/AppDbContext.cs")
 models = read("Data/Models/User.cs")
-coordinator = read("Trading/StrategyCoordinator.cs")
-strategy_models = read("Strategies/MarketStrategies.cs")
 feed = read("Exchange/BybitWebSocketFeed.cs")
 terminal = read("Endpoints/TerminalEndpoints.cs")
 program = read("Program.cs")
 project = read("ApexFutures.csproj")
 desk_css = read("wwwroot/apex-desk.css")
 
-require("<Version>23.3.2</Version>" in project and
-        "<AssemblyVersion>23.3.2</AssemblyVersion>" in project and
-        "<FileVersion>23.3.2</FileVersion>" in project,
-        "Project/package/assembly versions agree on 23.3.2")
+require("<Version>23.4.1</Version>" in project and
+        "<AssemblyVersion>23.4.1</AssemblyVersion>" in project and
+        "<FileVersion>23.4.1</FileVersion>" in project,
+        "Project/package/assembly versions agree on 23.4.1")
 require("--bg:" not in desk_css and "--bg2:" not in desk_css and
         "--card:" not in desk_css and "--acc:" not in desk_css and
         "ui-kernel.js is the single owner" in desk_css,
@@ -63,33 +61,8 @@ require("x.TradingMode == Mode" in trader and "ExchangeExecutions" in trader,
         "Execution ledger reconciliation is mode-scoped")
 require("LastTradeAt" in feed and "LastTickerAt" in feed and "LastConnectionError" in feed,
         "WebSocket trade/ticker/connection telemetry is exposed")
-require("accountId, TradingMode mode" in strategy_models and
-        "$\"{account}::{mode}::{symbol}\"" in strategy_models,
-        "Risk-lock keys are isolated by account, mode, and symbol")
-signal_gate = read("Trading/StrategySignalGate.cs")
-require("MaxSignalAge" in signal_gate and "MaxFutureSkew" in signal_gate,
-        "Strategy signal gate rejects stale and future-dated signals")
-require("DuplicateWindow" in signal_gate and "opposite-side signal conflict" in signal_gate,
-        "Strategy signal gate deduplicates and blocks short-window direction conflicts")
-coordinator = read("Trading/StrategyCoordinator.cs")
-require("var targets = strategySettings.Snapshot()" in coordinator and
-        "await traders.GetAsync(target.Key" in coordinator and
-        "ExecuteStrategySignalAsync(userSignal, target.Value, strategyKey" in coordinator,
-        "Coordinator dispatches enabled strategy signals through each user's account and order lifecycle")
-require("_signalGate.TryAccept(signal, nowUtc" in coordinator,
-        "Coordinator applies market-level signal hygiene before routing")
 require("lastTradeSec" in terminal and "lastTickerSec" in terminal and "wsLastError" in terminal,
         "Authenticated terminal state includes WebSocket freshness telemetry")
-require("app.MapStrategyEndpoints();" in program and "AddSingleton<StrategySettingsService>()" in program,
-        "Strategy API endpoints and settings service are registered")
-require("settings.IsEnabledForAnyUser(StrategyProfiles.Impulse)" in strategy_models and
-        "settings.IsEnabledForAnyUser(StrategyProfiles.Funding)" in strategy_models and
-        "settings.IsEnabledForAnyUser(StrategyProfiles.Range)" in strategy_models,
-        "Strategy detector enable switches are wired to per-user settings")
-
-require(all(name in strategy_models or name in coordinator for name in
-            ["BtcDeviation", "ImpulseReversal", "PostFundingReaction"]),
-        "Three primary strategy identifiers remain in the project")
 require("BYBIT_TESTNET=true" in read("CHANGES.md"),
         "Release notes retain TESTNET as the exchange network")
 try:
@@ -98,9 +71,6 @@ try:
             "experimental copy enables exchange-mode switching")
     require(str(settings.get("DEV_FREE_ACCESS", "false")).lower() == "true",
             "experimental copy grants local dev access")
-    require(all(settings.get("Strategies", {}).get(k) is True for k in
-                ["ImpulseReversalEnabled", "PostFundingReactionEnabled", "RangeExpansionEnabled"]),
-            "experimental strategy detectors are enabled")
     require(str(settings.get("BYBIT_TESTNET", "false")).lower() == "true",
             "appsettings defaults to Bybit TESTNET")
 except Exception as exc:

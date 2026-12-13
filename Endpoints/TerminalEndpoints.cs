@@ -6,7 +6,6 @@ using ApexFutures.Exchange;
 using ApexFutures.Quant;
 using ApexFutures.Services;
 using ApexFutures.Trading;
-using ApexFutures.Strategies;
 using Microsoft.EntityFrameworkCore;
 using Telegram.Bot;
 
@@ -56,14 +55,6 @@ public static class TerminalEndpoints
         BybitWebSocketFeed feed,
         TraderRegistry registry,
         SubscriptionService subs,
-        ImpulseReversalOptions impulseOptions,
-        PostFundingReactionOptions fundingOptions,
-        RangeExpansionOptions rangeOptions,
-        ImpulseReversalStrategy impulseStrategy,
-        PostFundingReactionStrategy fundingStrategy,
-        RangeExpansionStrategy rangeStrategy,
-        StrategyCoordinator strategyCoordinator,
-        StrategySettingsService strategySettings,
         CancellationToken ct)
     {
         var userId = await ValidateUserIdAsync(principal, db, ct);
@@ -142,14 +133,6 @@ public static class TerminalEndpoints
             wsSuccessfulConnections = feed.SuccessfulConnections,
             wsLastConnectedAt = feed.LastConnectedAt,
             wsLastError = feed.LastConnectionError,
-            strategyModules = new[]
-            {
-                new { key = "btcDeviation", name = "Отклонение относительно BTC", enabled = session.IsScannerActive, signals = (long?)null, executionEnabled = true },
-                new { key = "impulseReversal", name = "Импульсный разворот", enabled = strategySettings.Get(userId).Strategies["impulseReversal"].Enabled, signals = (long?)impulseStrategy.Stats.Signals, executionEnabled = false },
-                new { key = "postFundingReaction", name = "Постфандинговая реакция", enabled = strategySettings.Get(userId).Strategies["postFundingReaction"].Enabled, signals = (long?)fundingStrategy.Stats.Signals, executionEnabled = false },
-                new { key = "rangeExpansion", name = "Пробой сжатого диапазона", enabled = strategySettings.Get(userId).Strategies["rangeExpansion"].Enabled, signals = (long?)rangeStrategy.Stats.Signals, executionEnabled = false }
-            },
-            coordinatorHistory = strategyCoordinator.GetHistory(userId, 100),
             tgBound,
             isAdmin,
             hasAccess,
@@ -711,7 +694,6 @@ private static async Task<IResult> RunBacktestAsync(
     BacktestEngine engine,
     TraderRegistry registry,
     SubscriptionService subs,
-    StrategySettingsService strategySettings,
     ILoggerFactory loggerFactory,
     CancellationToken ct)
 {
@@ -729,7 +711,6 @@ private static async Task<IResult> RunBacktestAsync(
         var pair = Timeframes.IsAllowed(session.TimeframePair) ? session.TimeframePair : Timeframes.DefaultPair;
         var filters = session.Filters;
         var maker = session.UseMakerEntry;
-        var strategies = strategySettings.Get(userId);
         var job = new BtJob();
         job.Used = new { pair, zEntry = filters.ZEntry, zMax = filters.ZMax, zWindow = filters.ZWindow, btcMoveMax = filters.BtcMoveMax, regimeMaxPhi = filters.RegimeMaxPhi, btcTrendMax = filters.BtcTrendMax, minRank = filters.MinRank, shortOnly = filters.ShortOnly };
         BtJobs[userId] = job;
@@ -737,7 +718,7 @@ private static async Task<IResult> RunBacktestAsync(
         {
             try
             {
-                job.Report = await engine.RunAsync(pair, filters, job.Cts.Token, useMakerEntry: maker, strategies: strategies);
+                job.Report = await engine.RunAsync(pair, filters, job.Cts.Token, useMakerEntry: maker);
                 job.Status = "done";
             }
             catch (OperationCanceledException)
@@ -774,13 +755,20 @@ return job.Status switch
 _ => Results.Ok(new { status = "running" })
 };
 }
+// Ликвидные Bybit USDT-перпетуалы только для проверки; список сканера и торговли не меняется.
+private static readonly string[] ResearchSymbols =
+{
+    "ETHUSDT", "SOLUSDT", "XRPUSDT", "BNBUSDT", "DOGEUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "DOTUSDT", "LTCUSDT",
+    "BCHUSDT", "NEARUSDT", "APTUSDT", "ARBUSDT", "OPUSDT", "SUIUSDT", "ATOMUSDT", "UNIUSDT", "FILUSDT", "ETCUSDT",
+    "INJUSDT", "SEIUSDT", "TIAUSDT", "AAVEUSDT", "TRXUSDT", "XLMUSDT", "HBARUSDT", "ICPUSDT", "GALAUSDT", "WLDUSDT"
+};
+
 private static async Task<IResult> RunBacktestSweepAsync(
 ClaimsPrincipal principal,
 AppDbContext db,
 BacktestEngine engine,
 TraderRegistry registry,
 SubscriptionService subs,
-StrategySettingsService strategySettings,
 ILoggerFactory loggerFactory,
 bool maker = false,
 CancellationToken ct = default)
@@ -791,7 +779,7 @@ if (!await subs.HasAccessAsync(userId, ct))
 return Results.Json(new { error = "Бэктест доступен по активной подписке" }, statusCode: StatusCodes.Status403Forbidden);
 var session = await registry.GetAsync(userId, ct);
 // Расчёт идёт в фоне и не зависит от соединения с приложением; повторное нажатие подключается к нему.
-var run = new CancellationTokenSource(TimeSpan.FromMinutes(20));
+var run = new CancellationTokenSource(TimeSpan.FromMinutes(40));
 if (!SweepJobs.TryAdd(userId, run)) return Results.Ok(new { started = true, already = true });
 SweepErrors.TryRemove(userId, out _);
 SweepStarted[userId] = DateTime.UtcNow;
@@ -851,41 +839,52 @@ break;
 }
 }
 }
+// Проверка отклонения без подбора: настройки те же, меняются только монеты и период.
+foreach (var (setLabel, coins, days, oldOnly) in new (string, IReadOnlyList<string>?, int?, bool)[]
+{
+    ("30 монет · 90 дней", ResearchSymbols, null, false),
+    ("Монеты сканера · старые дни", null, 270, true),
+    ("30 монет · старые дни", ResearchSymbols, 270, true),
+})
+{
+foreach (var (kind, vf) in variants.Take(2))
+{
+var label = $"{setLabel} · {kind}";
 try
 {
-// Три дополнительные стратегии: свои параметры пользователя, расчёт по свечам.
-var set = strategySettings.Get(userId);
-var (candleTrades, loaded, _) = await engine.CandleTradesAsync(set, run.Token);
-var candleData = await engine.LoadCandleDataAsync(run.Token);
-foreach (var (kind, name, _) in CandleHistory.Kinds)
+var cfg = vf with
 {
-if (loaded == 0 || !candleTrades.TryGetValue(kind, out var list)) continue;
-var p = set.Strategies[kind].Params;
-AddCandleRow(rows, pair, name + " (ваши настройки)", Math.Round(p["takeProfitPct"] / p["stopLossPct"], 1), list, split);
-var from = DateTime.UtcNow.AddDays(-90);
-var tuned = CandleHistory.Tune(kind, p, candleData, from, split, run.Token);
-if (tuned is not null)
+Mode = "ZScore", RiskRewardRatio = rr, MinRank = "-", UseOrderBook = false, UseSessionFilter = false
+};
+if (oldOnly)
 {
-AddCandleRow(rows, pair, name + " · подбор: " + tuned.Label, tuned.Rr, tuned.Trades.Where(x => x.Time >= from).ToList(), split);
-// Тот же вариант без нового подбора на более старых 90 днях (все сделки в колонке Test).
-AddCandleRow(rows, pair, name + " · СТАРЫЕ 90 дней, не участвовали в подборе: " + tuned.Label, tuned.Rr,
-tuned.Trades.Where(x => x.Time < from).ToList(), DateTime.MinValue);
+// Только сделки старше 90 дней: на них настройки не подбирались.
+var old = await engine.RunAsync(pair, cfg, run.Token, useMakerEntry: maker, periodToUtc: DateTime.UtcNow.AddDays(-90), symbols: coins, days: days);
+rows.Add(new SweepRow(pair, label, rr, 0, 0, 0, old.TotalTrades, old.ExpectancyR, old.ProfitFactor, old.TotalR, old.MaxDrawdownR, "Период: от 270 до 90 дней назад"));
 }
+else
+{
+var train = await engine.RunAsync(pair, cfg, run.Token, useMakerEntry: maker, periodToUtc: split, symbols: coins);
+var test = await engine.RunAsync(pair, cfg, run.Token, useMakerEntry: maker, periodFromUtc: split, symbols: coins);
+rows.Add(new SweepRow(pair, label, rr, train.TotalTrades, train.ExpectancyR, train.ProfitFactor,
+test.TotalTrades, test.ExpectancyR, test.ProfitFactor, test.TotalR, test.MaxDrawdownR));
 }
 }
 catch (Exception ex) when (!run.IsCancellationRequested)
 {
-Fail("Три стратегии", ex);
+Fail(label, ex);
+}
+}
 }
 }
 catch (OperationCanceledException ex)
 {
-Fail("Расчёт остановлен или превышено 20 минут", ex);
+Fail("Расчёт остановлен или превышено 40 минут", ex);
 }
 finally
 {
 if (rows.Count > 0)
-LastSweeps[userId] = (DateTime.UtcNow, rows.OrderByDescending(x => Math.Min(x.TrainExpectancyR, x.TestExpectancyR)).ToList());
+LastSweeps[userId] = (DateTime.UtcNow, rows.OrderBy(x => x.Note != "").ThenByDescending(x => x.Note != "" ? x.TestExpectancyR : Math.Min(x.TrainExpectancyR, x.TestExpectancyR)).ToList());
 if (problems.Count > 0) SweepErrors[userId] = string.Join("; ", problems.Distinct().Take(3));
 SweepJobs.TryRemove(new KeyValuePair<long, CancellationTokenSource>(userId, run));
 }
@@ -905,29 +904,6 @@ return Results.Ok(new { status = "running", seconds = SweepStarted.TryGetValue(u
 SweepErrors.TryGetValue(userId, out var error);
 if (LastSweeps.TryGetValue(userId, out var sweep)) return Results.Ok(new { status = "done", rows = sweep.Rows, warning = error });
 return Results.Ok(new { status = error is null ? "none" : "error", error });
-}
-
-private static void AddCandleRow(List<SweepRow> rows, string pair, string label, decimal rr, List<CandleTrade> list, DateTime split)
-{
-var train = list.Where(x => x.Time < split).Select(x => x.R).ToList();
-var test = list.Where(x => x.Time >= split).OrderBy(x => x.Time).Select(x => x.R).ToList();
-double equity = 0, peak = 0, drawdown = 0;
-foreach (var r in test)
-{
-equity += r;
-peak = Math.Max(peak, equity);
-drawdown = Math.Max(drawdown, peak - equity);
-}
-rows.Add(new SweepRow(pair, label, rr, train.Count, Expectancy(train), ProfitFactor(train),
-test.Count, Expectancy(test), ProfitFactor(test), Math.Round(test.Sum(), 1), Math.Round(drawdown, 1)));
-}
-
-private static double Expectancy(List<double> r) => r.Count == 0 ? 0 : Math.Round(r.Average(), 3);
-private static double ProfitFactor(List<double> r)
-{
-var gain = r.Where(x => x > 0).Sum();
-var loss = -r.Where(x => x < 0).Sum();
-return loss > 0 ? Math.Round(gain / loss, 2) : gain > 0 ? 99.0 : 0.0;
 }
 
 private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, (DateTime At, List<SweepRow> Rows)> LastSweeps = new();
@@ -1006,6 +982,6 @@ public sealed record SettingsRequest(string? TimeframePair, string? MinRank, dec
 public sealed record SaveKeysRequest(string? BybitApiKey, string? BybitApiSecret, string? Kind = null);
 public sealed record ClearKeysRequest(string? Kind = null);
 public sealed record RevealRequest(string Password);
-public sealed record SweepRow(string Pair, string Mode, decimal Rr, int TrainTrades, double TrainExpectancyR, double TrainProfitFactor, int TestTrades, double TestExpectancyR, double TestProfitFactor, double TestTotalR, double TestMaxDrawdownR);
+public sealed record SweepRow(string Pair, string Mode, decimal Rr, int TrainTrades, double TrainExpectancyR, double TrainProfitFactor, int TestTrades, double TestExpectancyR, double TestProfitFactor, double TestTotalR, double TestMaxDrawdownR, string Note = "");
 
 

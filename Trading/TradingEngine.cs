@@ -6,7 +6,6 @@ namespace ApexFutures.Trading;
 public sealed class TradingEngine(
     BybitWebSocketFeed feed,
     TraderRegistry registry,
-    StrategyCoordinator strategyCoordinator,
     ILogger<TradingEngine> logger) : BackgroundService
 {
     private long _droppedEvents;
@@ -37,10 +36,6 @@ public sealed class TradingEngine(
                 channel.Writer.TryWrite(tick);
         }
         feed.OnTick += Handler;
-        void StrategyTradeHandler(MarketTick tick) => strategyCoordinator.HandleTrade(tick);
-        void StrategyTickerHandler(BybitTicker ticker) => strategyCoordinator.HandleTicker(ticker);
-        feed.OnTick += StrategyTradeHandler;
-        feed.OnTicker += StrategyTickerHandler;
 
         var feedTask = Task.Run(async () =>
         {
@@ -117,8 +112,6 @@ public sealed class TradingEngine(
         finally
         {
             feed.OnTick -= Handler;
-            feed.OnTick -= StrategyTradeHandler;
-            feed.OnTicker -= StrategyTickerHandler;
             await linkedCts.CancelAsync();
         }
 

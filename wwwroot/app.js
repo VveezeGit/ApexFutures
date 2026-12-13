@@ -404,55 +404,8 @@ function setBar(id, pct) {
   e.style.width = p + '%';
 }
 
-function renderStrategyModules() {
-  const modules = Array.isArray(state.strategyModules) ? state.strategyModules : [];
-  const map = {
-    btcDeviation: ['moduleBtcStatus', null],
-    impulseReversal: ['moduleImpulseStatus', 'moduleImpulseCount'],
-    postFundingReaction: ['moduleFundingStatus', 'moduleFundingCount'],
-    rangeExpansion: ['moduleRangeStatus', 'moduleRangeCount']
-  };
-  for (const module of modules) {
-    const ids = map[module.key];
-    if (!ids) continue;
-    const status = el(ids[0]);
-    if (status) {
-      const label = module.key === 'btcDeviation'
-        ? 'ОСНОВНАЯ'
-        : (!module.enabled
-          ? 'ВЫКЛЮЧЕН'
-          : (module.executionEnabled ? 'АКТИВНА' : 'АНАЛИЗ · БЕЗ ОРДЕРОВ'));
-      status.textContent = label;
-      status.className = 'pill' + (module.key === 'btcDeviation' || (module.enabled && module.executionEnabled) ? ' green' : '');
-      status.title = module.key === 'btcDeviation'
-        ? 'Основной пользовательский сканер'
-        : (module.executionEnabled
-          ? 'Модуль включён'
-          : 'Модуль только анализирует рынок и формирует сигналы; автоматическое исполнение не подключено');
-    }
-    const count = ids[1] && el(ids[1]);
-    if (count) count.textContent = Number(module.signals || 0) + ' сигналов';
-  }
-}
-
-function renderCoordinatorHistory() {
-  const host = el('coordinatorHistory');
-  if (!host) return;
-  const rows = Array.isArray(state.coordinatorHistory) ? state.coordinatorHistory : [];
-  const count = el('coordinatorHistoryCount');
-  if (count) count.textContent = String(rows.length);
-  if (!rows.length) { host.textContent = 'Пока нет зарегистрированных сигналов координатора.'; return; }
-  host.innerHTML = rows.slice(0, 40).map(x => {
-    const time = x.timestampUtc ? new Date(x.timestampUtc).toLocaleTimeString('ru-RU') : '—';
-    const status = x.status === 'EXECUTED' ? 'ОТКРЫТА СДЕЛКА' : x.status === 'ERROR' ? 'ОШИБКА' : x.status === 'LOCKED' ? 'МОНЕТА ЗАНЯТА' : x.status === 'NO_TARGETS' ? 'НЕТ ПОЛУЧАТЕЛЕЙ' : 'ОТКЛОНЁН';
-    return '<div class="t-row" style="display:grid;grid-template-columns:1fr auto;gap:8px"><span><b>' + esc(x.strategy) + ' · ' + esc(x.symbol) + ' ' + esc(x.side) + '</b><small class="note" style="display:block">' + esc(x.reason || '') + '</small></span><span class="note" style="text-align:right">' + esc(time) + '<br>' + esc(status) + '</span></div>';
-  }).join('');
-}
-
 function renderState() {
   if (!el('pageTerminal')) return;
-  renderStrategyModules();
-  renderCoordinatorHistory();
   const tMode = curMode();
   const online = !!state.wsConnected;
 
@@ -1094,8 +1047,10 @@ async function runBtSweep() {
           return `<div class="lock-row" style="margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:10px;${border}">
             <div style="min-width:0;padding-right:8px">
               <b>${esc(r.mode)}</b> <span class="pill" style="margin-left:4px">R:R 1:${fmt(r.rr, 1)}</span>
-              <div class="note" style="margin-top:4px">Train: <b>${esc(r.trainTrades)}</b> сд. · PF <b>${fmt(r.trainProfitFactor, 2)}</b> · ср. <b>${signed(r.trainExpectancyR, 3)} R</b></div>
-              <div class="note">Test (30д): <b>${esc(r.testTrades)}</b> сд. · PF <b>${fmt(r.testProfitFactor, 2)}</b> · ср. <b>${signed(r.testExpectancyR, 3)} R</b> · DD <b>−${fmt(r.testMaxDrawdownR, 1)} R</b></div>
+              ${r.note
+              ? `<div class="note" style="margin-top:4px">${esc(r.note)}: <b>${esc(r.testTrades)}</b> сд. · PF <b>${fmt(r.testProfitFactor, 2)}</b> · ср. <b>${signed(r.testExpectancyR, 3)} R</b> · DD <b>−${fmt(r.testMaxDrawdownR, 1)} R</b></div>`
+              : `<div class="note" style="margin-top:4px">Train: <b>${esc(r.trainTrades)}</b> сд. · PF <b>${fmt(r.trainProfitFactor, 2)}</b> · ср. <b>${signed(r.trainExpectancyR, 3)} R</b></div>
+              <div class="note">Test (30д): <b>${esc(r.testTrades)}</b> сд. · PF <b>${fmt(r.testProfitFactor, 2)}</b> · ср. <b>${signed(r.testExpectancyR, 3)} R</b> · DD <b>−${fmt(r.testMaxDrawdownR, 1)} R</b></div>`}
             </div>
             <b class="mono ${Number(r.testTotalR) >= 0 ? 'pos' : 'negc'}" style="font-size:14px;white-space:nowrap">${signed(r.testTotalR, 1)} R</b>
           </div>`;
