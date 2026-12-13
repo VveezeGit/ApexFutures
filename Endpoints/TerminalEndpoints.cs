@@ -778,8 +778,8 @@ AppDbContext db,
 BacktestEngine engine,
 TraderRegistry registry,
 SubscriptionService subs,
-bool maker = false,
 StrategySettingsService strategySettings,
+bool maker = false,
 CancellationToken ct = default)
 {
 var userId = await ValidateUserIdAsync(principal, db, ct);
