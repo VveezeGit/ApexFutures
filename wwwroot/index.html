@@ -722,6 +722,14 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
       </div>
 
       <div class="card mb">
+        <b style="font-size:14px">Проверка Train / Test</b>
+        <div class="note" style="margin-top:4px">Настройки подбираются на старых днях и проверяются на последних 30. Бэктест запускать не нужно.</div>
+        <button id="btSweepBtn" class="btn btn-acc" style="margin-top:10px;width:100%" type="button">🧪 Проверить на свежих данных (Train / Test)</button>
+        <button id="ttExportBtn" class="btn" style="margin-top:8px;width:100%" type="button">📎 Прислать все результаты в бота</button>
+        <div id="btSweepOut"></div>
+      </div>
+
+      <div class="card mb">
         <div class="card-head" style="margin-bottom:6px">
           <h2>Кривая доходности</h2>
           <span class="mut mono" style="font-size:11px" id="eqRange">—</span>
@@ -1219,6 +1227,27 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
           </div>
           <div class="note" style="margin-bottom:12px">Новые задачи и результаты по MEGA ROADMAP. Статус «готово» будет выставляться только после реализации и фактической проверки.</div>
           <div class="ver-card latest">
+            <div class="row between"><b>v23.3.1 — Train/Test отдельно от бэктеста</b><span class="pill gold">Ждёт проверки</span></div>
+            <ul class="ver-list">
+              <li>Проверка Train/Test вынесена отдельной карточкой в «Аналитику».</li>
+            </ul>
+          </div>
+          <div class="ver-card">
+            <div class="row between"><b>v23.3.0 — Новые правила для трёх стратегий в Train/Test</b><span class="pill gold">Ждёт проверки</span></div>
+            <ul class="ver-list">
+              <li>Подбор считает вход лимитным ордером и новые правила; перебор стал гораздо короче.</li>
+              <li>Лучший вариант показывается всегда, с пометкой «проходит» или «не проходит».</li>
+              <li>Таблица Train/Test стоит сразу под кнопками.</li>
+              <li>Живая торговля не менялась.</li>
+            </ul>
+          </div>
+          <div class="ver-card">
+            <div class="row between"><b>v23.2.11 — Крестик не сбрасывает расчёт</b><span class="pill gold">Ждёт проверки</span></div>
+            <ul class="ver-list">
+              <li>Окно бэктеста можно закрывать: расчёты и таймер продолжаются.</li>
+            </ul>
+          </div>
+          <div class="ver-card">
             <div class="row between"><b>v23.2.10 — Файл не ждёт Train/Test</b><span class="pill gold">Ждёт проверки</span></div>
             <ul class="ver-list">
               <li>Готовый бэктест отправляется сразу, даже если Train/Test ещё идёт.</li>
@@ -1450,10 +1479,8 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
     <div class="sig-cell" style="margin:0"><span>Худший спад</span><b id="btDd">—</b></div>
   </div>
   <button id="btRunBtn" class="btn btn-acc" style="width:100%" type="button">Запустить на свечах Bybit</button>
-  <button id="btSweepBtn" class="btn" style="margin-top:8px;width:100%" type="button">🧪 Проверить на свежих данных</button>
   <button id="btExportBtn" class="btn" style="margin-top:8px;width:100%" type="button">📎 Прислать все результаты в бота</button>
   <div id="btRanks" style="margin-top:10px"></div>
-  <div id="btSweepOut"></div>
 </div>
 
 <div id="tradeModal" class="modal hidden">

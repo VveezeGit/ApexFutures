@@ -311,7 +311,7 @@ function goTab(tab) {
       if (activeTab === 'journal') renderJournal();
     });
   }
-  if (tab === 'analytics') renderAnalytics();
+  if (tab === 'analytics') { renderAnalytics(); resumeSweep(); }
   if (tab === 'journal') renderJournal();
   if (tab === 'settings') syncControls();
   if (tab === 'app') loadPromoTab();
@@ -938,12 +938,15 @@ function openTradeModal(t) {
 
 function openBt() {
   openModal('btModal');
-  // Train/Test мог остаться считаться на сервере — возвращаем таймер и таблицу.
+}
+// Train/Test мог остаться считаться на сервере — возвращаем таймер и таблицу.
+function resumeSweep() {
   apiJson('/api/backtest/sweep/result')
     .then((r) => { if (r.ok && r.data.status === 'running' && !sweepAbort) runBtSweep(); })
     .catch(() => {});
 }
-function closeBt() { btCancel(); closeModal('btModal'); }
+// Крестик только прячет окно: расчёты и таймер продолжаются.
+function closeBt() { closeModal('btModal'); }
 
 let btPolling = false;
 let btRun = 0, sweepAbort = null;
@@ -1077,6 +1080,7 @@ async function runBtSweep() {
       if (ctl.signal.aborted) return;
       const r = await apiJson('/api/backtest/sweep/result').catch(() => null);
       if (!r || !r.ok) continue;
+      if (r.data.seconds > s) s = r.data.seconds; // после перезапуска приложения время берём с сервера
       if (r.data.status === 'done') { data = r.data.rows; if (r.data.warning) toast('Посчитано не всё. ' + r.data.warning); }
       else if (r.data.status !== 'running') { ok = false; data = { error: r.data.error || 'Результат не найден, запустите заново' }; }
     }
@@ -1103,8 +1107,8 @@ async function runBtSweep() {
     if (sweepAbort === ctl) { sweepAbort = null; clearInterval(tm); sw.disabled = false; sw.textContent = SWEEP_LABEL; }
   }
 }
-async function sendBtFile() {
-  const b = el('btExportBtn');
+async function sendBtFile(event) {
+  const b = event.currentTarget;
   b.disabled = true;
   try {
     const { ok, data } = await apiJson('/api/backtest/export', {});
@@ -1645,6 +1649,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   el('btRunBtn').onclick = () => runBt(false);
   el('btSweepBtn').onclick = runBtSweep;
   el('btExportBtn').onclick = sendBtFile;
+  el('ttExportBtn').onclick = sendBtFile;
 
   el('eqCanvas').addEventListener('mousemove', eqHover);
   el('eqCanvas').addEventListener('touchmove', eqHover, { passive: true });

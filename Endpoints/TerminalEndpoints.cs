@@ -794,6 +794,7 @@ var session = await registry.GetAsync(userId, ct);
 var run = new CancellationTokenSource(TimeSpan.FromMinutes(20));
 if (!SweepJobs.TryAdd(userId, run)) return Results.Ok(new { started = true, already = true });
 SweepErrors.TryRemove(userId, out _);
+SweepStarted[userId] = DateTime.UtcNow;
 LastSweeps.TryRemove(userId, out _);
 var rows = new List<SweepRow>();
 var split = DateTime.UtcNow.AddDays(-30); // train = всё до split, test = последние 30 дней
@@ -887,12 +888,14 @@ return Results.Ok(new { started = true });
 }
 
 private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, string> SweepErrors = new();
+private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, DateTime> SweepStarted = new();
 
 private static async Task<IResult> GetSweepResultAsync(ClaimsPrincipal principal, AppDbContext db, CancellationToken ct)
 {
 var userId = await ValidateUserIdAsync(principal, db, ct);
 if (userId <= 0) return Results.Unauthorized();
-if (SweepJobs.ContainsKey(userId)) return Results.Ok(new { status = "running" });
+if (SweepJobs.ContainsKey(userId))
+return Results.Ok(new { status = "running", seconds = SweepStarted.TryGetValue(userId, out var at) ? (int)(DateTime.UtcNow - at).TotalSeconds : 0 });
 SweepErrors.TryGetValue(userId, out var error);
 if (LastSweeps.TryGetValue(userId, out var sweep)) return Results.Ok(new { status = "done", rows = sweep.Rows, warning = error });
 return Results.Ok(new { status = error is null ? "none" : "error", error });
