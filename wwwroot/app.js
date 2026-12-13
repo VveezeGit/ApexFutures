@@ -1029,7 +1029,7 @@ async function runBt(resume) {
     const ranks = d.ranks || [];
     const strategyRows = (d.strategyBreakdown || []).map(x =>
       '<div class="lock-row" style="align-items:flex-start"><div style="min-width:0"><b>' + esc(x.strategy) + '</b><div class="note">' +
-      (x.included ? (x.trades + ' сд. · WR ' + x.winRate + '% · среднее ' + signed(x.avgR, 3) + ' R') : 'НЕ СИМУЛИРУЕТСЯ') +
+      (x.included ? (x.trades + ' сд. · WR ' + x.winRate + '% · среднее ' + signed(x.avgR, 3) + ' R') : 'НЕ РАССЧИТАНА') +
       '<div class="note">' + esc(x.note || '') + '</div></div></div><b class="mono">' + (x.included ? signed(x.totalR, 2) + ' R' : '—') + '</b></div>').join('');
     const tradeRows = (d.tradeDetails || []).map((t, i) =>
       '<div class="lock-row"><div style="min-width:0"><b>' + (i + 1) + '. ' + esc(t.symbol) + ' · ' + esc(t.side === 'Buy' ? 'LONG' : 'SHORT') + '</b>' +

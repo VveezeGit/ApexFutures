@@ -709,6 +709,7 @@ private static async Task<IResult> RunBacktestAsync(
     BacktestEngine engine,
     TraderRegistry registry,
     SubscriptionService subs,
+    StrategySettingsService strategySettings,
     ILoggerFactory loggerFactory,
     CancellationToken ct)
 {
@@ -726,6 +727,7 @@ private static async Task<IResult> RunBacktestAsync(
         var pair = Timeframes.IsAllowed(session.TimeframePair) ? session.TimeframePair : Timeframes.DefaultPair;
         var filters = session.Filters;
         var maker = session.UseMakerEntry;
+        var strategies = strategySettings.Get(userId);
         var job = new BtJob();
         job.Used = new { pair, zEntry = filters.ZEntry, zMax = filters.ZMax, zWindow = filters.ZWindow, btcMoveMax = filters.BtcMoveMax, regimeMaxPhi = filters.RegimeMaxPhi, btcTrendMax = filters.BtcTrendMax, minRank = filters.MinRank, shortOnly = filters.ShortOnly };
         BtJobs[userId] = job;
@@ -733,7 +735,7 @@ private static async Task<IResult> RunBacktestAsync(
         {
             try
             {
-                job.Report = await engine.RunAsync(pair, filters, job.Cts.Token, useMakerEntry: maker);
+                job.Report = await engine.RunAsync(pair, filters, job.Cts.Token, useMakerEntry: maker, strategies: strategies);
                 job.Status = "done";
             }
             catch (OperationCanceledException)

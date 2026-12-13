@@ -340,6 +340,19 @@ public sealed class BybitRestClient(BybitOptions options) : IDisposable
         return [.. result];
     }
 
+    public async Task<Dictionary<DateTime, decimal>> GetFundingHistoryAsync(string symbol, int limit, CancellationToken ct = default)
+    {
+        var result = await SendAsync(HttpMethod.Get, "/v5/market/funding/history",
+            $"category={Category}&symbol={symbol}&limit={Math.Clamp(limit, 1, 200)}", null, signed: false, ct);
+        var map = new Dictionary<DateTime, decimal>();
+        if (result["list"] is JsonArray list)
+            foreach (var item in list)
+                if (long.TryParse(item?["fundingRateTimestamp"]?.GetValue<string>(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var ms) &&
+                    decimal.TryParse(item?["fundingRate"]?.GetValue<string>(), NumberStyles.Any, CultureInfo.InvariantCulture, out var rate))
+                    map[DateTimeOffset.FromUnixTimeMilliseconds(ms).UtcDateTime] = rate;
+        return map;
+    }
+
     private async Task<Candle[]> GetCandlesRawAsync(string query, CancellationToken ct)
     {
         var result = await SendAsync(HttpMethod.Get, "/v5/market/kline", query, null, signed: false, ct);

@@ -1,3 +1,4 @@
+using ApexFutures.Strategies;
 using System.Collections.Concurrent;
 using ApexFutures.Exchange;
 using ApexFutures.Models;
@@ -139,7 +140,7 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
 
     public async Task<BacktestReport> RunAsync(
         string timeframePair, ScalpFilterSettings cfg, CancellationToken ct,
-        bool useMakerEntry = true, DateTime? periodFromUtc = null, DateTime? periodToUtc = null)
+        bool useMakerEntry = true, DateTime? periodFromUtc = null, DateTime? periodToUtc = null, UserStrategySet? strategies = null)
     {
         if (!Timeframes.IsAllowed(timeframePair))
             throw new ArgumentException($"Связка {timeframePair} не входит в AllowedPairs.");
@@ -261,12 +262,8 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
         if (!strategyBreakdown.Any(x => x.Strategy == "BTC Deviation / Z-Score"))
             strategyBreakdown.Add(new BacktestStrategySummary("BTC Deviation / Z-Score", true, 0, 0, 0, 0, 0,
                 "Стратегия проверялась, но после фильтров/лимитов закрытых сделок не осталось."));
-        strategyBreakdown.AddRange(new[]
-        {
-            new BacktestStrategySummary("Impulse Reversal", false, 0, 0, 0, 0, 0, "Не включена в расчёт: генератор требует исторические сделки (tick/trade stream), OHLCV-свечи не воспроизводят его условия."),
-            new BacktestStrategySummary("Post-Funding Reaction", false, 0, 0, 0, 0, 0, "Не включена в расчёт: нужны исторические funding rates и снимки рынка около settlement."),
-            new BacktestStrategySummary("Range Expansion", false, 0, 0, 0, 0, 0, "Не включена в расчёт: генератор использует поток сделок и короткие окна объёма/сжатия."),
-        });
+        if (strategies is not null)
+            strategyBreakdown.AddRange(await CandleBreakdownAsync(strategies, periodFromUtc, periodToUtc, ct));
         var tradeDetails = accepted.OrderBy(t => t.SignalUtc).Select(t => new BacktestTradeRow(t.Strategy, t.Symbol, t.Side, t.Rank,
             t.SignalUtc, t.EntryUtc, t.ExitUtc, Math.Round(t.R, 3), t.Exit, t.HoldBars)).ToList();
 
@@ -274,6 +271,47 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
             cfg.RiskRewardRatio, timeframePair, n, totalR, winRate, avgR, Math.Round(maxDd, 1), pf, expectancy,
             maxLoss, openAtEnd, fromUtc, toUtc, WithOrderBook: false, rows,
             MinRank: userCfg.MinRank, SkippedByRules: skipped, RawSignals: rawTrades.Count, Breakdown: breakdown, Baseline: baseline, Stats: stats, StrategyBreakdown: strategyBreakdown, TradeDetails: tradeDetails);
+    }
+
+    private async Task<List<BacktestStrategySummary>> CandleBreakdownAsync(UserStrategySet set,
+        DateTime? fromUtc, DateTime? toUtc, CancellationToken ct)
+    {
+        var results = CandleHistory.Kinds.ToDictionary(k => k.Kind, _ => new List<double>());
+        var enabled = CandleHistory.Kinds.Where(k => set.Strategies[k.Kind].Enabled).ToArray();
+        var symbols = options.Symbols.Take(MaxSymbols).ToArray();
+        var loaded = 0;
+        foreach (var symbol in enabled.Length > 0 ? symbols : [])
+        {
+            try
+            {
+                var candles = await GetHistoryAsync(symbol, "15", DaysBack * 96 + 100, ct);
+                var funding = await rest.GetFundingHistoryAsync(symbol, 200, ct);
+                foreach (var k in enabled)
+                    results[k.Kind].AddRange(CandleHistory.Run(k.Kind, set.Strategies[k.Kind].Params, candles, funding)
+                        .Where(x => (fromUtc is null || x.Time >= fromUtc) && (toUtc is null || x.Time < toUtc))
+                        .Select(x => x.R));
+                loaded++;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Монета пропускается, основной бэктест не прерывается.
+            }
+        }
+
+        return CandleHistory.Kinds.Select(k =>
+        {
+            if (!set.Strategies[k.Kind].Enabled)
+                return new BacktestStrategySummary(k.Name, false, 0, 0, 0, 0, 0, "Выключена переключателем.");
+            if (loaded == 0)
+                return new BacktestStrategySummary(k.Name, false, 0, 0, 0, 0, 0, "Не удалось загрузить историю Bybit.");
+            var r = results[k.Kind];
+            var wins = r.Count(x => x > 0);
+            return new BacktestStrategySummary(k.Name, true, r.Count, wins,
+                r.Count == 0 ? 0 : Math.Round(100.0 * wins / r.Count, 1), Math.Round(r.Sum(), 2),
+                r.Count == 0 ? 0 : Math.Round(r.Average(), 3),
+                $"Приближённо, по 15-минутным свечам: {k.Rule}. Монет: {loaded} из {symbols.Length}."
+                + (k.Kind == StrategyProfiles.Funding ? " История ставок — до 200 записей на монету." : ""));
+        }).ToList();
     }
 
     /// <summary>
