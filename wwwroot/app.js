@@ -936,7 +936,13 @@ function openTradeModal(t) {
   openModal('tradeModal');
 }
 
-function openBt() { openModal('btModal'); }
+function openBt() {
+  openModal('btModal');
+  // Train/Test мог остаться считаться на сервере — возвращаем таймер и таблицу.
+  apiJson('/api/backtest/sweep/result')
+    .then((r) => { if (r.ok && r.data.status === 'running' && !sweepAbort) runBtSweep(); })
+    .catch(() => {});
+}
 function closeBt() { btCancel(); closeModal('btModal'); }
 
 let btPolling = false;

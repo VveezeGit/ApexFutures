@@ -940,8 +940,7 @@ var chatId = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u =
 if (chatId is null)
 return Results.BadRequest(new { error = "Сначала привяжите Telegram к аккаунту" });
 
-if (SweepJobs.ContainsKey(userId))
-return Results.BadRequest(new { error = "Train/Test ещё считается. Дождитесь таблицы и нажмите снова." });
+var sweepRunning = SweepJobs.ContainsKey(userId);
 BtJobs.TryGetValue(userId, out var job);
 var backtest = job is { Status: "done" } ? job : null;
 var hasSweep = LastSweeps.TryGetValue(userId, out var sweep);
@@ -957,7 +956,8 @@ settings = backtest?.Used,
 backtest = backtest?.Report,
 trainTestUtc = hasSweep ? sweep.At : (DateTime?)null,
 trainTest = hasSweep ? sweep.Rows : null,
-trainTestError = sweepError
+trainTestError = sweepError,
+trainTestRunning = sweepRunning
 }, new System.Text.Json.JsonSerializerOptions
 {
 WriteIndented = true,
@@ -972,7 +972,7 @@ using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json));
 var bot = new TelegramBotClient(token);
 await bot.SendDocument(chatId.Value,
 Telegram.Bot.Types.InputFile.FromStream(stream, $"apex-backtest-{DateTime.UtcNow:yyyyMMdd-HHmm}.txt"),
-caption: (backtest is null ? "Только Train/Test" : hasSweep ? "Бэктест и Train/Test" : "Только бэктест"), cancellationToken: ct);
+caption: (backtest is null ? "Только Train/Test" : hasSweep ? "Бэктест и Train/Test" : sweepRunning ? "Бэктест. Train/Test ещё считается" : "Только бэктест"), cancellationToken: ct);
 return Results.Ok(new { sent = true });
 }
 catch (Exception ex) when (ex is not OperationCanceledException)
