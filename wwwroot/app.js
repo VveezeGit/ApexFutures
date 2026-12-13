@@ -1031,7 +1031,7 @@ async function runBt(resume) {
       '<div class="lock-row" style="align-items:flex-start"><div style="min-width:0"><b>' + esc(x.strategy) + '</b><div class="note">' +
       (x.included ? (x.trades + ' сд. · WR ' + x.winRate + '% · среднее ' + signed(x.avgR, 3) + ' R') : 'НЕ РАССЧИТАНА') +
       '<div class="note">' + esc(x.note || '') + '</div>' +
-      ((x.details || []).length ? '<details><summary style="cursor:pointer">Подробнее</summary>' + x.details.map(l => '<div class="note">' + esc(l) + '</div>').join('') + '</details>' : '') + '</div></div><b class="mono">' + (x.included ? signed(x.totalR, 2) + ' R' : '—') + '</b></div>').join('');
+      ((x.details || []).length ? '<details><summary style="cursor:pointer">Подробнее</summary>' + x.details.slice(0, x.details.findIndex(l => l.startsWith('=== КАЖДАЯ')) >>> 0).map(l => '<div class="note">' + esc(l) + '</div>').join('') + '</details>' : '') + '</div></div><b class="mono">' + (x.included ? signed(x.totalR, 2) + ' R' : '—') + '</b></div>').join('');
     const tradeRows = (d.tradeDetails || []).map((t, i) =>
       '<div class="lock-row"><div style="min-width:0"><b>' + (i + 1) + '. ' + esc(t.symbol) + ' · ' + esc(t.side === 'Buy' ? 'LONG' : 'SHORT') + '</b>' +
       '<div class="note">' + esc(t.strategy) + ' · вход ' + esc(new Date(t.entryUtc).toLocaleString('ru-RU')) + ' · выход ' + esc(new Date(t.exitUtc).toLocaleString('ru-RU')) +
@@ -1085,6 +1085,18 @@ async function runBtSweep() {
     if (!ctl.signal.aborted) toast('Связь прервалась, запустите проверку ещё раз');
   } finally {
     if (sweepAbort === ctl) { sweepAbort = null; clearInterval(tm); sw.disabled = false; sw.textContent = SWEEP_LABEL; }
+  }
+}
+async function sendBtFile() {
+  const b = el('btExportBtn');
+  b.disabled = true;
+  try {
+    const { ok, data } = await apiJson('/api/backtest/export', {});
+    toast(ok ? 'Файл отправлен в бота' : (data.error || 'Не удалось отправить файл'));
+  } catch {
+    toast('Связь прервалась, попробуйте ещё раз');
+  } finally {
+    b.disabled = false;
   }
 }
 const SWEEP_LABEL = '🧪 Проверить на свежих данных (Train / Test)';
@@ -1616,6 +1628,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (el('btnCloseTrade')) el('btnCloseTrade').onclick = () => closeModal('tradeModal');
   el('btRunBtn').onclick = () => runBt(false);
   el('btSweepBtn').onclick = runBtSweep;
+  el('btExportBtn').onclick = sendBtFile;
 
   el('eqCanvas').addEventListener('mousemove', eqHover);
   el('eqCanvas').addEventListener('touchmove', eqHover, { passive: true });

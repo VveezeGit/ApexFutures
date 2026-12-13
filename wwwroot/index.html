@@ -1219,6 +1219,13 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
           </div>
           <div class="note" style="margin-bottom:12px">Новые задачи и результаты по MEGA ROADMAP. Статус «готово» будет выставляться только после реализации и фактической проверки.</div>
           <div class="ver-card latest">
+            <div class="row between"><b>v23.2.6 — Результаты бэктеста файлом</b><span class="pill gold">Ждёт проверки</span></div>
+            <ul class="ver-list">
+              <li>Кнопка присылает бэктест и Train/Test одним файлом в бота.</li>
+              <li>Список всех сделок убран с экрана в файл.</li>
+            </ul>
+          </div>
+          <div class="ver-card">
             <div class="row between"><b>v23.2.5 — Подбор настроек трёх стратегий</b><span class="pill gold">Ждёт проверки</span></div>
             <ul class="ver-list">
               <li>Train/Test перебирает стоп, тейк, порог входа и фильтр тренда и показывает лучший вариант.</li>
@@ -1416,6 +1423,7 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
   </div>
   <button id="btRunBtn" class="btn btn-acc" style="width:100%" type="button">Запустить на свечах Bybit</button>
   <button id="btSweepBtn" class="btn" style="margin-top:8px;width:100%" type="button">🧪 Проверить на свежих данных</button>
+  <button id="btExportBtn" class="btn" style="margin-top:8px;width:100%" type="button">📎 Прислать все результаты в бота</button>
   <div id="btRanks" style="margin-top:10px"></div>
   <div id="btSweepOut"></div>
 </div>

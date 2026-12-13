@@ -8,6 +8,7 @@ using ApexFutures.Services;
 using ApexFutures.Trading;
 using ApexFutures.Strategies;
 using Microsoft.EntityFrameworkCore;
+using Telegram.Bot;
 
 namespace ApexFutures.Endpoints;
 
@@ -43,6 +44,7 @@ public static class TerminalEndpoints
         api.MapGet("/backtest/result", GetBacktestResultAsync);
         api.MapDelete("/backtest", CancelBacktest);
         api.MapPost("/backtest/sweep", RunBacktestSweepAsync).RequireRateLimiting("backtest");
+        api.MapPost("/backtest/export", ExportBacktestAsync);
 
         return api;
     }
@@ -834,7 +836,9 @@ if (tuned is not null)
 AddCandleRow(rows, pair, name + " · подбор: " + tuned.Label, tuned.Rr, tuned.Trades, split);
 }
 // Сортировка по худшему из двух периодов: ценится стабильность, а не лучший срез.
-return Results.Ok(rows.OrderByDescending(x => Math.Min(x.TrainExpectancyR, x.TestExpectancyR)).ToList());
+var ordered = rows.OrderByDescending(x => Math.Min(x.TrainExpectancyR, x.TestExpectancyR)).ToList();
+LastSweeps[userId] = (DateTime.UtcNow, ordered);
+return Results.Ok(ordered);
 }
 catch (OperationCanceledException)
 {
@@ -870,6 +874,63 @@ private static double ProfitFactor(List<double> r)
 var gain = r.Where(x => x > 0).Sum();
 var loss = -r.Where(x => x < 0).Sum();
 return loss > 0 ? Math.Round(gain / loss, 2) : gain > 0 ? 99.0 : 0.0;
+}
+
+private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, (DateTime At, List<SweepRow> Rows)> LastSweeps = new();
+
+// Все результаты одним файлом в личный чат с ботом.
+private static async Task<IResult> ExportBacktestAsync(
+ClaimsPrincipal principal,
+AppDbContext db,
+IConfiguration config,
+ILoggerFactory loggerFactory,
+CancellationToken ct)
+{
+var userId = await ValidateUserIdAsync(principal, db, ct);
+if (userId <= 0) return Results.Unauthorized();
+var token = config["TG_BOT_TOKEN"];
+if (string.IsNullOrWhiteSpace(token))
+return Results.BadRequest(new { error = "Бот на сервере не настроен" });
+var chatId = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.TelegramId).FirstOrDefaultAsync(ct);
+if (chatId is null)
+return Results.BadRequest(new { error = "Сначала привяжите Telegram к аккаунту" });
+
+BtJobs.TryGetValue(userId, out var job);
+var backtest = job is { Status: "done" } ? job : null;
+var hasSweep = LastSweeps.TryGetValue(userId, out var sweep);
+if (backtest is null && !hasSweep)
+return Results.BadRequest(new { error = "Сначала запустите бэктест или Train/Test" });
+
+var json = System.Text.Json.JsonSerializer.Serialize(new
+{
+createdUtc = DateTime.UtcNow,
+backtestUtc = backtest?.At,
+settings = backtest?.Used,
+backtest = backtest?.Report,
+trainTestUtc = hasSweep ? sweep.At : (DateTime?)null,
+trainTest = hasSweep ? sweep.Rows : null
+}, new System.Text.Json.JsonSerializerOptions
+{
+WriteIndented = true,
+PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase,
+Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals
+});
+
+try
+{
+using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json));
+var bot = new TelegramBotClient(token);
+await bot.SendDocument(chatId.Value,
+Telegram.Bot.Types.InputFile.FromStream(stream, $"apex-backtest-{DateTime.UtcNow:yyyyMMdd-HHmm}.txt"),
+caption: (backtest is null ? "Только Train/Test" : hasSweep ? "Бэктест и Train/Test" : "Только бэктест"), cancellationToken: ct);
+return Results.Ok(new { sent = true });
+}
+catch (Exception ex) when (ex is not OperationCanceledException)
+{
+loggerFactory.CreateLogger(nameof(TerminalEndpoints)).LogWarning(ex, "Не удалось отправить бэктест пользователю {UserId}", userId);
+return Results.Json(new { error = "Не удалось отправить файл. Откройте чат с ботом, нажмите /start и повторите." }, statusCode: StatusCodes.Status502BadGateway);
+}
 }
 
 private static async Task<long> ValidateUserIdAsync(ClaimsPrincipal p, AppDbContext db, CancellationToken ct)
