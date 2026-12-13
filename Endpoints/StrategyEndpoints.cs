@@ -76,7 +76,11 @@ public static class StrategyEndpoints
                 })
             };
         }),
-        decisions = coordinator.GetHistory(20)
+        decisions = coordinator.GetHistory(userId, 20).Select(x => new
+        {
+            allowed = x.Status == "EXECUTED", symbol = x.Symbol, side = x.Side,
+            strategy = x.Strategy, mode = x.Mode, reason = x.Reason
+        })
     };
 
     private static async Task<long> UserIdAsync(ClaimsPrincipal p, AppDbContext db, CancellationToken ct)

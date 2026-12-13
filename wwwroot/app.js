@@ -444,7 +444,7 @@ function renderCoordinatorHistory() {
   if (!rows.length) { host.textContent = 'Пока нет зарегистрированных сигналов координатора.'; return; }
   host.innerHTML = rows.slice(0, 40).map(x => {
     const time = x.timestampUtc ? new Date(x.timestampUtc).toLocaleTimeString('ru-RU') : '—';
-    const status = x.status === 'REJECTED' ? 'ОТКЛОНЁН' : x.status === 'BLOCKED' ? 'ЗАБЛОКИРОВАН' : 'ЗАРЕГИСТРИРОВАН';
+    const status = x.status === 'EXECUTED' ? 'ОТКРЫТА СДЕЛКА' : x.status === 'ERROR' ? 'ОШИБКА' : x.status === 'LOCKED' ? 'МОНЕТА ЗАНЯТА' : x.status === 'NO_TARGETS' ? 'НЕТ ПОЛУЧАТЕЛЕЙ' : 'ОТКЛОНЁН';
     return '<div class="t-row" style="display:grid;grid-template-columns:1fr auto;gap:8px"><span><b>' + esc(x.strategy) + ' · ' + esc(x.symbol) + ' ' + esc(x.side) + '</b><small class="note" style="display:block">' + esc(x.reason || '') + '</small></span><span class="note" style="text-align:right">' + esc(time) + '<br>' + esc(status) + '</span></div>';
   }).join('');
 }

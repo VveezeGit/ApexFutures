@@ -7,8 +7,6 @@ namespace ApexFutures.Data.Models;
 public sealed class UserSettings
 {
     [Key]
-    public long Id { get; set; }
-
     public long UserId { get; set; }
 
     [ForeignKey(nameof(UserId))]

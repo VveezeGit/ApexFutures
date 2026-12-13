@@ -8,7 +8,7 @@ namespace ApexFutures.Trading;
 /// Shared market-data strategy host. Accepted signals are routed independently through each
 /// enabled user's selected trading mode and the existing risk/order/position lifecycle.
 /// </summary>
-public sealed record CoordinatorHistoryEntry(long Id, DateTime TimestampUtc, string Strategy, string Symbol, string Side, decimal Price, string Status, string Reason);
+public sealed record CoordinatorHistoryEntry(long Id, DateTime TimestampUtc, string Strategy, string Symbol, string Side, decimal Price, string Status, string Reason, long UserId, string Mode);
 
 public sealed class StrategyCoordinator(
     RiskLockManager locks,
@@ -26,17 +26,19 @@ public sealed class StrategyCoordinator(
     private readonly Queue<CoordinatorHistoryEntry> _history = new();
     private long _historyId;
     private const int HistoryCapacity = 200;
-    public IReadOnlyList<CoordinatorHistoryEntry> GetHistory(int limit = 100)
+    /// <summary>Свои записи пользователя и общерыночные (UserId = 0).</summary>
+    public IReadOnlyList<CoordinatorHistoryEntry> GetHistory(long userId, int limit = 100)
     {
-        lock (_historySync) return _history.Reverse().Take(Math.Clamp(limit, 1, HistoryCapacity)).ToArray();
+        lock (_historySync) return _history.Reverse().Where(x => x.UserId == userId || x.UserId == 0)
+            .Take(Math.Clamp(limit, 1, HistoryCapacity)).ToArray();
     }
 
-    private void Record(StrategySignal signal, string status, string reason)
+    private void Record(StrategySignal signal, string status, string reason, long userId = 0, string mode = "—")
     {
         lock (_historySync)
         {
             _history.Enqueue(new CoordinatorHistoryEntry(++_historyId, DateTime.UtcNow, signal.Strategy.ToString(),
-                signal.Symbol, signal.Side, signal.ReferencePrice, status, reason));
+                signal.Symbol, signal.Side, signal.ReferencePrice, status, reason, userId, mode));
             while (_history.Count > HistoryCapacity) _history.Dequeue();
         }
     }
@@ -112,7 +114,7 @@ public sealed class StrategyCoordinator(
                 if (!locks.TryAcquire(accountId, mode, signal.Symbol, signal.Strategy, "Executing", out var token))
                 {
                     rejected++;
-                    Record(signal, "LOCKED", $"user={target.Key}, mode={mode}: символ уже занят");
+                    Record(signal, "LOCKED", "символ уже занят", target.Key, mode.ToString().ToUpperInvariant());
                     continue;
                 }
 
@@ -128,14 +130,12 @@ public sealed class StrategyCoordinator(
                     if (result.Ok)
                     {
                         opened++;
-                        Record(signal, "EXECUTED", $"user={target.Key}, mode={mode}: {result.Message}");
-                        scannerLog.AddScanner(signal.Symbol, $"{signal.Strategy}: {result.Message} (user {target.Key})");
+                        Record(signal, "EXECUTED", result.Message, target.Key, mode.ToString().ToUpperInvariant());
                     }
                     else
                     {
                         rejected++;
-                        Record(signal, "REJECTED", $"user={target.Key}, mode={mode}: {result.Message}");
-                        scannerLog.AddScanner(signal.Symbol, $"{signal.Strategy}: user {target.Key}, {mode}: {result.Message}");
+                        Record(signal, "REJECTED", result.Message, target.Key, mode.ToString().ToUpperInvariant());
                     }
                 }
                 finally
@@ -148,7 +148,7 @@ public sealed class StrategyCoordinator(
                 rejected++;
                 logger.LogError(ex, "Strategy execution failed for user {UserId}: {Strategy} {Symbol}",
                     target.Key, signal.Strategy, signal.Symbol);
-                Record(signal, "ERROR", $"user={target.Key}: {ex.Message}");
+                Record(signal, "ERROR", "внутренняя ошибка, подробности в логе сервера", target.Key);
             }
         }
 

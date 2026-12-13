@@ -483,6 +483,10 @@ public sealed class TraderService
             return (false, "Стратегия отключена для пользователя");
         if (strategySet.StopNewEntries)
             return (false, "Включён аварийный стоп новых входов");
+        if (!IsScannerActive)
+            return (false, "Сканер остановлен — сделка не открыта");
+        if (!IsAutoMode)
+            return (false, "Выбран ручной режим — автоматический вход не выполняется");
         if (Mode == TradingMode.Paper && !strategySet.PaperTrade)
             return (false, "Автоматические PAPER-сделки отключены");
         if (Mode != TradingMode.Paper && _tradeClient is null)

@@ -146,7 +146,7 @@ public static class TerminalEndpoints
                 new { key = "postFundingReaction", name = "Постфандинговая реакция", enabled = strategySettings.Get(userId).Strategies["postFundingReaction"].Enabled, signals = (long?)fundingStrategy.Stats.Signals, executionEnabled = false },
                 new { key = "rangeExpansion", name = "Пробой сжатого диапазона", enabled = strategySettings.Get(userId).Strategies["rangeExpansion"].Enabled, signals = (long?)rangeStrategy.Stats.Signals, executionEnabled = false }
             },
-            coordinatorHistory = strategyCoordinator.GetHistory(100),
+            coordinatorHistory = strategyCoordinator.GetHistory(userId, 100),
             tgBound,
             isAdmin,
             hasAccess,
