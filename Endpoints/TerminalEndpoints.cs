@@ -700,7 +700,6 @@ private static IResult CancelBacktest(ClaimsPrincipal principal)
 var userId = GetUserId(principal);
 if (userId <= 0) return Results.Unauthorized();
 if (BtJobs.TryRemove(userId, out var job)) job.Cts.Cancel();
-if (SweepJobs.TryRemove(userId, out var sweep)) sweep.Cancel();
 return Results.Ok(new { ok = true });
 }
 private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, BtJob> BtJobs = new();
@@ -824,6 +823,8 @@ try
 {
 foreach (var (label, vf) in variants)
 {
+for (var attempt = 1; ; attempt++)
+{
 try
 {
 // Частичные фиксации и безубыток моделируются как в live; без сессионного фильтра, все ранги. Тайм-стоп и Z-выходы как в live.
@@ -835,10 +836,18 @@ var train = await engine.RunAsync(pair, cfg, run.Token, useMakerEntry: maker, pe
 var test = await engine.RunAsync(pair, cfg, run.Token, useMakerEntry: maker, periodFromUtc: split);
 rows.Add(new SweepRow(pair, label, rr, train.TotalTrades, train.ExpectancyR, train.ProfitFactor,
 test.TotalTrades, test.ExpectancyR, test.ProfitFactor, test.TotalR, test.MaxDrawdownR));
+break;
 }
-catch (Exception ex) when (ex is not OperationCanceledException)
+catch (Exception ex) when (!run.IsCancellationRequested)
 {
+if (attempt < 2)
+{
+await Task.Delay(TimeSpan.FromSeconds(3), run.Token);
+continue;
+}
 Fail(label, ex);
+break;
+}
 }
 }
 try
@@ -857,7 +866,7 @@ if (tuned is not null)
 AddCandleRow(rows, pair, name + " · подбор: " + tuned.Label, tuned.Rr, tuned.Trades, split);
 }
 }
-catch (Exception ex) when (ex is not OperationCanceledException)
+catch (Exception ex) when (!run.IsCancellationRequested)
 {
 Fail("Три стратегии", ex);
 }
