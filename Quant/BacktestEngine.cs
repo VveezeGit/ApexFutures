@@ -341,8 +341,18 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
         {
             try
             {
-                var candles = await GetHistoryAsync(symbol, "15", DaysBack * 96 + 100, ct);
-                var funding = await rest.GetFundingHistoryAsync(symbol, 200, ct);
+                // 180 дней: последние 90 — подбор и Test, более старые 90 — независимая проверка.
+                var candles = await GetHistoryAsync(symbol, "15", DaysBack * 2 * 96 + 100, ct);
+                var funding = new Dictionary<DateTime, decimal>();
+                long? end = null;
+                var from = DateTime.UtcNow.AddDays(-DaysBack * 2);
+                for (var page = 0; page < 12; page++)
+                {
+                    var batch = await rest.GetFundingHistoryAsync(symbol, 200, ct, end);
+                    foreach (var item in batch) funding[item.Key] = item.Value;
+                    if (batch.Count < 200 || batch.Keys.Min() <= from) break;
+                    end = new DateTimeOffset(DateTime.SpecifyKind(batch.Keys.Min(), DateTimeKind.Utc)).ToUnixTimeMilliseconds() - 1;
+                }
                 data.Add(new CandleData(symbol, candles, funding));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)

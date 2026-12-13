@@ -340,10 +340,10 @@ public sealed class BybitRestClient(BybitOptions options) : IDisposable
         return [.. result];
     }
 
-    public async Task<Dictionary<DateTime, decimal>> GetFundingHistoryAsync(string symbol, int limit, CancellationToken ct = default)
+    public async Task<Dictionary<DateTime, decimal>> GetFundingHistoryAsync(string symbol, int limit, CancellationToken ct = default, long? endMs = null)
     {
         var result = await SendAsync(HttpMethod.Get, "/v5/market/funding/history",
-            $"category={Category}&symbol={symbol}&limit={Math.Clamp(limit, 1, 200)}", null, signed: false, ct);
+            $"category={Category}&symbol={symbol}&limit={Math.Clamp(limit, 1, 200)}" + (endMs is null ? "" : $"&endTime={endMs}"), null, signed: false, ct);
         var map = new Dictionary<DateTime, decimal>();
         if (result["list"] is JsonArray list)
             foreach (var item in list)

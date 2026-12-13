@@ -862,9 +862,15 @@ foreach (var (kind, name, _) in CandleHistory.Kinds)
 if (loaded == 0 || !candleTrades.TryGetValue(kind, out var list)) continue;
 var p = set.Strategies[kind].Params;
 AddCandleRow(rows, pair, name + " (ваши настройки)", Math.Round(p["takeProfitPct"] / p["stopLossPct"], 1), list, split);
-var tuned = CandleHistory.Tune(kind, p, candleData, split, run.Token);
+var from = DateTime.UtcNow.AddDays(-90);
+var tuned = CandleHistory.Tune(kind, p, candleData, from, split, run.Token);
 if (tuned is not null)
-AddCandleRow(rows, pair, name + " · подбор: " + tuned.Label, tuned.Rr, tuned.Trades, split);
+{
+AddCandleRow(rows, pair, name + " · подбор: " + tuned.Label, tuned.Rr, tuned.Trades.Where(x => x.Time >= from).ToList(), split);
+// Тот же вариант без нового подбора на более старых 90 днях (все сделки в колонке Test).
+AddCandleRow(rows, pair, name + " · СТАРЫЕ 90 дней, не участвовали в подборе: " + tuned.Label, tuned.Rr,
+tuned.Trades.Where(x => x.Time < from).ToList(), DateTime.MinValue);
+}
 }
 }
 catch (Exception ex) when (!run.IsCancellationRequested)

@@ -50,7 +50,7 @@ public static class CandleHistory
     /// а результат после него показывается как есть, даже если он отрицательный.
     /// </summary>
     public static TunedVariant? Tune(string kind, IReadOnlyDictionary<string, decimal> baseParams,
-        IReadOnlyList<CandleData> data, DateTime split, CancellationToken ct)
+        IReadOnlyList<CandleData> data, DateTime from, DateTime split, CancellationToken ct)
     {
         var (key, title, values, rule) = kind switch
         {
@@ -78,7 +78,7 @@ public static class CandleHistory
                 .GroupBy(x => x.Time)
                 .SelectMany(g => g.OrderBy(x => x.Symbol, StringComparer.Ordinal).Take(ClusterLimit))
                 .OrderBy(x => x.Time).ToList();
-            var train = trades.Where(x => x.Time < split).ToList();
+            var train = trades.Where(x => x.Time >= from && x.Time < split).ToList();
             if (train.Count < minTrades) continue;
             var score = train.Average(x => x.R);
             if (score <= bestScore) continue;
