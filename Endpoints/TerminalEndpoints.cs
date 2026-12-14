@@ -768,14 +768,17 @@ var split = DateTime.UtcNow.AddDays(-30); // train = всё до split, test = �
 var pair = "1h + 15m";
 var rr = session.TargetRr;
 var baseF = session.Filters with { RiskRewardRatio = rr, MinRank = "-" };
-var oldLogic = baseF with { ConfirmSingle = false, StopBehindPattern = false, TrendSlope = false, BtcFilter = false };
 var variants = new (string Label, ScalpFilterSettings F)[]
 {
-    ("Новая логика", baseF),
-    ("Старая логика TradingCountBot", oldLogic),
-    ("Новая без подтверждения свечи", baseF with { ConfirmSingle = false }),
-    ("Новая без проверки наклона тренда", baseF with { TrendSlope = false }),
-    ("Новая без фильтра BTC", baseF with { BtcFilter = false }),
+    ("Только 13:00–24:00 UTC", baseF),
+    ("Все часы (без запрета)", baseF with { SkipBadHours = false }),
+    ("Без фильтра отката", baseF with { UsePullback = false }),
+    ("Без фильтра силы тренда", baseF with { UseTrendStrength = false }),
+    ("Без порогов FVG / Sweep", baseF with { UseSmcThresholds = false }),
+    ("Только FVG", baseF with { UseLiquiditySweep = false }),
+    ("Только Sweep", baseF with { UseFvg = false }),
+    ("Тейк 1:1.5", baseF with { RiskRewardRatio = 1.5m }),
+    ("Тейк 1:3", baseF with { RiskRewardRatio = 3m }),
 };
 _ = Task.Run(async () =>
 {
@@ -815,7 +818,8 @@ break;
 // Те же настройки на других монетах и на старых днях.
 foreach (var (setLabel, coins, days, oldOnly) in new (string, IReadOnlyList<string>?, int?, bool)[]
 {
-        ("30 монет · 90 дней", ResearchSymbols, null, false),
+    ("4 монеты TradingCountBot · 90 дней", BotSymbols, null, false),
+    ("30 монет · 90 дней", ResearchSymbols, null, false),
     ("4 монеты TradingCountBot · старые дни", BotSymbols, 270, true),
     ("30 монет · старые дни", ResearchSymbols, 270, true),
 })
@@ -825,9 +829,9 @@ try
 if (oldOnly)
 {
 var old = await engine.RunAsync(pair, baseF, run.Token, useMakerEntry: maker, periodToUtc: DateTime.UtcNow.AddDays(-90), symbols: coins, days: days);
-rows.Add(new SweepRow(pair, setLabel + " · новая", rr, 0, 0, 0, old.TotalTrades, old.ExpectancyR, old.ProfitFactor, old.TotalR, old.MaxDrawdownR, "Период: от 270 до 90 дней назад"));
-var was = await engine.RunAsync(pair, oldLogic, run.Token, useMakerEntry: maker, periodToUtc: DateTime.UtcNow.AddDays(-90), symbols: coins, days: days);
-rows.Add(new SweepRow(pair, setLabel + " · старая", rr, 0, 0, 0, was.TotalTrades, was.ExpectancyR, was.ProfitFactor, was.TotalR, was.MaxDrawdownR, "Период: от 270 до 90 дней назад"));
+rows.Add(new SweepRow(pair, setLabel, rr, 0, 0, 0, old.TotalTrades, old.ExpectancyR, old.ProfitFactor, old.TotalR, old.MaxDrawdownR, "Период: от 270 до 90 дней назад"));
+var all = await engine.RunAsync(pair, baseF with { SkipBadHours = false }, run.Token, useMakerEntry: maker, periodToUtc: DateTime.UtcNow.AddDays(-90), symbols: coins, days: days);
+rows.Add(new SweepRow(pair, setLabel + " · все часы", rr, 0, 0, 0, all.TotalTrades, all.ExpectancyR, all.ProfitFactor, all.TotalR, all.MaxDrawdownR, "Период: от 270 до 90 дней назад"));
 }
 else
 {

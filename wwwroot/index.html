@@ -717,7 +717,7 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
 
       <div class="card mb">
         <b style="font-size:14px">Проверка Train / Test</b>
-        <div class="note" style="margin-top:4px">Сравнение настроек на прошлых и последних 30 днях, на разных монетах. Бэктест запускать не нужно.</div>
+        <div class="note" style="margin-top:4px">Настройки подбираются на старых днях и проверяются на последних 30. Бэктест запускать не нужно.</div>
         <button id="btSweepBtn" class="btn btn-acc" style="margin-top:10px;width:100%" type="button">🧪 Проверить на свежих данных (Train / Test)</button>
         <button id="ttExportBtn" class="btn" style="margin-top:8px;width:100%" type="button">📎 Прислать все результаты в бота</button>
         <div id="btSweepOut"></div>
@@ -1185,24 +1185,6 @@ body:not([data-tab="terminal"]) #scanBtn{display:none!important}
           </div>
           <div class="note" style="margin-bottom:12px">Новые задачи и результаты по MEGA ROADMAP. Статус «готово» будет выставляться только после реализации и фактической проверки.</div>
           <div class="ver-card latest">
-            <div class="row between"><b>v24.3.0 — Доработана логика входа</b><span class="pill gold">Ждёт проверки</span></div>
-            <ul class="ver-list">
-              <li>Одиночная свеча даёт вход только после подтверждения следующей свечой.</li>
-              <li>Стоп ставится за всю свечную модель, включая трёхсвечные.</li>
-              <li>Вход только пока тренд продолжается (наклон EMA50).</li>
-              <li>Фильтр тренда BTC теперь учитывается и в бэктесте, не только в сканере.</li>
-              <li>В Train / Test новая логика сравнивается со старой.</li>
-            </ul>
-          </div>
-          <div class="ver-card">
-            <div class="row between"><b>v24.2.0 — Убран запрет часов, исправлен лимит Bybit</b><span class="pill gold">Ждёт проверки</span></div>
-            <ul class="ver-list">
-              <li>Запрет на часы убран: на старых днях он не помог. Торговля снова круглые сутки.</li>
-              <li>При ошибке «слишком много запросов» Train / Test ждёт и повторяет запрос.</li>
-              <li>Прибыльность стратегии не подтверждена: используйте PAPER или DEMO.</li>
-            </ul>
-          </div>
-          <div class="ver-card">
             <div class="row between"><b>v24.1.0 — Только выгодные часы</b><span class="pill gold">Ждёт проверки</span></div>
             <ul class="ver-list">
               <li>Новые входы только с 13:00 до 24:00 UTC (20:00–07:00 по Красноярску).</li>
