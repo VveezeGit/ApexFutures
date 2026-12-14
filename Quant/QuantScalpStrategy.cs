@@ -21,7 +21,11 @@ public sealed record ScalpFilterSettings(
     bool UsePullback = true,
     bool UseTrendStrength = true,
     bool UseSmcThresholds = true,
-    bool SkipBadHours = true);
+    bool SkipBadHours = false,
+    bool ConfirmSingle = true,
+    bool StopBehindPattern = true,
+    bool TrendSlope = true,
+    bool BtcFilter = true);
 
 public sealed partial class QuantScalpStrategy(int maxTradesPerDay = 10)
 {

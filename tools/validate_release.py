@@ -28,10 +28,10 @@ program = read("Program.cs")
 project = read("ApexFutures.csproj")
 desk_css = read("wwwroot/apex-desk.css")
 
-require("<Version>24.1.0</Version>" in project and
-        "<AssemblyVersion>24.1.0</AssemblyVersion>" in project and
-        "<FileVersion>24.1.0</FileVersion>" in project,
-        "Project/package/assembly versions agree on 24.1.0")
+require("<Version>24.3.0</Version>" in project and
+        "<AssemblyVersion>24.3.0</AssemblyVersion>" in project and
+        "<FileVersion>24.3.0</FileVersion>" in project,
+        "Project/package/assembly versions agree on 24.3.0")
 require("--bg:" not in desk_css and "--bg2:" not in desk_css and
         "--card:" not in desk_css and "--acc:" not in desk_css and
         "ui-kernel.js is the single owner" in desk_css,

@@ -630,7 +630,7 @@ public sealed class TraderService
                 var sideKey = symbol + "|" + signal.Side;
                 if (_lastSignalUtc.TryGetValue(sideKey, out var lastSignal) && DateTime.UtcNow - lastSignal < htfDur) continue;
 
-                if (_options.UseCorrelationGuard && !symbol.Equals("BTCUSDT", StringComparison.OrdinalIgnoreCase))
+                if (effectiveCfg.BtcFilter && !symbol.Equals("BTCUSDT", StringComparison.OrdinalIgnoreCase))
                 {
                     var btc = (await _market.GetCandlesAsync("BTCUSDT", htfBybit, QuantScalpStrategy.HtfWindow + 5, htfTtl, ct))
                         .Where(c => c.Timestamp + htfDur <= barCloseUtc).ToArray();

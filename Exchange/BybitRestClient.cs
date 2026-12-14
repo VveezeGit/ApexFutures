@@ -318,7 +318,16 @@ public sealed class BybitRestClient(BybitOptions options) : IDisposable
             var query = $"category={Category}&symbol={symbol}&interval={bybitInterval}&limit={pageLimit}";
             if (endMs.HasValue) query += $"&end={endMs.Value}";
 
-            var batch = await GetCandlesRawAsync(query, ct);
+            Candle[] batch;
+            // 10006 — превышена частота запросов: ждём и повторяем ту же страницу.
+            for (var attempt = 1; ; attempt++)
+            {
+                try { batch = await GetCandlesRawAsync(query, ct); break; }
+                catch (BybitApiException ex) when (ex.Code == 10006 && attempt < 6)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(3 * attempt), ct);
+                }
+            }
             if (batch.Length == 0) break;
 
             all.AddRange(batch);

@@ -61,6 +61,13 @@ public sealed partial class QuantScalpStrategy
         decimal ema200 = Ema(candlesHigher, EmaSlow);
         bool uptrend = curr.Close > ema200 && ema50 > ema200;
         bool downtrend = curr.Close < ema200 && ema50 < ema200;
+        // Тренд должен продолжаться: EMA50 растёт (для Short — падает) за последние 10 свечей старшего ТФ.
+        if (settings.TrendSlope)
+        {
+            decimal ema50Before = Ema(candlesHigher[..^10], EmaFast);
+            uptrend = uptrend && ema50 > ema50Before;
+            downtrend = downtrend && ema50 < ema50Before;
+        }
         if (!uptrend && !downtrend)
             return default;
 
@@ -81,7 +88,9 @@ public sealed partial class QuantScalpStrategy
                     if (settings.UsePullback && !HasPullbackBefore(candlesLower, pat.Length, true))
                         return default;
 
-                    decimal sl = Math.Min(prev1.Low, curr.Low) - AtrStopBuffer * atr;
+                    decimal low = Math.Min(prev1.Low, curr.Low);
+                    if (settings.StopBehindPattern && pat.Length == 3) low = Math.Min(low, prev2.Low);
+                    decimal sl = low - AtrStopBuffer * atr;
                     decimal risk = curr.Close - sl;
                     decimal minRisk = curr.Close * minStopPct;
                     if (risk < minRisk) { risk = minRisk; sl = curr.Close - risk; }
@@ -106,7 +115,9 @@ public sealed partial class QuantScalpStrategy
                     if (settings.UsePullback && !HasPullbackBefore(candlesLower, pat.Length, false))
                         return default;
 
-                    decimal sl = Math.Max(prev1.High, curr.High) + AtrStopBuffer * atr;
+                    decimal high = Math.Max(prev1.High, curr.High);
+                    if (settings.StopBehindPattern && pat.Length == 3) high = Math.Max(high, prev2.High);
+                    decimal sl = high + AtrStopBuffer * atr;
                     decimal risk = sl - curr.Close;
                     decimal minRisk = curr.Close * minStopPct;
                     if (risk < minRisk) { risk = minRisk; sl = curr.Close + risk; }
@@ -296,6 +307,15 @@ public sealed partial class QuantScalpStrategy
         if (settings.UseSinglePatterns)
         {
             // На дне рынка (после падения) формируются Молот, Перевернутый молот и Доджи-стрекоза
+            if (settings.ConfirmSingle)
+            {
+                // Одиночная свеча сама по себе не сигнал: ждём, пока следующая закроется за её краем.
+                if (!(c3.Close > c2.High)) return null;
+                if (IsHammerShape(in c2)) return new PatternHit("Hammer (Молот)", "Hammer/Hanging Man", 0, 2);
+                if (IsShootingStarShape(in c2)) return new PatternHit("Inverted Hammer (Перевернутый молот)", "Inverted Hammer/Shooting Star", 0, 2);
+                if (IsDragonflyDoji(in c2)) return new PatternHit("Dragonfly Doji (Доджи-стрекоза)", "Doji", 0, 2);
+                return null;
+            }
             if (IsHammerShape(in c3)) return new PatternHit("Hammer (Молот)", "Hammer/Hanging Man", 0, 1);
             if (IsShootingStarShape(in c3)) return new PatternHit("Inverted Hammer (Перевернутый молот)", "Inverted Hammer/Shooting Star", 0, 1);
             if (IsDragonflyDoji(in c3)) return new PatternHit("Dragonfly Doji (Доджи-стрекоза)", "Doji", 0, 1);
@@ -321,6 +341,15 @@ public sealed partial class QuantScalpStrategy
         if (settings.UseSinglePatterns)
         {
             // На вершине рынка (после роста) формируются Падающая звезда, Повешенный и Доджи-надгробие
+            if (settings.ConfirmSingle)
+            {
+                // Одиночная свеча сама по себе не сигнал: ждём, пока следующая закроется за её краем.
+                if (!(c3.Close < c2.Low)) return null;
+                if (IsShootingStarShape(in c2)) return new PatternHit("Shooting Star (Падающая звезда)", "Inverted Hammer/Shooting Star", 0, 2);
+                if (IsHammerShape(in c2)) return new PatternHit("Hanging Man (Повешенный)", "Hammer/Hanging Man", 0, 2);
+                if (IsGravestoneDoji(in c2)) return new PatternHit("Gravestone Doji (Доджи-надгробие)", "Doji", 0, 2);
+                return null;
+            }
             if (IsShootingStarShape(in c3)) return new PatternHit("Shooting Star (Падающая звезда)", "Inverted Hammer/Shooting Star", 0, 1);
             if (IsHammerShape(in c3)) return new PatternHit("Hanging Man (Повешенный)", "Hammer/Hanging Man", 0, 1);
             if (IsGravestoneDoji(in c3)) return new PatternHit("Gravestone Doji (Доджи-надгробие)", "Doji", 0, 1);

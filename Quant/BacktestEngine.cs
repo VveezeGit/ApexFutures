@@ -129,7 +129,7 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
 
     private async Task<CachedCandles> FetchHistoryAsync(string symbol, string interval, int maxBars)
     {
-        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(8));
         var data = await rest.GetCandlesPagedAsync(symbol, interval, maxBars, cts.Token);
         return new CachedCandles(data, DateTime.UtcNow);
     }
@@ -154,6 +154,10 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
         var main = new List<SimResult>();
         var diag = new List<SimResult>();
 
+        // Фильтр поводыря BTC — тот же, что в сканере.
+        var btcHtf = await GetHistoryAsync("BTCUSDT", Timeframes.ToBybit(higherTf), htfMax, ct);
+        if (btcHtf.Length > 0) btcHtf = btcHtf[..^1];
+
         await Parallel.ForEachAsync(
             (symbols ?? options.Symbols).Take(symbols?.Count ?? MaxSymbols),
             new ParallelOptions { MaxDegreeOfParallelism = MaxDegreeOfParallelism, CancellationToken = ct },
@@ -166,8 +170,8 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
                 htf = htf[..^1];
                 ltf = ltf[..^1];
 
-                var m = SimulateSymbol(symbol, htf, ltf, htfDur, ltfDur, cfg, token);
-                var d = sameRank ? m : SimulateSymbol(symbol, htf, ltf, htfDur, ltfDur, diagCfg, token);
+                var m = SimulateSymbol(symbol, htf, ltf, btcHtf, htfDur, ltfDur, cfg, token);
+                var d = sameRank ? m : SimulateSymbol(symbol, htf, ltf, btcHtf, htfDur, ltfDur, diagCfg, token);
                 lock (main) { main.Add(m); diag.Add(d); }
             });
 
@@ -389,13 +393,14 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
 
     /// <summary>Исполнение как в TradingCountBot: лимитный вход 3 свечи, дальше только стоп или тейк; в одной свече оба — стоп.</summary>
     private SimResult SimulateSymbol(
-        string symbol, Candle[] htf, Candle[] ltf, TimeSpan htfDur, TimeSpan ltfDur,
+        string symbol, Candle[] htf, Candle[] ltf, Candle[] btc, TimeSpan htfDur, TimeSpan ltfDur,
         ScalpFilterSettings cfg, CancellationToken ct)
     {
         const int entryTtl = 3;
         var trades = new List<TradeStat>();
         var open = 0;
         var h = 0;
+        var b = 0;
         var busyUntil = -1;
 
         for (var i = QuantScalpStrategy.MinLtfCandles - 1; i < ltf.Length; i++)
@@ -414,6 +419,11 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
             if (sig.Type == SignalType.None) continue;
 
             var buy = sig.Type == SignalType.Buy;
+            if (cfg.BtcFilter && !symbol.Equals("BTCUSDT", StringComparison.OrdinalIgnoreCase))
+            {
+                while (b < btc.Length && btc[b].Timestamp + htfDur <= close) b++;
+                if (!QuantScalpStrategy.LeaderAllows(buy ? "Buy" : "Sell", btc.AsSpan(0, b))) continue;
+            }
             decimal entry = sig.EntryPrice, sl = sig.StopLoss, tp = sig.TakeProfit;
             var lastWait = Math.Min(ltf.Length - 1, i + entryTtl);
             var fill = -1;
