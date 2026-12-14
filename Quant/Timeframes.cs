@@ -1,11 +1,11 @@
-﻿using System.Globalization;
+using System.Globalization;
 
 namespace ApexFutures.Quant;
 
 public static class Timeframes
 {
-    public const string DefaultPair = "15m + 5m";
-    public static readonly string[] AllowedPairs = { "5m + 1m", "15m + 5m", "1h + 15m" };
+    public const string DefaultPair = "1h + 15m";
+    public static readonly string[] AllowedPairs = { "15m + 5m", "1h + 15m" };
 
     private static readonly int[] AllowedBybitMinutes = { 1, 3, 5, 15, 30, 60 };
 

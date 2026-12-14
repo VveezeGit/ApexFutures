@@ -49,7 +49,7 @@ let pendingSettingsPatch = {};
 
 let state = {
   isRunning: false, isAutoMode: true, liveMode: false, tradingMode: 'PAPER', useMakerEntry: false,
-  timeframePair: '1h + 15m', minRank: 'A', targetRr: 2.0,
+  timeframePair: '1h + 15m', minRank: '-', targetRr: 2.5,
   wsConnected: false, lastTickSec: -1, mode: 'PAPER', hasKeys: false, hasLiveKeys: false, hasDemoKeys: false,
   tier: null,
   filters: { orderBook: true, rsi: true },
@@ -65,11 +65,6 @@ try { savedViews = JSON.parse(localStorage.getItem('apex_views') || '[]'); } cat
 
 const MAKER_FEE = 0.0002, TAKER_FEE = 0.00055, SLIP = 0.0001;
 
-function getZVal(key) {
-  if (state[key] !== undefined && state[key] !== null) return state[key];
-  if (state.filters && state.filters[key] !== undefined && state.filters[key] !== null) return state.filters[key];
-  return null;
-}
 
 function markMutation() { lastMutationAt = Date.now(); }
 function isUiFrozen() { return activeMutations > 0 || (Date.now() - lastMutationAt) < 2200; }
@@ -457,7 +452,6 @@ function renderState() {
   el('kpiBudgetHint').textContent = fmt(bPnl, 2) + ' / ' + fmt(budget, 0) + ' USDT';
 
   renderSignal();
-  renderRadar();
   renderScanDiag();
   renderScanLog();
   renderPositions();
@@ -486,7 +480,7 @@ function renderSignal() {
       '<div class="row" style="margin-top:10px">' +
         '<span class="' + (buy ? 'side-long' : 'side-short') + '">' + (buy ? 'LONG' : 'SHORT') + '</span>' +
         '<b style="font-size:15px">' + esc(s.symbol) + '</b>' +
-        '<span class="pill green" style="margin-left:auto">Z-Score</span>' +
+        '<span class="pill green" style="margin-left:auto">SMC + Нисон</span>' +
       '</div>' +
       '<div class="sig-box">' +
         '<div class="sig-cell"><span>Вход</span><b>' + esc(s.entryPrice) + '</b></div>' +
@@ -506,38 +500,9 @@ function renderSignal() {
     hide('sigBody');
     show('sigEmpty');
     el('sigEmptyText').textContent = state.isRunning
-      ? 'Сканер активен: анализируются относительная цена Alt/BTC, отклонение Z-Score и импульс BTC по 12 парам.'
+      ? 'Сканер активен: проверяются тренд, зоны FVG / Sweep и свечные модели.'
       : 'Сканер остановлен. Нажмите «ЗАПУСТИТЬ СКАНЕР» для поиска точек входа.';
   }
-}
-
-function renderRadar() {
-  const box = el('radarBody');
-  if (!box) return;
-  const sc = state.scan;
-  const list = (sc && sc.topCandidates) || [];
-  el('radarLive').innerHTML = '<i></i>' + (state.isRunning ? 'live · ' + list.length + ' пар' : 'пауза');
-  if (!state.isRunning || !list.length) {
-    box.innerHTML = '<div class="empty-state"><span class="big-ico">📡</span>' +
-      (state.isRunning ? 'Кандидаты появятся после первой проверки…' : 'Кандидаты появятся при запущенном сканере') + '</div>';
-    return;
-  }
-  const blocked = (sc && sc.blocked) || [];
-  const zEnt = Number(getZVal('zEntry') || 2.5);
-  box.innerHTML = list.map((c) => {
-    const hot = c.progressPct >= 80;
-    const long = c.zScore < 0;
-    let stCls = '', stTxt = '';
-    if (blocked.includes(c.symbol)) { stCls = ' risk'; stTxt = 'импульс BTC'; }
-    else if (hot) { stCls = ' ready'; stTxt = 'близко к порогу (' + fmt(c.absZ, 2) + ' из ' + fmt(zEnt, 1) + ') · ждём разворот'; }
-    else stTxt = 'далеко от порога';
-    return '<div class="r-row">' +
-      '<div class="r-sym"><b>' + esc(c.symbol) + '</b><span class="dir ' + (long ? 'long' : 'short') + '">' + (long ? 'LONG' : 'SHORT') + '</span></div>' +
-      '<div class="r-z">откл. ' + (c.zScore > 0 ? '+' : '') + fmt(c.zScore, 2) + '</div>' +
-      '<div class="r-bar"><i' + (hot ? ' class="hot"' : '') + ' style="width:' + Math.min(100, Math.max(0, Number(c.progressPct) || 0)) + '%"></i></div>' +
-      '<div class="r-status' + stCls + '">' + stTxt + '</div>' +
-    '</div>';
-  }).join('');
 }
 
 function renderScanDiag() {
@@ -550,7 +515,7 @@ function renderScanDiag() {
   else if (!sc.lastUtc) t = 'Ждём закрытия свечи…';
   else {
     const ago = Math.max(0, Math.round((Date.now() - new Date(sc.lastUtc + (String(sc.lastUtc).endsWith('Z') ? '' : 'Z')).getTime()) / 60000));
-    t = 'Проверка ' + ago + ' мин назад · пар: ' + sc.symbols + (sc.bestSymbol ? ' · ближе всех к входу: ' + sc.bestSymbol + ' (отклонение ' + sc.bestAbsZ + ')' : '');
+    t = 'Проверка ' + ago + ' мин назад · пар: ' + sc.symbols + '';
   }
   if (sc.blocked && sc.blocked.length) t += ' · отключены на 24ч: ' + sc.blocked.join(', ');
   d.textContent = t;
@@ -635,8 +600,6 @@ function applyTierUi() {
   });
   if (!c.live) show('modeLockPlate'); else hide('modeLockPlate');
   ['rankChips', 'filterChips', 'segRisk'].forEach((id) => lockEl(el(id) && el(id).closest('.card'), !c.settings, 'Настройки — с ApexFutures+'));
-  ['zEntrySel', 'zMaxSel', 'zWindowSel'].forEach((id) => lockEl(el(id) && el(id).closest('label'), !c.deep, 'Глубокие настройки — с ApexFutures+'));
-  ['btcMoveSel', 'regimeSel', 'btcTrendSel', 'betaSel', 'shortSel'].forEach((id) => lockEl(el(id) && el(id).closest('label'), !c.reversal, 'Фильтры разворота — с ApexFutures+'));
   lockEl(el('segDll') && el('segDll').closest('.card'), !c.dailyLimit, 'Защита от слива за день — с ApexFutures+');
   lockEl(el('calcFrac') && el('calcFrac').closest('.card'), !c.deep, 'Калькулятор частичного фикса — с ApexFutures+');
   if (!c.fullTheme && !window.__lite) { const lb = document.querySelector('#perfSeg [data-perf="lite"]'); if (lb) lb.click(); }
@@ -943,7 +906,7 @@ function btStrategyName(d) {
   const u = d._used || null;
   const tfp = (u && u.pair) || d.timeframePair || state.timeframePair;
   if (!u) return tfp;
-  return 'Индивидуальные параметры (' + tfp + ', |Z| ' + u.zEntry + '–' + u.zMax + ', окно ' + u.zWindow + ', ранг ≥ ' + u.minRank + ')';
+  return 'TradingCount (' + tfp + ', тейк 1:' + u.rr + ', ранг ' + (u.minRank === '-' ? 'любой' : '≥ ' + u.minRank) + ')';
 }
 
 async function runBt(resume) {
@@ -1169,30 +1132,7 @@ function syncControls() {
   document.querySelectorAll('#filterChips .chip').forEach((c) => c.classList.toggle('active', !!(state.filters || {})[c.dataset.f]));
   document.querySelectorAll('#anModeChips .chip').forEach((c) => c.classList.toggle('active', c.dataset.m === analyticsModeFilter));
   document.querySelectorAll('#jfChips .chip').forEach((c) => c.classList.toggle('active', c.dataset.jf === journal.filterPnl));
-  syncZParams();
   syncRiskControls();
-}
-
-const Z_PARAM_MAP = { zEntrySel: 'zEntry', zMaxSel: 'zMax', zWindowSel: 'zWindow', btcMoveSel: 'btcMoveMax', regimeSel: 'regimeMaxPhi', btcTrendSel: 'btcTrendMax', betaSel: 'betaAdjust', shortSel: 'shortOnly' };
-
-function bindZParams() {
-  Object.entries(Z_PARAM_MAP).forEach(([id, key]) => {
-    const e = el(id);
-    if (!e) return;
-    e.onchange = () => setSetting({ [key]: key === 'betaAdjust' || key === 'shortOnly' ? e.value === '1' : Number(e.value) }, null, 'Z-Score: ' + key + ' = ' + e.value);
-  });
-}
-
-function syncZParams() {
-  Object.entries(Z_PARAM_MAP).forEach(([id, key]) => {
-    const e = el(id);
-    let v = getZVal(key);
-    if (!e || v == null || document.activeElement === e) return;
-    if (key === 'betaAdjust' || key === 'shortOnly') v = v ? 1 : 0;
-    const want = String(Number(v));
-    const opt = Array.from(e.options).find((o) => String(Number(o.value)) === want);
-    if (opt) e.value = opt.value;
-  });
 }
 
 function renderAutoRisk() {
@@ -1543,7 +1483,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.querySelectorAll('#paceChips .chip').forEach((c) => c.onclick = () => setSetting({ baseRiskPct: Number(c.dataset.pct) }, null, null));
   el('rrChips').onclick = (e) => {
     const bt = e.target.closest('[data-rr]');
-    if (bt) setSetting({ mode: 'ZScore', targetRr: Number(bt.dataset.rr) }, null, 'Целевой R:R 1:' + bt.dataset.rr);
+    if (bt) setSetting({ targetRr: Number(bt.dataset.rr) }, null, 'Целевой R:R 1:' + bt.dataset.rr);
   };
   el('filterChips').addEventListener('click', (e) => {
     const c = e.target.closest('.chip'); if (!c) return; e.stopPropagation();
@@ -1654,7 +1594,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && openModalId) afterConfirmClose(); });
   document.addEventListener('pointerdown', () => { if (soundOn && audioCtx && audioCtx.state === 'suspended') audioCtx.resume(); }, { once: true });
 
-  bindZParams();
   bindPromo();
   renderViewsSelect();
   if (token) showTerminal();

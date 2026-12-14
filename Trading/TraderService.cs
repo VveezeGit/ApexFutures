@@ -14,20 +14,12 @@ namespace ApexFutures.Trading;
 
 public sealed record SessionPrefs(
     bool IsAutoMode = true,
-    bool UseMakerEntry = false,
-    string TimeframePair = "15m + 5m",
-    string MinRank = "A",
-    decimal TargetRr = 2.0m,
-    bool OrderBook = true,
-    bool Rsi = true,
-    string Mode = "ZScore",
-    decimal ZEntry = 3.5m,
-    decimal ZMax = 4.5m,
-    int ZWindow = 48,
-    decimal BtcMoveMax = 0.012m,
-    decimal RegimeMaxPhi = 0m,
-    decimal BtcTrendMax = 0m,
-    bool BetaAdjust = false,
+    bool UseMakerEntry = true,
+    string TimeframePair = "1h + 15m",
+    string MinRank = "-",
+    decimal TargetRr = 2.5m,
+    bool OrderBook = false,
+    bool Rsi = false,
     decimal PartialCloseFraction = 0m,
     decimal PartialTakeProfitR = 0.75m,
     bool MoveStopToBeAfterPartial = true,
@@ -36,9 +28,7 @@ public sealed record SessionPrefs(
     decimal BaseRiskPct = 5m,
     DateTime? BudgetStartUtc = null,
     bool DailyLossLimitOn = false,
-    bool ShortOnly = false);
-
-public sealed record ZCandidate(string Symbol, double ZScore, double AbsZ, double ProgressPct);
+    int StrategyVersion = 0);
 
 public sealed class TraderService
 {
@@ -106,9 +96,6 @@ public sealed class TraderService
     public string? PauseNote { get; private set; }
     public DateTime? LastScanUtc { get; private set; }
     public int LastScanSymbols { get; private set; }
-    public double BestAbsZ { get; private set; }
-    public IReadOnlyList<ZCandidate> TopCandidates { get; private set; } = [];
-    public string? BestZSymbol { get; private set; }
 
     // Журнал сканера: только последние 5 строк (при работе 24/7 история не копится). Подряд идущие одинаковые строки не дублируются.
     // Параллельно пишется в общий серверный кольцевой буфер (страница «Логи сканера»).
@@ -210,13 +197,10 @@ public sealed class TraderService
         if (hasPlus) return;
         if (Mode != TradingMode.Paper) SetTradingMode(TradingMode.Paper);
         TimeframePair = "1h + 15m";
-        MinRank = "S+";
+        MinRank = "-";
         DailyLossLimitOn = false;
-        Filters = Filters with
-        {
-            Mode = "ZScore", ZEntry = 3.5m, ZMax = 4.5m, ZWindow = 36, BtcMoveMax = 0.015m, RegimeMaxPhi = 0.70m,
-            BtcTrendMax = 0.04m, UseOrderBook = true, UseRsi = true, MinRank = "S+", ShortOnly = false
-        };
+        TargetRr = 2.5m;
+        Filters = new ScalpFilterSettings(RiskRewardRatio: TargetRr, MinRank: MinRank);
     }
 
     public event Action<long, Position>? OnPositionOpened;
@@ -227,6 +211,7 @@ public sealed class TraderService
     private readonly ConcurrentDictionary<string, int> _symLossStreak = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, DateTime> _symBlockedUntil = new(StringComparer.OrdinalIgnoreCase);
     private DateTime? _lastBarScanUtc;
+    private readonly ConcurrentDictionary<string, DateTime> _lastSignalUtc = new(StringComparer.OrdinalIgnoreCase);
     private bool _stallNotified;
     private string? _pauseNotified;
     public const int SymbolLossStreakLimit = 4;
@@ -254,7 +239,9 @@ public sealed class TraderService
 
         _strategy = new QuantScalpStrategy(options.MaxTradesPerDay);
         TimeframePair = Timeframes.IsAllowed(options.TimeframePair) ? options.TimeframePair : Timeframes.DefaultPair;
-        TargetRr = options.RiskRewardRatio > 0 ? options.RiskRewardRatio : 2.0m;
+        TargetRr = 2.5m;
+        MinRank = "-";
+        UseMakerEntry = true;
         RiskUsdt = options.RiskUsdt > 0 ? options.RiskUsdt : 10m;
         Filters = new ScalpFilterSettings(RiskRewardRatio: TargetRr, MinRank: MinRank);
     }
@@ -348,14 +335,6 @@ public sealed class TraderService
         TargetRr: TargetRr,
         OrderBook: Filters.UseOrderBook,
         Rsi: Filters.UseRsi,
-        Mode: Filters.Mode,
-        ZEntry: Filters.ZEntry,
-        ZMax: Filters.ZMax,
-        ZWindow: Filters.ZWindow,
-        BtcMoveMax: Filters.BtcMoveMax,
-        RegimeMaxPhi: Filters.RegimeMaxPhi,
-        BtcTrendMax: Filters.BtcTrendMax,
-        BetaAdjust: Filters.BetaAdjust,
         PartialCloseFraction: Filters.PartialCloseFraction,
         PartialTakeProfitR: Filters.PartialTakeProfitR,
         MoveStopToBeAfterPartial: Filters.MoveStopToBeAfterPartial,
@@ -364,7 +343,7 @@ public sealed class TraderService
         BaseRiskPct: BaseRiskPct,
         BudgetStartUtc: BudgetStartUtc,
         DailyLossLimitOn: DailyLossLimitOn,
-        ShortOnly: Filters.ShortOnly));
+        StrategyVersion: 1));
 
     public void ApplyPrefsJson(string? json)
     {
@@ -373,6 +352,10 @@ public sealed class TraderService
         {
             var p = JsonSerializer.Deserialize<SessionPrefs>(json);
             if (p is null) return;
+            // Настройки прежней стратегии не переносим: ранг, R:R и частичные выходы берутся из новой.
+            if (p.StrategyVersion < 1)
+                p = new SessionPrefs(IsAutoMode: p.IsAutoMode, AutoRiskMode: p.AutoRiskMode, RiskBudgetUsdt: p.RiskBudgetUsdt,
+                    BaseRiskPct: p.BaseRiskPct, BudgetStartUtc: p.BudgetStartUtc, DailyLossLimitOn: p.DailyLossLimitOn, StrategyVersion: 1);
 
             IsAutoMode = p.IsAutoMode;
             UseMakerEntry = p.UseMakerEntry;
@@ -393,15 +376,6 @@ public sealed class TraderService
             {
                 UseOrderBook = p.OrderBook,
                 UseRsi = p.Rsi,
-                Mode = string.IsNullOrWhiteSpace(p.Mode) ? Filters.Mode : p.Mode,
-                ZEntry = p.ZEntry is >= 1.5m and <= 4m ? p.ZEntry : Filters.ZEntry,
-                ZMax = p.ZMax is >= 3m and <= 7m && p.ZMax > p.ZEntry ? p.ZMax : Filters.ZMax,
-                ZWindow = p.ZWindow is >= QuantScalpStrategy.ZWindowMin and <= QuantScalpStrategy.ZWindowMax ? p.ZWindow : Filters.ZWindow,
-                BtcMoveMax = p.BtcMoveMax is >= 0.003m and <= 0.05m ? p.BtcMoveMax : Filters.BtcMoveMax,
-                RegimeMaxPhi = p.RegimeMaxPhi is >= 0m and <= 0.99m ? p.RegimeMaxPhi : Filters.RegimeMaxPhi,
-                BtcTrendMax = p.BtcTrendMax is >= 0m and <= 0.2m ? p.BtcTrendMax : Filters.BtcTrendMax,
-                BetaAdjust = p.BetaAdjust,
-                ShortOnly = p.ShortOnly,
                 PartialCloseFraction = p.PartialCloseFraction is >= 0m and <= 0.9m ? p.PartialCloseFraction : Filters.PartialCloseFraction,
                 PartialTakeProfitR = p.PartialTakeProfitR is >= 0.5m and <= 5m ? p.PartialTakeProfitR : Filters.PartialTakeProfitR,
                 MoveStopToBeAfterPartial = p.MoveStopToBeAfterPartial,
@@ -439,7 +413,7 @@ public sealed class TraderService
         var rank = new[] { "A", "S", "S+" }[Random.Shared.Next(3)];
         var score = rank switch { "S+" => 78, "S" => 68, _ => 58 };
         var signal = new TradingSignal(symbol, "Buy", price, price - stopDist, price + stopDist * rr, score, rank,
-            "Z-Score Long [TEST] · Z=-2.65", DateTime.UtcNow);
+            "SMC Long [TEST]", DateTime.UtcNow);
 
         ScanLogAdd($"🧪 Тестовый сигнал {symbol}, ранг {rank}", ScannerLogCategory.Action, symbol);
         if (IsAutoMode)
@@ -515,7 +489,7 @@ public sealed class TraderService
 
             if (!pos.PartialTaken && Filters.PartialCloseFraction > 0)
             {
-                // Уровень частичной фиксации не может лежать за тейком: в режиме ZScore R:R ограничен сверху (1.2),
+                // Уровень частичной фиксации не может лежать за тейком: R:R может быть меньше уровня фиксации,
                 // и при PartialTakeProfitR выше цели позиция закрывалась бы по TP, не дойдя до фикса.
                 // Clamp: не выше 75% пути к TP — остатку остаётся запас на дойдение до цели.
                 var posRr = pos.InitialRiskDistance > 0
@@ -599,12 +573,13 @@ public sealed class TraderService
             ScanLogAdd("⚠️ Сканер не обработал ни одной новой свечи уже 30+ минут — возможна проблема с данными биржи", ScannerLogCategory.Error, "");
         }
         var scannedNow = 0;
-        double bestZ = 0; string? bestZSym = null;
-        var cands = new List<ZCandidate>();
-        var (_, lowerTf) = Timeframes.Split(TimeframePair);
+        var (higherTf, lowerTf) = Timeframes.Split(TimeframePair);
         var ltfBybit = Timeframes.ToBybit(lowerTf);
         var ltfDur = Timeframes.Duration(lowerTf);
         var ltfTtl = TimeSpan.FromSeconds(Math.Clamp(ltfDur.TotalSeconds / 6, 5, 45));
+        var htfBybit = Timeframes.ToBybit(higherTf);
+        var htfDur = Timeframes.Duration(higherTf);
+        var htfTtl = TimeSpan.FromSeconds(60);
 
         foreach (var symbol in _options.Symbols)
         {
@@ -642,54 +617,30 @@ public sealed class TraderService
                     : null;
 
                 var effectiveCfg = Filters with { RiskRewardRatio = TargetRr, MinRank = MinRank };
-                Candle[]? btcCandles = null;
-                var zSym = double.NaN;
-                if (string.Equals(effectiveCfg.Mode, "ZScore", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (symbol.Equals("BTCUSDT", StringComparison.OrdinalIgnoreCase)) continue;
-                    btcCandles = await _market.GetCandlesAsync("BTCUSDT", ltfBybit, QuantScalpStrategy.LtfWindow + 5, ltfTtl, ct);
-                    if (btcCandles.Length < 3) continue;
-                    // Если кэш BTC отстал на свечу — принудительно обновляем, иначе Z-Score молча вернёт null.
-                    if (btcCandles[^1].Timestamp < ltf[^1].Timestamp)
-                    {
-                        btcCandles = await _market.GetCandlesAsync("BTCUSDT", ltfBybit, QuantScalpStrategy.LtfWindow + 5, TimeSpan.Zero, ct);
-                        if (btcCandles.Length < 3 || btcCandles[^1].Timestamp < ltf[^1].Timestamp) continue; // повторим на следующем тике
-                    }
-                    if (QuantScalpStrategy.TryGetCurrentZScore(ltf.AsSpan(0, ltf.Length - 1), btcCandles.AsSpan(0, btcCandles.Length - 1), out var zDiag, Filters.ZWindow, Filters.BetaAdjust))
-                    {
-                        zSym = zDiag;
-                        var entryZ = (double)Filters.ZEntry;
-                        var progress = entryZ > 0 ? Math.Min(100.0, Math.Round(Math.Abs(zDiag) / entryZ * 100.0, 0)) : 0.0;
-                        cands.Add(new ZCandidate(symbol, Math.Round(zDiag, 2), Math.Round(Math.Abs(zDiag), 2), progress));
-                        if (Math.Abs(zDiag) > Math.Abs(bestZ)) { bestZ = zDiag; bestZSym = symbol; }
-                    }
-                }
+                // Только закрытые свечи старшего ТФ — так же, как в бэктесте.
+                var htf = (await _market.GetCandlesAsync(symbol, htfBybit, QuantScalpStrategy.HtfWindow + 5, htfTtl, ct))
+                    .Where(c => c.Timestamp + htfDur <= barCloseUtc).ToArray();
+                if (htf.Length < QuantScalpStrategy.MinHtfCandles) continue;
                 _lastScannedBarClose[symbol] = barCloseUtc;
                 scannedNow++;
 
-                decimal? fundingRate = null;
-                try { fundingRate = await _market.GetFundingRateAsync(symbol, ct); }
-                catch (Exception ex) when (ex is not OperationCanceledException) { ScanLogAdd($"⚠️ {symbol}: фандинг недоступен — {ex.Message}", ScannerLogCategory.Error, symbol); }
+                var signal = _strategy.Evaluate(symbol, htf, ltf.AsSpan(0, ltf.Length - 1), effectiveCfg);
+                if (signal is null) continue;
 
-                var signal = _strategy.Analyze(
-                    symbol,
-                    ltf.AsSpan(0, ltf.Length - 1),
-                    book,
-                    effectiveCfg,
-                    ignoreDailyCap: true,
-                    lastBarIsForming: false,
-                    nowUtc: DateTime.UtcNow,
-                    useMakerEntry: UseMakerEntry,
-                    btcLtf: btcCandles is null ? default : btcCandles.AsSpan(0, btcCandles.Length - 1),
-                    fundingRate: fundingRate);
+                var sideKey = symbol + "|" + signal.Side;
+                if (_lastSignalUtc.TryGetValue(sideKey, out var lastSignal) && DateTime.UtcNow - lastSignal < htfDur) continue;
 
-                if (signal is null)
+                if (_options.UseCorrelationGuard && !symbol.Equals("BTCUSDT", StringComparison.OrdinalIgnoreCase))
                 {
-                    // Z дошёл до порога входа, но сетап не прошёл: разворот свечи, режим BTC, стоп/комиссии или ранг.
-                    if (!double.IsNaN(zSym) && Math.Abs(zSym) >= (double)Filters.ZEntry)
-                        ScanLogAdd($"❌ {symbol}: |Z|={Math.Abs(zSym):F2} достиг порога, но вход отклонён фильтрами (разворот, режим BTC, стоп/комиссии или ранг ниже {MinRank})", ScannerLogCategory.Scanner, symbol);
-                    continue;
+                    var btc = (await _market.GetCandlesAsync("BTCUSDT", htfBybit, QuantScalpStrategy.HtfWindow + 5, htfTtl, ct))
+                        .Where(c => c.Timestamp + htfDur <= barCloseUtc).ToArray();
+                    if (!QuantScalpStrategy.LeaderAllows(signal.Side, btc))
+                    {
+                        ScanLogAdd($"❌ {symbol}: сигнал против тренда BTC, пропущен", ScannerLogCategory.Scanner, symbol);
+                        continue;
+                    }
                 }
+                _lastSignalUtc[sideKey] = DateTime.UtcNow;
 
                 var sideName = string.Equals(signal.Side, "Buy", StringComparison.OrdinalIgnoreCase) ? "Long" : "Short";
                 ScanLogAdd($"🎯 Сигнал {symbol} {sideName}, ранг {signal.Rank} (score {signal.Confidence})", ScannerLogCategory.Action, symbol);
@@ -736,8 +687,7 @@ public sealed class TraderService
         if (scannedNow > 0)
         {
             ScanLogAdd($"🔍 Свеча {DateTime.UtcNow:HH:mm}: проверено пар {scannedNow}"
-                + (bestZSym is not null ? $", ближе всех {bestZSym} |Z|={Math.Abs(bestZ):F2} (порог {Filters.ZEntry})" : "")
-                + (cands.Count > 1 ? " · топ-3: " + string.Join(", ", cands.OrderByDescending(c => c.AbsZ).Take(3).Select(c => $"{c.Symbol} {c.ZScore:+0.00;-0.00} ({c.ProgressPct:F0}%)")) : ""));
+                );
         }
         else if (IsScannerActive)
         {
@@ -751,9 +701,6 @@ public sealed class TraderService
             _lastBarScanUtc = DateTime.UtcNow;
             _stallNotified = false;
             LastScanSymbols = scannedNow;
-            BestAbsZ = Math.Abs(bestZ);
-            BestZSymbol = bestZSym;
-            TopCandidates = cands.OrderByDescending(c => c.AbsZ).Take(3).ToList();
         }
     }
 
@@ -898,12 +845,6 @@ public sealed class TraderService
         var ltfDur = Timeframes.Duration(lowerTf);
         var ltfTtl = TimeSpan.FromSeconds(Math.Clamp(ltfDur.TotalSeconds / 6, 5, 45));
 
-        Candle[]? btcLtf = null;
-        if (_positions.Values.Any(p => p.Reason.Contains("Z-Score", StringComparison.OrdinalIgnoreCase)))
-        {
-            btcLtf = await _market.GetCandlesAsync("BTCUSDT", ltfBybit, QuantScalpStrategy.LtfWindow + 5, ltfTtl, ct);
-        }
-
         foreach (var symbol in _positions.Keys.ToList())
         {
             if (ct.IsCancellationRequested) break;
@@ -914,26 +855,6 @@ public sealed class TraderService
                 if (!_positions.TryGetValue(symbol, out var pos)) continue;
                 var ltf = await _market.GetCandlesAsync(symbol, ltfBybit, QuantScalpStrategy.LtfWindow + 5, ltfTtl, ct);
                 if (ltf.Length < 2) continue;
-
-                if (pos.Reason.Contains("Z-Score", StringComparison.OrdinalIgnoreCase) && btcLtf is { Length: > 2 })
-                {
-                    var closedLtf = ltf.AsSpan(0, ltf.Length - 1);
-                    var closedBtc = btcLtf.AsSpan(0, btcLtf.Length - 1);
-                    if (QuantScalpStrategy.TryGetCurrentZScore(closedLtf, closedBtc, out var zNow, Filters.ZWindow, Filters.BetaAdjust, pos.Beta))
-                    {
-                        var buy = string.Equals(pos.Side, "Buy", StringComparison.OrdinalIgnoreCase);
-                        if (buy ? zNow >= -QuantScalpStrategy.ZSoftExit : zNow <= QuantScalpStrategy.ZSoftExit)
-                        {
-                            await CloseLockedAsync(pos, $"ZScore MeanRevert (Z={zNow:F2})", ct);
-                            continue;
-                        }
-                        if (buy ? zNow <= -QuantScalpStrategy.ZBreakLevel(Filters.ZMax) : zNow >= QuantScalpStrategy.ZBreakLevel(Filters.ZMax))
-                        {
-                            await CloseLockedAsync(pos, $"ZScore Break (Z={zNow:F2})", ct);
-                            continue;
-                        }
-                    }
-                }
 
                 await CheckTimeStopAsync(pos, ltf, ltfDur, ct);
             }
@@ -1547,6 +1468,7 @@ public sealed class TraderService
         "S" => 1.0m,
         "A" => 0.75m,
         "B" => 0.75m,
+        "-" => 0.75m,
         _ => 0m
     };
 

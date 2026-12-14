@@ -59,7 +59,6 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
 {
     public int DaysBack { get; set; } = 90;
     public int MaxSymbols { get; set; } = 12;
-    public decimal FundingRatePer8h { get; set; } = 0.0001m;
 
     private const int LtfFetchPages = 30;
     private const int MaxDegreeOfParallelism = 4;
@@ -74,11 +73,9 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
         string Symbol, string Side, string Rank, double R,
         DateTime SignalUtc, DateTime EntryUtc, DateTime ExitUtc,
         string Pattern, bool HasFvg, bool HasSweep, int HourUtc,
-        double AbsZ = double.NaN, double Phi = double.NaN, double BtcTrend = double.NaN, double AtrPct = double.NaN, double RevToRisk = double.NaN,
-        string Exit = "", int HoldBars = 0, string Strategy = "BTC Deviation / Z-Score");
+        double AtrPct, string Exit, int HoldBars, string Strategy = StrategyName);
 
-    /// <summary>Состояние рынка на момент сигнала (считается один раз на сделку, не на каждую свечу).</summary>
-    private sealed record SignalCtx(double AbsZ, double Phi, double BtcTrend, double AtrPct, double RevToRisk);
+    private const string StrategyName = "TradingCount (SMC + Нисон)";
 
     private sealed record SimResult(IReadOnlyList<TradeStat> Trades, int OpenAtEnd, DateTime From, DateTime To);
 
@@ -145,60 +142,47 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
         if (!Timeframes.IsAllowed(timeframePair))
             throw new ArgumentException($"Связка {timeframePair} не входит в AllowedPairs.");
 
-        var (_, lowerTf) = Timeframes.Split(timeframePair);
-        var ltfBybit = Timeframes.ToBybit(lowerTf);
+        var (higherTf, lowerTf) = Timeframes.Split(timeframePair);
+        var htfDur = Timeframes.Duration(higherTf);
         var ltfDur = Timeframes.Duration(lowerTf);
+        var span = TimeSpan.FromDays(days ?? DaysBack);
+        var ltfMax = Math.Min(LtfFetchPages * 1000, (int)(span / ltfDur) + QuantScalpStrategy.MinLtfCandles + 1);
+        var htfMax = Math.Min(LtfFetchPages * 1000, (int)(span / htfDur) + QuantScalpStrategy.HtfWindow + 40);
 
-        var userCfg = cfg with { UseOrderBook = false };
-        var diagCfg = cfg with { UseOrderBook = false, MinRank = "-" };
-        var sameRank = string.Equals(userCfg.MinRank, "-", StringComparison.OrdinalIgnoreCase);
-
+        var diagCfg = cfg with { MinRank = "-" };
+        var sameRank = cfg.MinRank == "-";
         var main = new List<SimResult>();
         var diag = new List<SimResult>();
-        var rand = new List<SimResult>();
-
-        var zMode = string.Equals(cfg.Mode, "ZScore", StringComparison.OrdinalIgnoreCase);
-        Candle[]? btcLtf = null;
-        if (zMode)
-        {
-            var ltfNeedB = (int)(ltfDur.TotalMinutes > 0 ? (days ?? DaysBack) * 1440 / ltfDur.TotalMinutes : 0);
-            var ltfMaxB = Math.Min(LtfFetchPages * 1000, Math.Max(1000, ltfNeedB + 100));
-            btcLtf = await GetHistoryAsync("BTCUSDT", ltfBybit, ltfMaxB, ct);
-        }
 
         await Parallel.ForEachAsync(
-            (symbols ?? options.Symbols).Where(s => !zMode || !s.Equals("BTCUSDT", StringComparison.OrdinalIgnoreCase)).Take(symbols?.Count ?? MaxSymbols),
+            (symbols ?? options.Symbols).Take(symbols?.Count ?? MaxSymbols),
             new ParallelOptions { MaxDegreeOfParallelism = MaxDegreeOfParallelism, CancellationToken = ct },
             async (symbol, token) =>
             {
-                var ltfBarsNeeded = (int)(ltfDur.TotalMinutes > 0 ? (days ?? DaysBack) * 1440 / ltfDur.TotalMinutes : 0);
-                var ltfMax = Math.Min(LtfFetchPages * 1000, Math.Max(1000, ltfBarsNeeded + 100));
+                var htf = await GetHistoryAsync(symbol, Timeframes.ToBybit(higherTf), htfMax, token);
+                var ltf = await GetHistoryAsync(symbol, Timeframes.ToBybit(lowerTf), ltfMax, token);
+                if (htf.Length <= QuantScalpStrategy.MinHtfCandles || ltf.Length <= QuantScalpStrategy.MinLtfCandles) return;
+                // Последняя свеча ещё формируется.
+                htf = htf[..^1];
+                ltf = ltf[..^1];
 
-                var ltf = await GetHistoryAsync(symbol, ltfBybit, ltfMax, token);
-
-                if (ltf.Length < QuantScalpStrategy.MinLtfCandles + 4)
-                    return;
-
-                var m = SimulateSymbol(symbol, ltf, ltfDur, userCfg, useMakerEntry, token, btcLtf);
-                var d = sameRank ? m : SimulateSymbol(symbol, ltf, ltfDur, diagCfg, useMakerEntry, token, btcLtf);
-                var rsim = SimulateRandomSymbol(symbol, ltf, ltfDur, userCfg, useMakerEntry, m.Trades.Count, token);
-                lock (main) { main.Add(m); diag.Add(d); rand.Add(rsim); }
+                var m = SimulateSymbol(symbol, htf, ltf, htfDur, ltfDur, cfg, token);
+                var d = sameRank ? m : SimulateSymbol(symbol, htf, ltf, htfDur, ltfDur, diagCfg, token);
+                lock (main) { main.Add(m); diag.Add(d); }
             });
+
+        bool InPeriod(TradeStat t) =>
+            (periodFromUtc is not { } f || t.SignalUtc >= f) && (periodToUtc is not { } to || t.SignalUtc < to);
 
         var fromUtc = main.Count == 0 ? default : main.Min(r => r.From);
         var toUtc = main.Count == 0 ? default : main.Max(r => r.To);
         var openAtEnd = main.Sum(r => r.OpenAtEnd);
-
-        var candidates = main.SelectMany(r => r.Trades).OrderBy(t => t.SignalUtc).ToList();
-        if (periodFromUtc is { } f0) candidates = candidates.Where(t => t.SignalUtc >= f0).ToList();
-        if (periodToUtc is { } t0) candidates = candidates.Where(t => t.SignalUtc < t0).ToList();
-        var accepted = ApplyPortfolioRules(candidates);
-        var skipped = candidates.Count - accepted.Count;
-        var rawTrades = diag.SelectMany(r => r.Trades).ToList();
+        var accepted = main.SelectMany(r => r.Trades).Where(InPeriod).OrderBy(t => t.SignalUtc).ToList();
+        var rawTrades = diag.SelectMany(r => r.Trades).Where(InPeriod).ToList();
 
         double eq = 0, peak = 0, maxDd = 0, grossWinR = 0, grossLossR = 0;
         var wins = 0; var curLoss = 0; var maxLoss = 0;
-        foreach (var t in accepted.OrderBy(x => x.ExitUtc))
+        foreach (var t in accepted.OrderBy(x => x.SignalUtc))
         {
             eq += t.R;
             if (eq > peak) peak = eq;
@@ -231,44 +215,18 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
 
         var breakdown = ComputeBreakdown(accepted);
 
-        // базовая линия: случайные входы за тот же период
-        var randTrades = rand.SelectMany(r => r.Trades).Where(x => !cfg.ShortOnly || x.Side == "Sell").ToList();
-        if (periodFromUtc is { } rf) randTrades = randTrades.Where(x => x.SignalUtc >= rf).ToList();
-        if (periodToUtc is { } rt) randTrades = randTrades.Where(x => x.SignalUtc < rt).ToList();
-        BacktestBaseline? baseline = null;
-        if (randTrades.Count > 0)
+        var strategyBreakdown = new List<BacktestStrategySummary>
         {
-            var rw = randTrades.Where(x => x.R > 0).Sum(x => x.R);
-            var rl = -randTrades.Where(x => x.R < 0).Sum(x => x.R);
-            var rExp = Math.Round((rw - rl) / randTrades.Count, 3);
-            baseline = new BacktestBaseline(
-                randTrades.Count,
-                Math.Round(100.0 * randTrades.Count(x => x.R > 0) / randTrades.Count, 1),
-                rExp,
-                rl > 0 ? Math.Round(rw / rl, 2) : (rw > 0 ? 99.0 : 0.0),
-                Math.Round(expectancy - rExp, 3));
-        }
-
-        var stats = ComputeStats(accepted);
-        var strategyBreakdown = new List<BacktestStrategySummary>();
-        var included = accepted.GroupBy(t => t.Strategy, StringComparer.OrdinalIgnoreCase);
-        foreach (var group in included)
-        {
-            var g = group.ToList(); var winsForStrategy = g.Count(t => t.R > 0); var sum = g.Sum(t => t.R);
-            strategyBreakdown.Add(new BacktestStrategySummary(group.Key, true, g.Count(), winsForStrategy,
-                Math.Round(100.0 * winsForStrategy / g.Count(), 1), Math.Round(sum, 2), Math.Round(sum / g.Count(), 3),
-                "Смоделирована на исторических свечах этим бэктестером."));
-        }
-        if (!strategyBreakdown.Any(x => x.Strategy == "BTC Deviation / Z-Score"))
-            strategyBreakdown.Add(new BacktestStrategySummary("BTC Deviation / Z-Score", true, 0, 0, 0, 0, 0,
-                "Стратегия проверялась, но после фильтров/лимитов закрытых сделок не осталось."));
-        var tradeDetails = accepted.OrderBy(t => t.SignalUtc).Select(t => new BacktestTradeRow(t.Strategy, t.Symbol, t.Side, t.Rank,
+            new(StrategyName, true, n, wins, winRate, totalR, avgR, "Логика входа, стопа и тейка перенесена из TradingCountBot.")
+        };
+        var tradeDetails = accepted.Select(t => new BacktestTradeRow(t.Strategy, t.Symbol, t.Side, t.Rank,
             t.SignalUtc, t.EntryUtc, t.ExitUtc, Math.Round(t.R, 3), t.Exit, t.HoldBars)).ToList();
 
         return new BacktestReport(
             cfg.RiskRewardRatio, timeframePair, n, totalR, winRate, avgR, Math.Round(maxDd, 1), pf, expectancy,
             maxLoss, openAtEnd, fromUtc, toUtc, WithOrderBook: false, rows,
-            MinRank: userCfg.MinRank, SkippedByRules: skipped, RawSignals: rawTrades.Count, Breakdown: breakdown, Baseline: baseline, Stats: stats, StrategyBreakdown: strategyBreakdown, TradeDetails: tradeDetails);
+            MinRank: cfg.MinRank, SkippedByRules: 0, RawSignals: rawTrades.Count, Breakdown: ComputeBreakdown(accepted),
+            Baseline: null, Stats: ComputeStats(accepted), StrategyBreakdown: strategyBreakdown, TradeDetails: tradeDetails);
     }
 
     /// <summary>
@@ -393,19 +351,10 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
         if (trades.Count == 0) return new BacktestBreakdown([], [], MinReliableTrades);
 
         // Вход: что известно на момент сигнала, по этим срезам можно ставить фильтры.
-        secs.Add(MakeSection("side", "Направление", "Long = Z ниже нормы (альт отстал от BTC), Short = Z выше нормы.", true, trades,
+        secs.Add(MakeSection("side", "Направление", "Long по восходящему тренду, Short по нисходящему.", true, trades,
             t => t.Side == "Buy" ? "Long" : "Short"));
-        secs.Add(MakeSection("z", "Сила отклонения |Z|", "Глубже вход не значит лучше: на сильных отклонениях часто идёт слом связи с BTC.", true, trades,
-            t => double.IsNaN(t.AbsZ) ? null : t.AbsZ < 3.0 ? "|Z| < 3.0" : t.AbsZ < 3.5 ? "|Z| 3.0–3.5" : t.AbsZ < 4.0 ? "|Z| 3.5–4.0" : "|Z| ≥ 4.0",
-            t => t.AbsZ));
-        secs.Add(MakeSection("phi", "Возврат к среднему (φ)", "φ — автокорреляция спреда: чем ниже, тем быстрее ряд возвращается. Показывает, нужен ли фильтр «режим».", true, trades,
-            QuartileKey(trades, t => t.Phi, "φ", v => v.ToString("0.00")), t => t.Phi));
-        secs.Add(MakeSection("btc", "Тренд BTC за 24 свечи", "Модуль движения BTC. Если справа минус, поможет фильтр «стоп при тренде BTC».", true, trades,
-            QuartileKey(trades, t => t.BtcTrend, "BTC", v => (v * 100).ToString("0.0") + "%"), t => t.BtcTrend));
         secs.Add(MakeSection("atr", "Волатильность (ATR/цена)", "Тихий рынок съедается комиссиями, бурный выбивает стоп.", true, trades,
             QuartileKey(trades, t => t.AtrPct, "ATR", v => (v * 100).ToString("0.00") + "%"), t => t.AtrPct));
-        secs.Add(MakeSection("rev", "Ход к среднему / стоп", "Ожидаемое движение до |Z|≈0 (в σ спреда) к размеру стопа. Если слева минус, цель и стоп несогласованы: включай фильтр «ход/стоп».", true, trades,
-            QuartileKey(trades, t => t.RevToRisk, "×", v => v.ToString("0.00")), t => t.RevToRisk));
         secs.Add(MakeSection("session", "Сессии (UTC)", "Час открытия сигнальной свечи.", true, trades,
             t => SessionOf(t.HourUtc), t => t.HourUtc));
         secs.Add(MakeSection("hour", "Часы (UTC)", "Только часы со сделками. Мало сделок на час: смотри на сессии и t-статистику.", true, trades,
@@ -415,7 +364,7 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
         secs.Add(MakeSection("symbol", "Пары", "Худшие сверху.", true, trades, t => t.Symbol));
 
         // Исход и время: объясняют, ПОЧЕМУ сделки убыточны, но заранее не известны.
-        secs.Add(MakeSection("exit", "Как закрылись", "Если большинство минусов в «Z сорвался» и «SL», связь с BTC ломается чаще, чем возвращается.", false, trades,
+        secs.Add(MakeSection("exit", "Как закрылись", "Исход сделки: стоп или тейк.", false, trades,
             t => string.IsNullOrEmpty(t.Exit) ? null : t.Exit));
         secs.Add(MakeSection("hold", "Время в сделке (свечей)", "Долгие сделки обычно значат, что возврата нет.", false, trades,
             t => t.HoldBars <= 1 ? "1 свеча" : t.HoldBars <= 3 ? "2–3" : t.HoldBars <= 6 ? "4–6" : t.HoldBars <= 8 ? "7–8" : "9+",
@@ -423,7 +372,6 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
         secs.Add(MakeSection("week", "Недели", "Стабильность во времени: один плохой режим или стратегия сломана целиком.", false, trades,
             t => WeekStart(t.SignalUtc).ToString("dd.MM"), t => WeekStart(t.SignalUtc).Ticks));
 
-        // Режимы без Z-Score (если когда-то вернутся свечные паттерны): секции появятся сами, при единственном значении пропускаются.
         secs.Add(MakeSection("pattern", "Паттерны", "", true, trades, t => t.Pattern));
         secs.Add(MakeSection("context", "Контекст SMC", "", true, trades,
             t => t.HasFvg && t.HasSweep ? "FVG + Sweep" : t.HasFvg ? "Только FVG" : t.HasSweep ? "Только Sweep" : null));
@@ -439,353 +387,67 @@ public sealed class BacktestEngine(BybitRestClient rest, QuantScalpStrategy stra
         return new BacktestBreakdown(sections, killers, MinReliableTrades);
     }
 
-    private List<TradeStat> ApplyPortfolioRules(List<TradeStat> candidates)
-    {
-        var accepted = new List<TradeStat>();
-        foreach (var t in candidates)
-        {
-            // sig = закрытие сигнальной свечи (= открытие следующей). Позиция считается открытой, если вход <= sig и выход строго > sig:
-            // сделка, закрывшаяся ровно в sig, уже освободила слот; вход ровно в sig (другой символ) слот занимает.
-            var sig = t.SignalUtc;
-            if (TraderService.IsNearFundingClearing(sig)) continue;
-
-            var day = sig.Date;
-            if (accepted.Count(a => a.SignalUtc.Date == day) >= options.MaxTradesPerDay) continue;
-
-            var dayPnl = accepted.Where(a => a.ExitUtc.Date == day && a.ExitUtc <= sig).Sum(a => a.R);
-            if (dayPnl <= TraderService.DailyMaxLossR) continue;
-
-            double mult = 1.0;
-            if (options.UseCorrelationGuard)
-            {
-                var sameSide = accepted.Count(a => a.Side == t.Side && a.EntryUtc <= sig && a.ExitUtc > sig);
-                if (sameSide >= TraderService.MaxSameDirectionPositions) continue;
-                if (sameSide > 0) mult *= 0.5;
-            }
-
-            var streak = 0;
-            foreach (var a in accepted.Where(a => a.ExitUtc <= sig).OrderByDescending(a => a.ExitUtc))
-            {
-                if (a.R < 0) streak++; else break;
-            }
-            if (streak >= 3) mult *= 0.5;
-
-            accepted.Add(t with { R = t.R * mult });
-        }
-        return accepted;
-    }
-
+    /// <summary>Исполнение как в TradingCountBot: лимитный вход 3 свечи, дальше только стоп или тейк; в одной свече оба — стоп.</summary>
     private SimResult SimulateSymbol(
-        string symbol, Candle[] ltf, TimeSpan ltfDur,
-        ScalpFilterSettings cfg, bool useMakerEntry, CancellationToken ct, Candle[]? btc = null)
+        string symbol, Candle[] htf, Candle[] ltf, TimeSpan htfDur, TimeSpan ltfDur,
+        ScalpFilterSettings cfg, CancellationToken ct)
     {
+        const int entryTtl = 3;
         var trades = new List<TradeStat>();
-        var openCount = 0;
+        var open = 0;
+        var h = 0;
         var busyUntil = -1;
 
-        Dictionary<DateTime, int>? btcIndex = null;
-        if (btc is not null)
+        for (var i = QuantScalpStrategy.MinLtfCandles - 1; i < ltf.Length; i++)
         {
-            btcIndex = new Dictionary<DateTime, int>(btc.Length);
-            for (var k = 0; k < btc.Length; k++) btcIndex[btc[k].Timestamp] = k;
-        }
-
-        for (var i = QuantScalpStrategy.MinLtfCandles; i < ltf.Length - 3; i++)
-        {
-            ct.ThrowIfCancellationRequested();
+            if ((i & 0xFF) == 0) ct.ThrowIfCancellationRequested();
             if (i <= busyUntil) continue;
 
-            var ltfClose = ltf[i].Timestamp + ltfDur;
+            var close = ltf[i].Timestamp + ltfDur;
+            while (h < htf.Length && htf[h].Timestamp + htfDur <= close) h++;
+            if (h < QuantScalpStrategy.MinHtfCandles) continue;
 
+            var hFrom = Math.Max(0, h - QuantScalpStrategy.HtfWindow);
             var lFrom = Math.Max(0, i - QuantScalpStrategy.LtfWindow + 1);
+            var win = ltf.AsSpan(lFrom, i - lFrom + 1);
+            var sig = strategy.Analyze(htf.AsSpan(hFrom, h - hFrom), win, cfg);
+            if (sig.Type == SignalType.None) continue;
 
-            ReadOnlySpan<Candle> btcSpan = default;
-            if (btc is not null)
+            var buy = sig.Type == SignalType.Buy;
+            decimal entry = sig.EntryPrice, sl = sig.StopLoss, tp = sig.TakeProfit;
+            var lastWait = Math.Min(ltf.Length - 1, i + entryTtl);
+            var fill = -1;
+            for (var j = i + 1; j <= lastWait; j++)
+                if (buy ? ltf[j].Low < entry : ltf[j].High > entry) { fill = j; break; }
+            if (fill < 0) { busyUntil = lastWait; continue; }
+
+            var loss = TradingCosts.LossPerUnitAtSl(entry, sl, makerEntry: true, includeSlippage: false);
+            var tpR = loss > 0 ? (double)(TradingCosts.ProfitPerUnitAtTp(entry, tp, makerEntry: true, makerExit: true, includeSlippage: false) / loss) : 0;
+
+            var exit = "";
+            double r = 0;
+            var exitIdx = ltf.Length - 1;
+            if (buy ? ltf[fill].Low <= sl : ltf[fill].High >= sl) { exit = "SL"; r = -1.0; exitIdx = fill; }
+            else
             {
-                if (!btcIndex!.TryGetValue(ltf[i].Timestamp, out var bi)) continue;
-                var bFrom = Math.Max(0, bi - QuantScalpStrategy.LtfWindow + 1);
-                btcSpan = btc.AsSpan(bFrom, bi - bFrom + 1);
+                for (var j = fill + 1; j < ltf.Length; j++)
+                {
+                    var c = ltf[j];
+                    if (buy ? c.Low <= sl : c.High >= sl) { exit = "SL"; r = -1.0; exitIdx = j; break; }
+                    if (buy ? c.High >= tp : c.Low <= tp) { exit = "TP"; r = tpR; exitIdx = j; break; }
+                }
             }
 
-            var detailed = strategy.AnalyzeDetailed(
-                symbol,
-                ltf.AsSpan(lFrom, i - lFrom + 1),
-                null, cfg, ignoreDailyCap: true, nowUtc: ltfClose, useMakerEntry: useMakerEntry, btcLtf: btcSpan);
-            if (detailed is null) continue;
+            busyUntil = exitIdx;
+            if (exit.Length == 0) { open++; continue; }
 
-            var sig = detailed.Signal;
-            var ctx = BuildCtx(ltf.AsSpan(lFrom, i - lFrom + 1), btcSpan, cfg, sig);
-            var (stat, bu, open) = SimulateTrade(symbol, ltf, i, sig, ltfClose, ltfDur, cfg, useMakerEntry,
-                detailed.PatternFamily, detailed.HasFvg, detailed.HasSweep, btc, btcIndex, ctx);
-            if (bu >= 0) busyUntil = bu;
-            if (stat is null) continue;
-            if (open) openCount++;
-            trades.Add(stat);
+            var atr = QuantScalpStrategy.Atr(win, QuantScalpStrategy.AtrPeriod);
+            trades.Add(new TradeStat(symbol, buy ? "Buy" : "Sell", QuantScalpStrategy.ToRank(sig.Confidence), r,
+                close, ltf[fill].Timestamp, ltf[exitIdx].Timestamp + ltfDur,
+                sig.Pattern, sig.HasFvg, sig.HasSweep, ltf[i].Timestamp.Hour,
+                entry > 0 ? (double)(atr / entry) : double.NaN, exit, exitIdx - fill + 1));
         }
 
-        return new SimResult(trades, openCount, ltf[0].Timestamp, ltf[^1].Timestamp);
-    }
-
-    private static SignalCtx BuildCtx(ReadOnlySpan<Candle> ltfWin, ReadOnlySpan<Candle> btcWin, ScalpFilterSettings cfg, TradingSignal sig)
-    {
-        double z = double.NaN, phi = double.NaN, trend = double.NaN, rev = double.NaN;
-        if (!btcWin.IsEmpty)
-        {
-            if (QuantScalpStrategy.TryGetSignalDiagnostics(ltfWin, btcWin, cfg.ZWindow, cfg.BetaAdjust, out var zz, out var pp, out var rp))
-            { z = Math.Abs(zz); phi = pp; rev = rp; }
-            if (btcWin.Length >= 25 && btcWin[^25].Close > 0)
-                trend = Math.Abs((double)((btcWin[^1].Close - btcWin[^25].Close) / btcWin[^25].Close));
-        }
-        var atr = Indicators.Atr(ltfWin, 14);
-        var close = ltfWin[^1].Close;
-        var atrPct = atr > 0 && close > 0 ? (double)(atr / close) : double.NaN;
-        var riskPct = sig.EntryPrice > 0 ? (double)(Math.Abs(sig.EntryPrice - sig.StopLoss) / sig.EntryPrice) : 0.0;
-        var revToRisk = riskPct > 0 && !double.IsNaN(rev) ? rev / riskPct : double.NaN;
-        return new SignalCtx(z, phi, trend, atrPct, revToRisk);
-    }
-
-    private (TradeStat? Stat, int BusyUntil, bool OpenAtEnd) SimulateTrade(
-        string symbol, Candle[] ltf, int i, TradingSignal sig, DateTime ltfClose, TimeSpan ltfDur,
-        ScalpFilterSettings cfg, bool useMakerEntry,
-        string pattern, bool hasFvg, bool hasSweep,
-        Candle[]? btc = null, Dictionary<DateTime, int>? btcIndex = null, SignalCtx? ctx = null)
-    {
-        var openAtEnd = false;
-        var exitWhy = "";
-        var zExits = btc is not null && btcIndex is not null && string.Equals(cfg.Mode, "ZScore", StringComparison.OrdinalIgnoreCase);
-        var zw = cfg.ZWindow;
-        var zBreak = QuantScalpStrategy.ZBreakLevel(cfg.ZMax);
-        var buy = sig.Side == "Buy";
-
-        decimal entry;
-        int fillBar;
-        var makerEntry = false;
-
-        if (useMakerEntry)
-        {
-            // Как в live: PostOnly-лимитка живёт MakerTimeoutSeconds (25 с) и затем снимается, то есть только в начале
-            // следующей свечи. Дальше одной свечи лимитка не живёт. Внутрисвечный путь неизвестен, поэтому:
-            //  - если свеча открылась уже «за» лимиткой, PostOnly был бы отклонён биржей -> входа нет (как в live);
-            //  - иначе цена должна успеть пройти сквозь уровень за долю свечи 25 с / длительность ТФ
-            //    (линейное приближение движения от Open к экстремуму).
-            var limit = sig.EntryPrice;
-            var k = i + 1;
-            if (k > ltf.Length - 2) return (null, -1, false);
-            ref readonly var c = ref ltf[k];
-            var crossesBook = buy ? c.Open < limit : c.Open > limit;
-            var windowShare = (decimal)Math.Clamp(TraderService.MakerTimeoutSeconds / Math.Max(1.0, ltfDur.TotalSeconds), 0.01, 1.0);
-            var reach = buy ? c.Open - windowShare * (c.Open - c.Low) : c.Open + windowShare * (c.High - c.Open);
-            var through = limit * 0.0005m; // пробой лимитки минимум на 0.05% (аудит v9)
-            var filled = !crossesBook && (buy ? reach < limit - through : reach > limit + through);
-            if (!filled)
-                return (null, k, false);
-            fillBar = k; entry = limit; makerEntry = true;
-        }
-        else
-        {
-            // Рыночный вход по открытию следующей свечи: сигнал построен только на закрытых барах до i включительно.
-            fillBar = i + 1;
-            entry = ltf[fillBar].Open;
-        }
-
-        var stop0 = sig.StopLoss;
-        if (buy ? entry <= stop0 : entry >= stop0) return (null, -1, false);
-        var riskDist = Math.Abs(entry - stop0);
-        if (riskDist <= 0) return (null, -1, false);
-
-        // RR берём из самого сигнала (как в live): режим ZScore ограничивает его сверху, а настройка пользователя может быть выше.
-        var sigRisk = Math.Abs(sig.EntryPrice - sig.StopLoss);
-        var rr = sigRisk > 0
-            ? Math.Abs(sig.TakeProfit - sig.EntryPrice) / sigRisk
-            : (cfg.RiskRewardRatio > 0 ? cfg.RiskRewardRatio : 1.2m);
-        var tp = buy ? entry + riskDist * rr : entry - riskDist * rr;
-
-        var lossPerUnit = TradingCosts.LossPerUnitAtSl(entry, stop0, makerEntry);
-        if (lossPerUnit <= 0) return (null, -1, false);
-
-        // На Bybit V5 стандартный TP/SL срабатывает как рыночный ордер: выход по Taker-комиссии с проскальзыванием
-        var tpNetPerUnit = TradingCosts.ProfitPerUnitAtTp(entry, tp, makerEntry, makerExit: false, includeSlippage: true);
-        var tpR = (double)(tpNetPerUnit / lossPerUnit);
-
-        var entryTime = ltf[fillBar].Timestamp;
-        var r = 0.0;
-
-        // Частичная фиксация и перенос стопа в безубыток — как в live (ProcessTickAsync/UpdateAdaptiveStopLossAsync).
-        var partialFrac = cfg.PartialCloseFraction > 0m ? Math.Clamp(cfg.PartialCloseFraction, 0.1m, 0.9m) : 0m;
-        var partialR = rr > 0.6m ? Math.Min(cfg.PartialTakeProfitR, rr - 0.1m) : cfg.PartialTakeProfitR;
-        var partialPrice = buy ? entry + riskDist * partialR : entry - riskDist * partialR;
-        var partialDone = false;
-        var realizedR = 0.0;
-        var curStop = stop0;
-        double LegR(decimal exitPrice)
-        {
-            var g = buy ? exitPrice - entry : entry - exitPrice;
-            var f = entry * (makerEntry ? TradingCosts.MakerFee : TradingCosts.TakerFee) + exitPrice * (TradingCosts.TakerFee + TradingCosts.TakerSlippagePct) + (makerEntry ? 0m : entry * TradingCosts.TakerSlippagePct);
-            return (double)((g - f) / lossPerUnit);
-        }
-        var exitIdx = -1;
-        var exitTime = default(DateTime);
-
-        // На свече входа проверяем только SL (худший сценарий)
-        ref readonly var fc = ref ltf[fillBar];
-        if (buy ? fc.Low <= stop0 : fc.High >= stop0)
-        {
-            r = -1.0;
-            exitWhy = "SL на свече входа";
-            exitIdx = fillBar;
-            exitTime = fc.Timestamp + ltfDur;
-        }
-        else
-        {
-            for (var j = fillBar + 1; j < ltf.Length; j++)
-            {
-                ref readonly var c = ref ltf[j];
-                var hitSl = buy ? c.Low <= curStop : c.High >= curStop;
-
-                if (hitSl)
-                {
-                    exitWhy = partialDone ? (cfg.MoveStopToBeAfterPartial ? "BE" : "SL после частичной") : "SL";
-                    r = partialDone ? LegR(curStop) : -1.0;
-                    exitIdx = j;
-                    exitTime = c.Timestamp + ltfDur;
-                    break;
-                }
-                // Частичная фиксация: уровень достигнут на этой свече (SL уже проверен первым — худший сценарий).
-                if (!partialDone && partialFrac > 0m && (buy ? c.High >= partialPrice : c.Low <= partialPrice))
-                {
-                    partialDone = true;
-                    realizedR = (double)partialFrac * LegR(partialPrice);
-                    if (cfg.MoveStopToBeAfterPartial)
-                    {
-                        var feeBuf = entry * (TradingCosts.MakerFee + TradingCosts.TakerFee);
-                        var be = buy ? entry + feeBuf : entry - feeBuf;
-                        if (buy ? be > curStop : be < curStop) curStop = be; // действует со следующей свечи
-                    }
-                }
-                var hitTp = buy ? c.High >= tp : c.Low <= tp;
-                if (hitTp)
-                {
-                    exitWhy = "TP";
-                    r = tpR;
-                    exitIdx = j;
-                    exitTime = c.Timestamp + ltfDur;
-                    break;
-                }
-
-                // Свеча дошла до частичной фиксации, но закрылась по ту сторону безубытка: порядок внутри свечи неизвестен,
-                // в live стоп уже стоял бы в BE и сработал бы -> считаем выход по BE (консервативно).
-                if (partialDone && cfg.MoveStopToBeAfterPartial && curStop != stop0
-                    && (buy ? c.Close <= curStop : c.Close >= curStop))
-                {
-                    exitWhy = "BE";
-                    r = LegR(curStop);
-                    exitIdx = j;
-                    exitTime = c.Timestamp + ltfDur;
-                    break;
-                }
-
-                // Выходы как в live: возврат Z к нулю, срыв Z, стоп по времени (на закрытии свечи).
-                string? soft = null;
-                if (zExits && btcIndex!.TryGetValue(c.Timestamp, out var bj) && j + 1 >= zw && bj + 1 >= zw
-                    && QuantScalpStrategy.TryGetCurrentZScore(ltf.AsSpan(j - zw + 1, zw), btc!.AsSpan(bj - zw + 1, zw), out var zj, zw, cfg.BetaAdjust, sig.Beta))
-                {
-                    if (buy ? zj >= -QuantScalpStrategy.ZSoftExit : zj <= QuantScalpStrategy.ZSoftExit) soft = "Z вернулся к 0";
-                    else if (buy ? zj <= -zBreak : zj >= zBreak) soft = "Z сорвался";
-                }
-                if (soft is null && !partialDone && cfg.TimeStopBars > 0 && j - fillBar >= cfg.TimeStopBars)
-                {
-                    var prog = (double)((buy ? c.Close - entry : entry - c.Close) / riskDist);
-                    if (prog < (double)cfg.TimeStopMinProgressR) soft = "Тайм-стоп";
-                }
-                if (soft is not null)
-                {
-                    exitWhy = soft;
-                    var gross = buy ? c.Close - entry : entry - c.Close;
-                    var fee = entry * (makerEntry ? TradingCosts.MakerFee : TradingCosts.TakerFee) + c.Close * (TradingCosts.TakerFee + TradingCosts.TakerSlippagePct) + (makerEntry ? 0m : entry * TradingCosts.TakerSlippagePct);
-                    r = (double)((gross - fee) / lossPerUnit);
-                    exitIdx = j;
-                    exitTime = c.Timestamp + ltfDur;
-                    break;
-                }
-            }
-        }
-
-        if (exitIdx < 0)
-        {
-            ref readonly var last = ref ltf[^1];
-            var gross = buy ? last.Close - entry : entry - last.Close;
-            var fee = entry * (makerEntry ? TradingCosts.MakerFee : TradingCosts.TakerFee) + last.Close * (TradingCosts.TakerFee + TradingCosts.TakerSlippagePct) + (makerEntry ? 0m : entry * TradingCosts.TakerSlippagePct);
-            r = (double)((gross - fee) / lossPerUnit);
-            exitIdx = ltf.Length - 1;
-            exitTime = last.Timestamp + ltfDur;
-            exitWhy = "Конец данных";
-            openAtEnd = true;
-        }
-
-        if (partialDone) r = realizedR + (double)(1m - partialFrac) * r;
-        r += CalcFundingR(entryTime, exitTime, entry, buy, FundingRatePer8h, lossPerUnit);
-        var stat = new TradeStat(
-            symbol, sig.Side, sig.Rank, r, ltfClose, entryTime, exitTime,
-            pattern, hasFvg, hasSweep, ltf[i].Timestamp.Hour,
-            ctx?.AbsZ ?? double.NaN, ctx?.Phi ?? double.NaN, ctx?.BtcTrend ?? double.NaN, ctx?.AtrPct ?? double.NaN, ctx?.RevToRisk ?? double.NaN,
-            exitWhy, Math.Max(0, exitIdx - fillBar), "BTC Deviation / Z-Score");
-        return (stat, exitIdx, openAtEnd);
-    }
-
-    private static int StableSeed(string s)
-    {
-        var h = 17;
-        foreach (var ch in s) h = unchecked(h * 31 + ch);
-        return h;
-    }
-
-    /// <summary>
-    /// Базовая линия «случайные входы»: то же число сделок, те же стоп/тейк/комиссии, но случайные время и сторона.
-    /// Показывает, что даёт сама геометрия стопа и тейка без сигнала стратегии.
-    /// </summary>
-    private SimResult SimulateRandomSymbol(
-        string symbol, Candle[] ltf, TimeSpan ltfDur, ScalpFilterSettings cfg,
-        bool useMakerEntry, int count, CancellationToken ct)
-    {
-        var rnd = new Random(StableSeed(symbol));
-        var trades = new List<TradeStat>();
-        var openCount = 0;
-        var lo = QuantScalpStrategy.MinLtfCandles;
-        var hi = ltf.Length - 4;
-        if (count <= 0 || hi <= lo)
-            return new SimResult(trades, 0, ltf[0].Timestamp, ltf[^1].Timestamp);
-
-        var rr = Math.Min(cfg.RiskRewardRatio > 0 ? cfg.RiskRewardRatio : 1.2m, cfg.ZRrCap > 0m ? cfg.ZRrCap : 1.2m);
-        var attempts = 0;
-        while (trades.Count < count && attempts++ < count * 30)
-        {
-            ct.ThrowIfCancellationRequested();
-            var i = rnd.Next(lo, hi);
-            var lFrom = Math.Max(0, i - QuantScalpStrategy.LtfWindow + 1);
-            var atr = Indicators.Atr(ltf.AsSpan(lFrom, i - lFrom + 1), 14);
-            var close = ltf[i].Close;
-            if (atr <= 0 || close <= 0) continue;
-
-            var stopDist = Math.Max(2.0m * atr, close * 0.015m);
-            var buy = rnd.Next(2) == 0;
-            var sl = buy ? close - stopDist : close + stopDist;
-            var tp = buy ? close + stopDist * rr : close - stopDist * rr;
-            var sig = new TradingSignal(symbol, buy ? "Buy" : "Sell", close, sl, tp, 60, "A", "Random", DateTime.UtcNow);
-
-            var (stat, _, open) = SimulateTrade(symbol, ltf, i, sig, ltf[i].Timestamp + ltfDur, ltfDur, cfg,
-                useMakerEntry, "Random", false, false);
-            if (stat is null) continue;
-            if (open) openCount++;
-            trades.Add(stat);
-        }
-        return new SimResult(trades, openCount, ltf[0].Timestamp, ltf[^1].Timestamp);
-    }
-
-    private static double CalcFundingR(DateTime entryTime, DateTime exitTime, decimal entry, bool buy, decimal ratePer8h, decimal lossPerUnit)
-    {
-        var intervals = TradingCosts.FundingIntervals(entryTime, exitTime);
-        if (intervals <= 0) return 0.0;
-        var fund = (double)(TradingCosts.FundingPerUnit(entry, ratePer8h, intervals) / lossPerUnit);
-        return buy ? -fund : fund;
+        return new SimResult(trades, open, ltf[0].Timestamp, ltf[^1].Timestamp);
     }
 }

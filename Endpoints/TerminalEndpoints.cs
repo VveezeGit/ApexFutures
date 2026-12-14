@@ -13,8 +13,7 @@ namespace ApexFutures.Endpoints;
 
 public static class TerminalEndpoints
 {
-    private static readonly string[] AllowedRanks = ["ZN", "SS", "S+", "S", "A"];
-    private static readonly string[] AllowedModes = ["ZScore"];
+    private static readonly string[] AllowedRanks = ["ZN", "SS", "S+", "S", "A", "-"];
 
     public static RouteGroupBuilder MapTerminalEndpoints(this IEndpointRouteBuilder app)
     {
@@ -150,17 +149,9 @@ public static class TerminalEndpoints
             isAutoMode = session.IsAutoMode,
             timeframePair = session.TimeframePair,
             minRank = session.MinRank,
-                        targetRr = session.TargetRr, strategyMode = session.Filters.Mode,
-            zEntry = session.Filters.ZEntry,
-            zMax = session.Filters.ZMax,
-            zWindow = session.Filters.ZWindow,
-            btcMoveMax = session.Filters.BtcMoveMax,
-            regimeMaxPhi = session.Filters.RegimeMaxPhi,
-            btcTrendMax = session.Filters.BtcTrendMax,
-            betaAdjust = session.Filters.BetaAdjust,
-            shortOnly = session.Filters.ShortOnly,
+                        targetRr = session.TargetRr,
             scanLog = session.ScanLogSnapshot().Select(x => new { t = x.T, text = x.Text }).ToArray(),
-            scan = new { lastUtc = session.LastScanUtc, symbols = session.LastScanSymbols, bestAbsZ = Math.Round(session.BestAbsZ, 2), bestSymbol = session.BestZSymbol, topCandidates = session.TopCandidates, pause = session.PauseNote, blocked = session.BlockedSymbols.Where(x => x.Value > DateTime.UtcNow).Select(x => x.Key).ToArray() },
+            scan = new { lastUtc = session.LastScanUtc, symbols = session.LastScanSymbols, pause = session.PauseNote, blocked = session.BlockedSymbols.Where(x => x.Value > DateTime.UtcNow).Select(x => x.Key).ToArray() },
             riskUsdt = session.RiskUsdt,
             autoRiskMode = session.AutoRiskMode,
             dailyLossLimitOn = session.DailyLossLimitOn,
@@ -280,8 +271,7 @@ public static class TerminalEndpoints
         var tier = await subs.GetTierAsync(userId, ct);
         if (tier < SubscriptionService.TierPlus)
             req = req with { PartialCloseFraction = null, PartialTakeProfitR = null, MoveStopToBeAfterPartial = null, DailyLossLimitOn = false,
-                TimeframePair = null, MinRank = null, OrderBook = null, Rsi = null, ZEntry = null, ZMax = null, ZWindow = null,
-                BtcMoveMax = null, RegimeMaxPhi = null, BtcTrendMax = null, BetaAdjust = null, ShortOnly = null };
+                TimeframePair = null, MinRank = null, OrderBook = null, Rsi = null };
 
         if (!string.IsNullOrWhiteSpace(req.TimeframePair) && Timeframes.AllowedPairs.Contains(req.TimeframePair))
             session.TimeframePair = req.TimeframePair;
@@ -305,21 +295,9 @@ public static class TerminalEndpoints
             PartialCloseFraction = req.PartialCloseFraction is >= 0m and <= 0.9m ? req.PartialCloseFraction.Value : session.Filters.PartialCloseFraction,
             PartialTakeProfitR = req.PartialTakeProfitR is >= 0.5m and <= 5m ? req.PartialTakeProfitR.Value : session.Filters.PartialTakeProfitR,
             MoveStopToBeAfterPartial = req.MoveStopToBeAfterPartial ?? session.Filters.MoveStopToBeAfterPartial,
-            Mode = AllowedModes.Contains(req.Mode ?? "") ? req.Mode! : session.Filters.Mode,
-            ZEntry = req.ZEntry is >= 1.5m and <= 4m ? req.ZEntry.Value : session.Filters.ZEntry,
-            ZWindow = req.ZWindow is >= QuantScalpStrategy.ZWindowMin and <= QuantScalpStrategy.ZWindowMax ? req.ZWindow.Value : session.Filters.ZWindow,
-            BtcMoveMax = req.BtcMoveMax is >= 0.003m and <= 0.05m ? req.BtcMoveMax.Value : session.Filters.BtcMoveMax,
-            RegimeMaxPhi = req.RegimeMaxPhi is >= 0m and <= 0.99m ? req.RegimeMaxPhi.Value : session.Filters.RegimeMaxPhi,
-            BtcTrendMax = req.BtcTrendMax is >= 0m and <= 0.2m ? req.BtcTrendMax.Value : session.Filters.BtcTrendMax,
-            BetaAdjust = req.BetaAdjust ?? session.Filters.BetaAdjust,
-            ShortOnly = req.ShortOnly ?? session.Filters.ShortOnly,
             RiskRewardRatio = session.TargetRr,
                         MinRank = session.MinRank
         };
-        // ZMax проверяем после ZEntry: верхняя граница обязана быть выше порога входа хотя бы на 0.5
-        var zMaxWanted = req.ZMax is >= 3m and <= 7m ? req.ZMax.Value : session.Filters.ZMax;
-        session.Filters = session.Filters with { ZMax = zMaxWanted >= session.Filters.ZEntry + 0.5m ? zMaxWanted : session.Filters.ZEntry + 0.5m };
-
         if (req.AutoRiskMode.HasValue) session.AutoRiskMode = req.AutoRiskMode.Value;
         if (req.DailyLossLimitOn.HasValue) session.DailyLossLimitOn = req.DailyLossLimitOn.Value;
         if (req.RiskBudgetUsdt is >= 1m and <= 1_000_000m) session.RiskBudgetUsdt = Math.Round(req.RiskBudgetUsdt.Value, 2);
@@ -541,7 +519,7 @@ caps = SubscriptionService.Caps(tier),
 winRate,
 tradesCount = total,
 netRr,
-targetRr = session.TargetRr, strategyMode = session.Filters.Mode,
+targetRr = session.TargetRr,
 hasApiKey = user.Settings?.ApiKeyEncrypted is { Length: > 0 },
 hasDemoApiKey = user.Settings?.DemoApiKeyEncrypted is { Length: > 0 },
 tradingMode = session.Mode.ToString().ToUpperInvariant(),
@@ -712,7 +690,7 @@ private static async Task<IResult> RunBacktestAsync(
         var filters = session.Filters;
         var maker = session.UseMakerEntry;
         var job = new BtJob();
-        job.Used = new { pair, zEntry = filters.ZEntry, zMax = filters.ZMax, zWindow = filters.ZWindow, btcMoveMax = filters.BtcMoveMax, regimeMaxPhi = filters.RegimeMaxPhi, btcTrendMax = filters.BtcTrendMax, minRank = filters.MinRank, shortOnly = filters.ShortOnly };
+        job.Used = new { pair, rr = filters.RiskRewardRatio, minRank = filters.MinRank };
         BtJobs[userId] = job;
         _ = Task.Run(async () =>
         {
@@ -756,6 +734,7 @@ _ => Results.Ok(new { status = "running" })
 };
 }
 // Ликвидные Bybit USDT-перпетуалы только для проверки; список сканера и торговли не меняется.
+private static readonly string[] BotSymbols = { "BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT" };
 private static readonly string[] ResearchSymbols =
 {
     "ETHUSDT", "SOLUSDT", "XRPUSDT", "BNBUSDT", "DOGEUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "DOTUSDT", "LTCUSDT",
@@ -787,17 +766,19 @@ LastSweeps.TryRemove(userId, out _);
 var rows = new List<SweepRow>();
 var split = DateTime.UtcNow.AddDays(-30); // train = всё до split, test = последние 30 дней
 var pair = "1h + 15m";
-var rr = Math.Min(session.TargetRr, 1.2m);
-var baseF = session.Filters with { BetaAdjust = false, RegimeMaxPhi = 0m, BtcTrendMax = 0m };
+var rr = session.TargetRr;
+var baseF = session.Filters with { RiskRewardRatio = rr, MinRank = "-" };
 var variants = new (string Label, ScalpFilterSettings F)[]
 {
-    ("Обычный расчёт", baseF),
-    ("С учётом силы монеты (β)", baseF with { BetaAdjust = true }),
-    ("β + фильтр возврата", baseF with { BetaAdjust = true, RegimeMaxPhi = 0.92m }),
-    ("β + фильтр тренда BTC", baseF with { BetaAdjust = true, BtcTrendMax = 0.03m }),
-    ("β + оба фильтра", baseF with { BetaAdjust = true, RegimeMaxPhi = 0.92m, BtcTrendMax = 0.03m }),
-    ("β + только выгодные входы", baseF with { BetaAdjust = true, MinReversionToRisk = 0.8m }),
-    ("β + только сильные отклонения", baseF with { BetaAdjust = true, ZEntry = 3.5m, ZMax = Math.Max(baseF.ZMax, 4.5m) }),
+    ("Только 13:00–24:00 UTC", baseF),
+    ("Все часы (без запрета)", baseF with { SkipBadHours = false }),
+    ("Без фильтра отката", baseF with { UsePullback = false }),
+    ("Без фильтра силы тренда", baseF with { UseTrendStrength = false }),
+    ("Без порогов FVG / Sweep", baseF with { UseSmcThresholds = false }),
+    ("Только FVG", baseF with { UseLiquiditySweep = false }),
+    ("Только Sweep", baseF with { UseFvg = false }),
+    ("Тейк 1:1.5", baseF with { RiskRewardRatio = 1.5m }),
+    ("Тейк 1:3", baseF with { RiskRewardRatio = 3m }),
 };
 _ = Task.Run(async () =>
 {
@@ -816,14 +797,9 @@ for (var attempt = 1; ; attempt++)
 {
 try
 {
-// Частичные фиксации и безубыток моделируются как в live; без сессионного фильтра, все ранги. Тайм-стоп и Z-выходы как в live.
-var cfg = vf with
-{
-Mode = "ZScore", RiskRewardRatio = rr, MinRank = "-", UseOrderBook = false, UseSessionFilter = false
-};
-var train = await engine.RunAsync(pair, cfg, run.Token, useMakerEntry: maker, periodToUtc: split);
-var test = await engine.RunAsync(pair, cfg, run.Token, useMakerEntry: maker, periodFromUtc: split);
-rows.Add(new SweepRow(pair, label, rr, train.TotalTrades, train.ExpectancyR, train.ProfitFactor,
+var train = await engine.RunAsync(pair, vf, run.Token, useMakerEntry: maker, periodToUtc: split);
+var test = await engine.RunAsync(pair, vf, run.Token, useMakerEntry: maker, periodFromUtc: split);
+rows.Add(new SweepRow(pair, label, vf.RiskRewardRatio, train.TotalTrades, train.ExpectancyR, train.ProfitFactor,
 test.TotalTrades, test.ExpectancyR, test.ProfitFactor, test.TotalR, test.MaxDrawdownR));
 break;
 }
@@ -839,41 +815,35 @@ break;
 }
 }
 }
-// Проверка отклонения без подбора: настройки те же, меняются только монеты и период.
+// Те же настройки на других монетах и на старых днях.
 foreach (var (setLabel, coins, days, oldOnly) in new (string, IReadOnlyList<string>?, int?, bool)[]
 {
+    ("4 монеты TradingCountBot · 90 дней", BotSymbols, null, false),
     ("30 монет · 90 дней", ResearchSymbols, null, false),
-    ("Монеты сканера · старые дни", null, 270, true),
+    ("4 монеты TradingCountBot · старые дни", BotSymbols, 270, true),
     ("30 монет · старые дни", ResearchSymbols, 270, true),
 })
 {
-foreach (var (kind, vf) in variants.Take(2))
-{
-var label = $"{setLabel} · {kind}";
 try
 {
-var cfg = vf with
-{
-Mode = "ZScore", RiskRewardRatio = rr, MinRank = "-", UseOrderBook = false, UseSessionFilter = false
-};
 if (oldOnly)
 {
-// Только сделки старше 90 дней: на них настройки не подбирались.
-var old = await engine.RunAsync(pair, cfg, run.Token, useMakerEntry: maker, periodToUtc: DateTime.UtcNow.AddDays(-90), symbols: coins, days: days);
-rows.Add(new SweepRow(pair, label, rr, 0, 0, 0, old.TotalTrades, old.ExpectancyR, old.ProfitFactor, old.TotalR, old.MaxDrawdownR, "Период: от 270 до 90 дней назад"));
+var old = await engine.RunAsync(pair, baseF, run.Token, useMakerEntry: maker, periodToUtc: DateTime.UtcNow.AddDays(-90), symbols: coins, days: days);
+rows.Add(new SweepRow(pair, setLabel, rr, 0, 0, 0, old.TotalTrades, old.ExpectancyR, old.ProfitFactor, old.TotalR, old.MaxDrawdownR, "Период: от 270 до 90 дней назад"));
+var all = await engine.RunAsync(pair, baseF with { SkipBadHours = false }, run.Token, useMakerEntry: maker, periodToUtc: DateTime.UtcNow.AddDays(-90), symbols: coins, days: days);
+rows.Add(new SweepRow(pair, setLabel + " · все часы", rr, 0, 0, 0, all.TotalTrades, all.ExpectancyR, all.ProfitFactor, all.TotalR, all.MaxDrawdownR, "Период: от 270 до 90 дней назад"));
 }
 else
 {
-var train = await engine.RunAsync(pair, cfg, run.Token, useMakerEntry: maker, periodToUtc: split, symbols: coins);
-var test = await engine.RunAsync(pair, cfg, run.Token, useMakerEntry: maker, periodFromUtc: split, symbols: coins);
-rows.Add(new SweepRow(pair, label, rr, train.TotalTrades, train.ExpectancyR, train.ProfitFactor,
+var train = await engine.RunAsync(pair, baseF, run.Token, useMakerEntry: maker, periodToUtc: split, symbols: coins);
+var test = await engine.RunAsync(pair, baseF, run.Token, useMakerEntry: maker, periodFromUtc: split, symbols: coins);
+rows.Add(new SweepRow(pair, setLabel, rr, train.TotalTrades, train.ExpectancyR, train.ProfitFactor,
 test.TotalTrades, test.ExpectancyR, test.ProfitFactor, test.TotalR, test.MaxDrawdownR));
 }
 }
 catch (Exception ex) when (!run.IsCancellationRequested)
 {
-Fail(label, ex);
-}
+Fail(setLabel, ex);
 }
 }
 }
@@ -978,7 +948,7 @@ private static long GetUserId(ClaimsPrincipal p) =>
 long.TryParse(p.FindFirstValue(ClaimTypes.NameIdentifier) ?? p.FindFirstValue("sub"), out var id) ? id : 0;
 }
 public sealed record ControlRequest(bool? IsRunning, bool? IsAutoMode, bool? LiveMode, string? TradingMode = null);
-public sealed record SettingsRequest(string? TimeframePair, string? MinRank, decimal? TargetRr, bool? UseMakerEntry, bool? OrderBook, bool? Rsi, string? Mode = null, decimal? ZEntry = null, decimal? ZMax = null, int? ZWindow = null, decimal? BtcMoveMax = null, decimal? RegimeMaxPhi = null, decimal? BtcTrendMax = null, bool? BetaAdjust = null, decimal? RiskUsdt = null, decimal? PartialCloseFraction = null, decimal? PartialTakeProfitR = null, bool? MoveStopToBeAfterPartial = null, bool? AutoRiskMode = null, decimal? RiskBudgetUsdt = null, decimal? BaseRiskPct = null, bool? DailyLossLimitOn = null, bool? ShortOnly = null);
+public sealed record SettingsRequest(string? TimeframePair, string? MinRank, decimal? TargetRr, bool? UseMakerEntry, bool? OrderBook, bool? Rsi, decimal? RiskUsdt = null, decimal? PartialCloseFraction = null, decimal? PartialTakeProfitR = null, bool? MoveStopToBeAfterPartial = null, bool? AutoRiskMode = null, decimal? RiskBudgetUsdt = null, decimal? BaseRiskPct = null, bool? DailyLossLimitOn = null);
 public sealed record SaveKeysRequest(string? BybitApiKey, string? BybitApiSecret, string? Kind = null);
 public sealed record ClearKeysRequest(string? Kind = null);
 public sealed record RevealRequest(string Password);
